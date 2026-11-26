@@ -120,6 +120,14 @@ static int aio_update(struct aio_slot* slot) {
 
     aio_lock();
 
+    if (rc == -EAGAIN) {
+        slot->polling = 0;
+
+        aio_unlock();
+
+        return 0;
+    }
+
     if (rc < 0) {
         slot->result   = rc;
         slot->complete = 1;
