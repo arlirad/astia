@@ -88,10 +88,12 @@ static _Thread_local astia_rings* g_signal_ring;
 static _Thread_local uint64_t     g_signal_tag;
 static _Thread_local uint64_t     g_signal_inflight;
 static _Thread_local int          g_signal_transaction;
-static _Thread_local uint64_t     g_inflight; /* 0: none.  Tag of an operation whose kick
-                                   failed *after* publish: its submission
-                                   state is unknown, so it must be settled
-                                   before any new SQE is written —
+static _Thread_local uint64_t     g_inflight; /* 0: none.  Tag of an operation
+                                   submitted but not yet settled: either its
+                                   kick failed after publish, or it finished
+                                   while the deferred table was full.  Its
+                                   submission state is unknown, so it must be
+                                   settled before any new SQE is written —
                                    otherwise the next enter could consume
                                    the stale entry and wait on a completion
                                    that never comes, or an append could be
@@ -127,7 +129,8 @@ static void cq_unlock(struct fio_cq_state* state) {
 }
 
 static int deferred_result(struct fio_cq_state* state, astia_rings* ring,
-                           uint64_t user_data, long* result) {    size_t i;
+                           uint64_t user_data, long* result) {
+    size_t i;
 
     for (i = 0; i < state->count; ++i) {
         if (state->entries[i].ring == ring && state->entries[i].user_data == user_data) {
@@ -146,8 +149,8 @@ static int deferred_result(struct fio_cq_state* state, astia_rings* ring,
     return 0;
 }
 
-static int defer_result(struct fio_cq_state* state, astia_rings* ring,
-                        uint64_t user_data, int32_t result) {
+static int defer_result(struct fio_cq_state* state, astia_rings* ring, uint64_t user_data,
+                        int32_t result) {
     if (state->count >= RING_CQ_ENTRIES)
         return 0;
 
@@ -285,6 +288,7 @@ static long transact(uint32_t op, int32_t fd, uint64_t off, const void* addr,
     }
 
     state = cq_state();
+
     cq_lock(state);
 
     const int deferred_full = state->count >= RING_CQ_ENTRIES;
@@ -294,8 +298,8 @@ static long transact(uint32_t op, int32_t fd, uint64_t off, const void* addr,
     if (deferred_full)
         return -EAGAIN;
 
-    r     = g_ring;
-    tag   = ++g_tag;
+    r   = g_ring;
+    tag = ++g_tag;
 
     s = astia_sqe_slot(r);
     if (s == NULL) {
@@ -528,12 +532,12 @@ void __astia_fio_prepare_exec(void) {
     if (g_ring != NULL)
         (void) astia_io_destroy(g_ring);
 
-    g_ring             = NULL;
-    g_inflight         = 0;
-    g_tag              = 0;
-    g_signal_ring      = NULL;
-    g_signal_tag       = 0;
-    g_signal_inflight  = 0;
+    g_ring                  = NULL;
+    g_inflight              = 0;
+    g_tag                   = 0;
+    g_signal_ring           = NULL;
+    g_signal_tag            = 0;
+    g_signal_inflight       = 0;
     g_signal_cq_state.count = 0;
     g_signal_cq_state.lock  = 0;
 }
@@ -545,12 +549,12 @@ void __astia_fio_prepare_fork(void) {
     if (g_ring != NULL)
         (void) astia_io_destroy(g_ring);
 
-    g_ring             = NULL;
-    g_inflight         = 0;
-    g_tag              = 0;
-    g_signal_ring      = NULL;
-    g_signal_tag       = 0;
-    g_signal_inflight  = 0;
+    g_ring                  = NULL;
+    g_inflight              = 0;
+    g_tag                   = 0;
+    g_signal_ring           = NULL;
+    g_signal_tag            = 0;
+    g_signal_inflight       = 0;
     g_signal_cq_state.count = 0;
     g_signal_cq_state.lock  = 0;
 }
