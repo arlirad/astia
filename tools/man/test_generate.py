@@ -322,10 +322,10 @@ class GenerateTest(unittest.TestCase):
         names = {path.name for path in (REPO_ROOT / "docs/2").rglob("*.md")}
         for name in ("aarch64-virt-boot", "README", "ctest", "module-abi", "architecture-boundaries"):
             self.assertNotIn(f"{name}.md", names)
-        self.assertEqual(len(generate.libc_pages()), 51)
+        self.assertEqual(len(generate.libc_pages()), 70)
         self.assertTrue(all(section == 3 for _, _, _, section in generate.libc_pages()))
         libc_names = {name for name, _, _, _ in generate.libc_pages()}
-        self.assertEqual(len(libc_names), 51)
+        self.assertEqual(len(libc_names), 70)
         self.assertEqual(
             {page["name"] for page in docs.section2},
             {name for _, name in generate.syscall_abi(ABI_HEADER)},
