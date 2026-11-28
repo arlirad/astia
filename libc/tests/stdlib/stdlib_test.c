@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <float.h>
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -117,10 +118,70 @@ static void test_strtod(void) {
     errno = 0;
 
     {
-        double value = strtod("1e309", NULL);
+        double value = strtod("1e400", NULL);
 
-        CHECK(value == DBL_MAX);
+        CHECK(value == HUGE_VAL);
+        CHECK(isinf(value));
         CHECK(errno == ERANGE);
+    }
+
+    errno = 0;
+
+    {
+        double value = strtod("-1e400", NULL);
+
+        CHECK(value == -HUGE_VAL);
+        CHECK(isinf(value));
+        CHECK(errno == ERANGE);
+    }
+
+    errno = 0;
+
+    {
+        double value = strtod("0x1p99999", NULL);
+
+        CHECK(value == HUGE_VAL);
+        CHECK(isinf(value));
+        CHECK(errno == ERANGE);
+    }
+
+    errno = 0;
+
+    {
+        double value = strtod("1.7976931348623157e308", NULL);
+
+        CHECK(value > 0.0 && value <= DBL_MAX);
+        CHECK(!isinf(value));
+        CHECK(errno == 0);
+    }
+
+    errno = 0;
+
+    {
+        double value = strtod("1.7976931348623159e308", NULL);
+
+        CHECK(value == HUGE_VAL);
+        CHECK(isinf(value));
+        CHECK(errno == ERANGE);
+    }
+
+    errno = 0;
+
+    {
+        double value = strtod("inf", &end);
+
+        CHECK(value == HUGE_VAL);
+        CHECK(*end == '\0');
+        CHECK(errno == 0);
+    }
+
+    errno = 0;
+
+    {
+        double value = strtod("-inf", NULL);
+
+        CHECK(value == -HUGE_VAL);
+        CHECK(errno == 0);
     }
 
     errno = 0;
