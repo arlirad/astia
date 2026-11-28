@@ -107,6 +107,12 @@ table of 64 open inodes; opening another inode when it is full fails.
   descriptors with the `64bit` feature, and `metadata_csum_seed` are supported.
   `RO_COMPAT_ORPHAN_PRESENT` is accepted and its pending orphans are cleaned up
   before the mount is usable.
+- Block numbers, byte offsets, group counts and descriptor offsets are 64-bit.
+  Volumes larger than 16 TiB and block numbers above 2^32 are supported; only
+  legacy indirect-block inodes stay limited to 32-bit pointers. Groups marked
+  `BLOCK_UNINIT` / `INODE_UNINIT` by `mke2fs` are initialised on first
+  allocation (bitmap rebuilt from metadata, counters recomputed, inode table
+  zeroed), so lazy-initialised images allocate safely.
 - The mount lock serialises metadata mutation. Device I/O is coroutine-based:
   file data paths await the block device directly and release the lock before
   each await, while synchronous VFS metadata entry points drive the coroutine
@@ -134,6 +140,13 @@ table of 64 open inodes; opening another inode when it is full fails.
 - `ext4_stock_test` mounts stock `mke2fs` images (1 KiB and 4 KiB blocks,
   default features) through the same tool in `normal` mode and checks the
   output with `e2fsck -fn`, `dumpe2fs` and `debugfs`.
+- `ext4_big_test` creates a sparse 17 TiB `mke2fs` image, verifies with
+  `dumpe2fs` that it has more than 2^32 blocks and the `64bit` feature,
+  allocates/writes/frees blocks above 2^32 in the last group and in a
+  `BLOCK_UNINIT` group, crosses into an `INODE_UNINIT` group, then mounts
+  through the VFS and checks `/bigdir/large.txt` byte for byte. Both phases
+  run under `e2fsck -fn`. The image lives on tmpfs when the build filesystem
+  cannot hold a 17 TiB sparse file (ext4 caps it at 16 TiB).
 - `ext4_legacy_test` mounts `mke2fs -t ext3` and `-t ext2` images (1 KiB blocks,
   128-byte inodes) through the same tool in `legacy-read` mode, reads a 200 KiB
   indirect-block file and compares it byte for byte, and asserts the mount is

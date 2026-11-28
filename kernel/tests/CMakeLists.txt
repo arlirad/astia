@@ -1372,6 +1372,45 @@ set_tests_properties(astia_ext4_rw_vfs_test PROPERTIES
         ENVIRONMENT "EXT4_RW_DIR=${CMAKE_CURRENT_BINARY_DIR}/ext4-rw-vfs")
 astia_add_test_label(astia_ext4_rw_vfs_test "ext4;filesystem;sanitizer-host-partial")
 
+# The sparse-image tool addresses blocks past 2^32 on a 17 TiB mke2fs image.
+# Its CTest entry runs the script that builds and checks that image.
+add_executable(astia_ext4_sparse_test
+        ${CMAKE_SOURCE_DIR}/modules/ext4/tests/ext4_sparse_test.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_mount.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_file.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/module_main.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_disk.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_space.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_extent.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_indirect.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_dir.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_hash.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_journal.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_reader.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/device_ready_host.cpp
+        support/pty_vfs_host.cpp
+        support/interrupts_host.cpp
+        support/freestanding_new.cpp
+)
+set_target_properties(astia_ext4_sparse_test PROPERTIES LINK_OPTIONS "")
+target_link_libraries(astia_ext4_sparse_test PRIVATE c astia_test_support fs)
+target_include_directories(astia_ext4_sparse_test PRIVATE
+        ${_astia_test_includes}
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
+        ${CMAKE_SOURCE_DIR}/modules/ext4)
+target_compile_options(astia_ext4_sparse_test PRIVATE
+        -fno-threadsafe-statics -fno-rtti -fno-pie)
+target_compile_definitions(astia_ext4_sparse_test PRIVATE ASTIA_HOST_TEST=1)
+target_link_options(astia_ext4_sparse_test PRIVATE
+        "-Wl,-no-pie"
+        "-Wl,--defsym=__kernel_start=0x08000000"
+        "-Wl,--defsym=__kernel_end=0x08002000")
+astia_apply_host_sanitizers(astia_ext4_sparse_test)
+
 add_test(NAME ext4_journal_vfs_test
         COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_journal_vfs_test.sh
                 $<TARGET_FILE:astia_ext4_rw_vfs_test>
@@ -1388,6 +1427,15 @@ add_test(NAME ext4_stock_test
 set_tests_properties(ext4_stock_test PROPERTIES
         ENVIRONMENT "EXT4_STOCK_DIR=${CMAKE_CURRENT_BINARY_DIR}/ext4-stock")
 astia_add_test_label(ext4_stock_test "ext4;filesystem;sanitizer-host-partial")
+
+add_test(NAME ext4_big_test
+        COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_big_test.sh
+                $<TARGET_FILE:astia_ext4_sparse_test>
+                ${CMAKE_CURRENT_BINARY_DIR}/ext4-big)
+set_tests_properties(ext4_big_test PROPERTIES
+        ENVIRONMENT "EXT4_BIG_DIR=${CMAKE_CURRENT_BINARY_DIR}/ext4-big"
+        TIMEOUT 1800)
+astia_add_test_label(ext4_big_test "ext4;filesystem;big;sanitizer-host-partial")
 
 add_test(NAME ext4_legacy_test
         COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_legacy_test.sh
@@ -2767,7 +2815,7 @@ foreach (_astia_vga_test IN ITEMS astia_pvh_test astia_framebuffer_test astia_vi
         astia_add_test_label(${_astia_vga_test} "vga;pvh;ttv0")
     endif()
 endforeach()
-foreach (_astia_ext4_test IN ITEMS astia_ext4_test astia_ext4_real_test astia_ext4_vfs_test astia_ext4_rw_vfs_test ext4_journal_vfs_test ext4_stock_test ext4_legacy_test ext4_orphan_test ext4_indexed_test)
+foreach (_astia_ext4_test IN ITEMS astia_ext4_test astia_ext4_real_test astia_ext4_vfs_test astia_ext4_rw_vfs_test astia_ext4_sparse_test ext4_journal_vfs_test ext4_stock_test ext4_big_test ext4_legacy_test ext4_orphan_test ext4_indexed_test)
     if(TEST ${_astia_ext4_test})
         astia_add_test_label(${_astia_ext4_test} "ext4;filesystem")
     endif()

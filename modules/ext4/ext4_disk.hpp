@@ -26,6 +26,7 @@ namespace astia::ext4 {
 
     inline constexpr u32 compat_has_journal      = 0x0004;
     inline constexpr u32 compat_dir_index        = 0x0020;
+    inline constexpr u32 compat_sparse_super2    = 0x0200;
     inline constexpr u32 compat_orphan_file      = 0x1000;
     inline constexpr u32 incompat_filetype       = 0x0002;
     inline constexpr u32 incompat_recover        = 0x0004;
@@ -64,6 +65,10 @@ namespace astia::ext4 {
     inline constexpr u8 dirent_fifo      = 5;
     inline constexpr u8 dirent_socket    = 6;
     inline constexpr u8 dirent_symlink   = 7;
+
+    inline constexpr u16 group_flag_inode_uninit  = 0x0001;
+    inline constexpr u16 group_flag_block_uninit  = 0x0002;
+    inline constexpr u16 group_flag_inode_zeroed  = 0x0004;
 
     inline constexpr u32 sector_size_min = 512;
     inline constexpr u32 sector_size_max = 4096;
@@ -201,6 +206,8 @@ namespace astia::ext4 {
         void set_default_mount_opts(u32 value);
         u32 first_meta_bg() const;
         void set_first_meta_bg(u32 value);
+        u32 reserved_gdt_blocks() const;
+        u32 backup_bgs(u32 index) const;
         u32 mkfs_time() const;
         void set_mkfs_time(u32 value);
         u16 want_extra_isize() const;

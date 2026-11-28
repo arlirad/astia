@@ -5,6 +5,11 @@ namespace astia::ext4 {
         constexpr u32 direct_blocks  = 12;
         constexpr u32 pointer_blocks = 15;
         constexpr u32 max_levels     = 3;
+        constexpr u64 pointer_limit  = 0xFFFFFFFFu;
+
+        bool representable(u64 block) {
+            return block <= pointer_limit;
+        }
 
         bool map_node(volume& v, u64 block, u32 level, u32 logical,
                       u64& physical) {
@@ -13,6 +18,9 @@ namespace astia::ext4 {
 
                 return true;
             }
+
+            if (!representable(block))
+                return false;
 
             const u64 blocks = v.blocks_count();
 
@@ -54,13 +62,16 @@ namespace astia::ext4 {
                 return true;
             }
 
+            if (!representable(child))
+                return false;
+
             return map_node(v, child, level - 1,
                             static_cast<u32>(logical % span), physical);
         }
 
         bool free_tree(volume& v, space& alloc, u64 block, u32 level,
                        u64& freed, u64 sectors_per_block) {
-            if (level == 0 || block >= v.blocks_count())
+            if (level == 0 || !representable(block) || block >= v.blocks_count())
                 return false;
 
             const u32 pointers = v.block_size() / 4;
@@ -78,6 +89,9 @@ namespace astia::ext4 {
 
                 if (child == 0)
                     continue;
+
+                if (!representable(child))
+                    return false;
 
                 if (level == 1) {
                     if (!alloc.free_block(child))

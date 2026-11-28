@@ -102,10 +102,25 @@ path.
 `volume::open()` accepts the incompatible features `filetype`, `recover`,
 `extents`, `64bit`, `csum_seed`, `largedir` and `flex_bg`, and the
 read-only-compatible features `sparse_super`, `large_file`, `huge_file`,
-`gdt_csum`, `dir_nlink`, `extra_isize`, `metadata_csum` and `orphan_present`.
-`csum_seed` requires `metadata_csum`, as does `gdt_csum`; `metadata_csum`
+`gdt_csum`, `dir_nlink`, `extra_isize`, `metadata_csum` and
+`orphan_present`.
+Compat features are not refused; `sparse_super2` is honoured when picking
+backup superblock/GDT locations for lazy group initialisation. `csum_seed`
+requires `metadata_csum`, as does `gdt_csum`; `metadata_csum`
 requires checksum type 1. The `64bit` bit requires 64-byte group descriptors,
-which are parsed and checksummed in full. `orphan_present` is accepted: the
+which are parsed and checksummed in full. Block numbers, byte offsets, group
+counts and descriptor offsets are 64-bit throughout, so volumes with more than
+2^32 blocks (larger than 16 TiB at 4 KiB blocks) and block numbers above
+2^32 are addressed and allocated directly; only the legacy indirect-block
+inode format remains limited to 32-bit block pointers. Groups that `mke2fs`
+left lazy-initialised (`BLOCK_UNINIT` / `INODE_UNINIT`) are initialised on
+first allocation: the block bitmap is rebuilt from the group's metadata
+(bitmaps, inode table, superblock/GDT backups and padding), free counters are
+recomputed for that group and adjusted in the superblock, and the inode table
+and inode bitmap are zeroed before use. A group whose geometry makes
+initialisation ambiguous is skipped rather than allocated from garbage.
+
+`orphan_present` is accepted: the
 orphan list and orphan file are processed before a read-write mount becomes
 usable, and the bit is cleared on success. An inode unlinked while still open
 is registered in the orphan file (or legacy list) before `links_count` reaches
@@ -176,6 +191,14 @@ is full fails.
 - `ext4_stock_test` mounts stock `mke2fs` images with 1 KiB and 4 KiB blocks
   and default features through the RW tool, then checks the outputs with
   `e2fsck -fn`, `dumpe2fs` and `debugfs`.
+- `ext4_big_test` builds a sparse 17 TiB image (`mke2fs -b 4096`), asserts
+  that its block count exceeds 2^32 and that `64bit` is present, allocates,
+  writes and frees a block in the last group and in a `BLOCK_UNINIT` group
+  (forcing lazy block-bitmap initialisation), crosses into an `INODE_UNINIT`
+  group, then mounts through the VFS, writes and rereads `/bigdir/large.txt`,
+  and checks both phases with `e2fsck -fn` and `debugfs`. The 17 TiB sparse
+  file needs tmpfs because the ext4 build filesystem caps files at 16 TiB, so
+  the script falls back to `${TMPDIR:-/tmp}/astia-ext4-big` and removes it.
 - `ext4_legacy_test` mounts `mke2fs -t ext3`/`-t ext2` images (1 KiB blocks,
   128-byte inodes) read-only through the RW tool in `legacy-read` mode, verifies
   a 200 KiB indirect-block file against its byte pattern, and checks that
@@ -203,7 +226,8 @@ that a real VFS replay recovers the committed file contents.
   index. Root growth is implemented but not exercised by a fixture.
 - xattrs, ACLs, encryption, and inline data.
 - bigalloc.
-- 64-bit high block numbers and volumes larger than 16 TiB.
+- Legacy indirect-block inodes remain limited to 32-bit block pointers, so
+  they cannot address blocks above 2^32; extents inodes have no such limit.
 - External journal devices.
 - Quota.
 - fsck-time-only fields such as MMP.

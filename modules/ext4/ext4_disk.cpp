@@ -423,6 +423,17 @@ namespace astia::ext4 {
         set32(0x104, value);
     }
 
+    u32 superblock::reserved_gdt_blocks() const {
+        return get16(0xCE);
+    }
+
+    u32 superblock::backup_bgs(u32 index) const {
+        if (index > 1)
+            return 0;
+
+        return get32(0x24C + index * 4);
+    }
+
     u32 superblock::mkfs_time() const {
         return get32(0x108);
     }
@@ -1126,9 +1137,6 @@ namespace astia::ext4 {
             return false;
 
         if ((incompat & incompat_64bit) != 0 && descriptor_size < 64)
-            return false;
-
-        if ((incompat & incompat_64bit) != 0 && _sb.blocks_count() > 0xFFFFFFFFu)
             return false;
 
         const u32 first_data_block_value = _sb.first_data_block();
