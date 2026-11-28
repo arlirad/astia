@@ -75,6 +75,23 @@ cleared, the superblock is marked clean, and the whole cleanup commits through
 the attached journal. A cleanup failure refuses the mount; a read-only source
 mounts read-only and logs that orphans were not processed.
 
+Inodes record all four ext4 timestamps (`atime`, `mtime`, `ctime` and
+`crtime`) with the extra-nanosecond encoding: the 32-bit base field holds the
+low seconds and the matching `*_extra` word holds the nanoseconds plus the two
+high epoch bits. Timestamps are taken from the kernel realtime source when the
+inode has room for the extra fields (the usual 256-byte inode does) and fall
+back to whole seconds on a 128-byte inode. Every mutation that touches a
+timestamp (create, write, truncate, chmod, chown, touch, mkdir, rename,
+unlink, link and symlink) applies the full seconds-and-nanoseconds value, and
+`touch_node` stores the caller's `file_timestamps` exactly.
+
+A read-write mount increments `s_mnt_count` (wrapping to 1 at
+`s_max_mnt_count` or the 16-bit limit), sets `s_mtime` and `s_wtime` to the
+current seconds, and publishes the superblock before the mount is used. The
+final unmount commits, then writes `s_state = 1` (clean) and a fresh `s_wtime`.
+`s_kbytes_written` grows by the block size in KiB for every filesystem block
+written to its home location, saturating instead of wrapping.
+
 Unlink follows POSIX deferred-free semantics: while an open handle still
 references the inode, `unlink` registers the inode in the orphan file (or the
 legacy `s_last_orphan` list when the orphan-file feature is absent), clears

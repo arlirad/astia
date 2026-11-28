@@ -76,30 +76,53 @@ namespace astia::ext4 {
         void stamp_now(inode_record& node, bool atime, bool mtime, bool ctime) {
             const fs::file_timestamps now = fs::current_timestamps();
 
-            if (atime) {
-                node.set_atime(static_cast<u32>(now.atime_sec));
-                node.set_atime_extra(0);
-            }
+            if (atime)
+                (void) node.set_atime_time(now.atime_sec, now.atime_nsec);
 
-            if (mtime) {
-                node.set_mtime(static_cast<u32>(now.mtime_sec));
-                node.set_mtime_extra(0);
-            }
+            if (mtime)
+                (void) node.set_mtime_time(now.mtime_sec, now.mtime_nsec);
 
-            if (ctime) {
-                node.set_ctime(static_cast<u32>(now.ctime_sec));
-                node.set_ctime_extra(0);
-            }
+            if (ctime)
+                (void) node.set_ctime_time(now.ctime_sec, now.ctime_nsec);
         }
 
         void apply_timestamps(inode_record& node,
                               const fs::file_timestamps& times) {
-            node.set_atime(static_cast<u32>(times.atime_sec));
-            node.set_atime_extra(0);
-            node.set_mtime(static_cast<u32>(times.mtime_sec));
-            node.set_mtime_extra(0);
-            node.set_ctime(static_cast<u32>(times.ctime_sec));
-            node.set_ctime_extra(0);
+            (void) node.set_atime_time(times.atime_sec, times.atime_nsec);
+            (void) node.set_mtime_time(times.mtime_sec, times.mtime_nsec);
+            (void) node.set_ctime_time(times.ctime_sec, times.ctime_nsec);
+        }
+
+        u32 current_seconds() {
+            return static_cast<u32>(fs::current_timestamps().mtime_sec);
+        }
+
+        /// Count a read-write mount: bump `s_mnt_count`, wrapping to 1 at
+        /// `s_max_mnt_count` (or the field width), and stamp `s_mtime` and
+        /// `s_wtime`.
+        bool record_mount(volume& v) {
+            superblock& sb    = v.sb();
+            const u16   limit = sb.max_mnt_count();
+            u16         count = static_cast<u16>(sb.mnt_count() + 1u);
+
+            if (count == 0 || (limit != 0xFFFF && count > limit))
+                count = 1;
+
+            sb.set_mnt_count(count);
+            sb.set_mtime(current_seconds());
+            sb.set_wtime(current_seconds());
+            v.mark_superblock_dirty();
+
+            return v.write_superblock_home();
+        }
+
+        /// Leave a clean superblock behind after the final journal commit.
+        bool record_unmount(volume& v) {
+            v.sb().set_state(1);
+            v.sb().set_wtime(current_seconds());
+            v.mark_superblock_dirty();
+
+            return v.write_superblock_home();
         }
 
         u32 deletion_time() {
@@ -253,8 +276,8 @@ namespace astia::ext4 {
     mount::~mount() {
         // unmount_type() drops the mount without a VFS sync hook, so flush the
         // mounted journal here. A simulated power loss must not write anything.
-        if (_writable && !_journal.crashed())
-            (void) _volume.sync();
+        if (_writable && !_journal.crashed() && _volume.sync())
+            (void) record_unmount(_volume);
 
         _volume.attach_journal(nullptr);
     }
@@ -375,10 +398,16 @@ namespace astia::ext4 {
 
         inode_record root;
 
-        if (!_volume.read_inode(2, root))
+        if (!_volume.read_inode(2, root) || !root.is_directory())
             return false;
 
-        return root.is_directory();
+        if (writable && !record_mount(_volume)) {
+            logs::error("mount counters could not be written");
+
+            return false;
+        }
+
+        return true;
     }
 
     bool mount::cleanup_orphan_inode(inode_record& node) {
@@ -1217,6 +1246,8 @@ namespace astia::ext4 {
                 }
             }
 
+            _volume.count_written_block();
+
             input += amount;
             position += amount;
             remaining -= amount;
@@ -1744,6 +1775,23 @@ namespace astia::ext4 {
         return lookup(path, node) ? gid_t(node.gid()) : gid_t{};
     }
 
+    fs::file_timestamps mount::timestamps_of(const inode_record& node) {
+        fs::file_timestamps result;
+
+        const inode_time atime = node.atime_time();
+        const inode_time mtime = node.mtime_time();
+        const inode_time ctime = node.ctime_time();
+
+        result.atime_sec  = atime.seconds;
+        result.atime_nsec = atime.nanoseconds;
+        result.mtime_sec  = mtime.seconds;
+        result.mtime_nsec = mtime.nanoseconds;
+        result.ctime_sec  = ctime.seconds;
+        result.ctime_nsec = ctime.nanoseconds;
+
+        return result;
+    }
+
     fs::file_timestamps mount::node_timestamps(const char* path) const {
         fs::file_timestamps result;
 
@@ -1754,14 +1802,7 @@ namespace astia::ext4 {
         if (!lookup(path, node))
             return result;
 
-        result.atime_sec  = node.atime();
-        result.atime_nsec = node.atime_extra() >> 2;
-        result.mtime_sec  = node.mtime();
-        result.mtime_nsec = node.mtime_extra() >> 2;
-        result.ctime_sec  = node.ctime();
-        result.ctime_nsec = node.ctime_extra() >> 2;
-
-        return result;
+        return timestamps_of(node);
     }
 
     long mount::mkdir(const char* path, fs::file_mode mode) {

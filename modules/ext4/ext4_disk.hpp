@@ -212,6 +212,9 @@ namespace astia::ext4 {
         void set_mkfs_time(u32 value);
         u16 want_extra_isize() const;
         void set_want_extra_isize(u16 value);
+        u64 kbytes_written() const;
+        void set_kbytes_written(u64 value);
+        void add_kbytes_written(u64 amount);
         u32 flags() const;
         void set_flags(u32 value);
         u8 checksum_type() const;
@@ -283,6 +286,11 @@ namespace astia::ext4 {
         void set32(u32 offset, u32 value);
     };
 
+    struct inode_time {
+        u64 seconds     = 0;
+        u32 nanoseconds = 0;
+    };
+
     struct inode_record {
         bool parse(const u8* bytes, u32 size, u32 inode_number);
         node_type type() const;
@@ -324,6 +332,14 @@ namespace astia::ext4 {
         void set_crtime(u32 value);
         u32 crtime_extra() const;
         void set_crtime_extra(u32 value);
+        inode_time atime_time() const;
+        inode_time ctime_time() const;
+        inode_time mtime_time() const;
+        inode_time crtime_time() const;
+        bool set_atime_time(u64 seconds, u32 nanoseconds);
+        bool set_ctime_time(u64 seconds, u32 nanoseconds);
+        bool set_mtime_time(u64 seconds, u32 nanoseconds);
+        bool set_crtime_time(u64 seconds, u32 nanoseconds);
         u16 links_count() const;
         void set_links_count(u16 value);
         u64 blocks() const;
@@ -354,6 +370,10 @@ namespace astia::ext4 {
         void set16(u32 offset, u16 value);
         u32 get32(u32 offset) const;
         void set32(u32 offset, u32 value);
+        bool      time_extra_fits(u32 offset) const;
+        inode_time read_time(u32 seconds_offset, u32 extra_offset) const;
+        bool       write_time(u32 seconds_offset, u32 extra_offset, u64 seconds,
+                              u32 nanoseconds);
         u32 checksum_value(u32 seed) const;
         bool has_checksum_hi() const;
     };
@@ -411,6 +431,9 @@ namespace astia::ext4 {
         bool read_home_block(u64 block, void* output);
         bool write_home_block(u64 block, const void* input);
         bool write_data_block(u64 block, const void* input);
+        /// Account one filesystem block written to its home location in
+        /// `s_kbytes_written`, saturating at the field width.
+        void count_written_block();
 
         void     attach_journal(journal* value);
         journal* attached_journal() const {

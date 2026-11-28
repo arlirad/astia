@@ -1230,6 +1230,71 @@ int main(int argc, char** argv) {
 
     verify = {};
 
+    if (!check(astia::fs::make_directory(
+                   "/tmp/ext4/times",
+                   astia::fs::file_mode(astia::fs::directory_dir,
+                                        astia::fs::file_permissions(0755))) == 0,
+               "mkdir times"))
+        return 1;
+
+    astia::fs::file_timestamps times{};
+
+    times.atime_sec  = 1700000001;
+    times.atime_nsec = 123456789;
+    times.mtime_sec  = 1700000002;
+    times.mtime_nsec = 987654321;
+    times.ctime_sec  = 1700000003;
+    times.ctime_nsec = 500000000;
+
+    if (!check(astia::fs::touch_path("/tmp/ext4/times", times, true) == 0,
+               "touch times"))
+        return 1;
+
+    const astia::fs::file_timestamps recorded =
+        astia::fs::node_timestamps("/tmp/ext4/times");
+
+    if (!check(recorded.atime_sec == times.atime_sec &&
+                   recorded.atime_nsec == times.atime_nsec &&
+                   recorded.mtime_sec == times.mtime_sec &&
+                   recorded.mtime_nsec == times.mtime_nsec &&
+                   recorded.ctime_sec == times.ctime_sec &&
+                   recorded.ctime_nsec == times.ctime_nsec,
+               "times round-trip seconds and nanoseconds"))
+        return 1;
+
+    auto times_handle = astia::fs::open("/tmp/ext4/times", ASTIA_AIO_O_RDONLY);
+
+    if (!check_handle(times_handle, "open times") ||
+        !check(times_handle.get() != nullptr &&
+                   times_handle->parent().get() != nullptr,
+               "times handle has parent"))
+        return 1;
+
+    const astia::fs::file_timestamps via_handle = times_handle->timestamps();
+    const astia::fs::file_timestamps via_parent =
+        times_handle->parent()->timestamps();
+
+    if (!check(via_handle.atime_sec == times.atime_sec &&
+                   via_handle.atime_nsec == times.atime_nsec &&
+                   via_handle.mtime_sec == times.mtime_sec &&
+                   via_handle.mtime_nsec == times.mtime_nsec &&
+                   via_handle.ctime_sec == times.ctime_sec &&
+                   via_handle.ctime_nsec == times.ctime_nsec,
+               "file timestamps match touch") ||
+        !check(via_parent.atime_sec == times.atime_sec &&
+                   via_parent.atime_nsec == times.atime_nsec &&
+                   via_parent.mtime_sec == times.mtime_sec &&
+                   via_parent.mtime_nsec == times.mtime_nsec &&
+                   via_parent.ctime_sec == times.ctime_sec &&
+                   via_parent.ctime_nsec == times.ctime_nsec,
+               "parent timestamps match touch") ||
+        !check(times_handle->mtime_sec() == times.mtime_sec &&
+                   times_handle->mtime_nsec() == times.mtime_nsec,
+               "file mtime accessors match touch"))
+        return 1;
+
+    times_handle = {};
+
     if (!check(astia::fs::unmount_type("/tmp/ext4") == 0, "unmount ext4 again"))
         return 1;
 

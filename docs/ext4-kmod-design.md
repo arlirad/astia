@@ -69,6 +69,17 @@ directories). Superblock free counters and state are written with each
 committed transaction. File data is written to its home block
 before the metadata transaction commits, giving ordered-data semantics.
 
+Inode timestamps use the ext4 extra-nanosecond encoding: the base 32-bit field
+keeps the low seconds and its `*_extra` word carries the nanoseconds and the
+two high epoch bits. `atime`, `mtime`, `ctime` and `crtime` are all recorded;
+the extra fields are written only when `128 + extra_isize` covers them, so
+128-byte inodes fall back to whole seconds. A read-write mount increments
+`s_mnt_count` (wrapping at `s_max_mnt_count` or the 16-bit limit), stamps
+`s_mtime`/`s_wtime` and writes the superblock before user work starts. Unmount
+writes the clean `s_state` and a fresh `s_wtime` after the final commit.
+`s_kbytes_written` is increased by the block size in KiB for every filesystem
+block written to its home location, saturating at the field width.
+
 ## Journaling
 
 Read-write mounts use the in-filesystem JBD2 journal. The journal must have a

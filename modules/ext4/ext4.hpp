@@ -72,6 +72,9 @@ namespace astia::ext4 {
         long            chmod(fs::file_permissions permissions) override;
         long            chown(uid_t uid, gid_t gid) override;
         long            touch(const fs::file_timestamps& times) override;
+        fs::file_timestamps timestamps() const override;
+        u64             mtime_sec() const override;
+        u64             mtime_nsec() const override;
 
         private:
         long read_ready(void* buffer, u32 length, u64 offset) override;
@@ -201,6 +204,7 @@ namespace astia::ext4 {
 
         static fs::file_type vfs_type(ext4::node_type type);
         static fs::file_mode vfs_mode(const inode_record& node);
+        static fs::file_timestamps timestamps_of(const inode_record& node);
 
         char _source_path[fs::path_max]{};
 

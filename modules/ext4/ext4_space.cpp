@@ -381,14 +381,11 @@ namespace astia::ext4 {
             out.set_extra_isize(extra_isize_for(v));
 
             const fs::file_timestamps stamps = fs::current_timestamps();
-            const u32                 atime  = static_cast<u32>(stamps.atime_sec);
-            const u32                 ctime  = static_cast<u32>(stamps.ctime_sec);
-            const u32                 mtime  = static_cast<u32>(stamps.mtime_sec);
 
-            out.set_atime(atime);
-            out.set_ctime(ctime);
-            out.set_mtime(mtime);
-            out.set_crtime(ctime);
+            (void) out.set_atime_time(stamps.atime_sec, stamps.atime_nsec);
+            (void) out.set_ctime_time(stamps.ctime_sec, stamps.ctime_nsec);
+            (void) out.set_mtime_time(stamps.mtime_sec, stamps.mtime_nsec);
+            (void) out.set_crtime_time(stamps.ctime_sec, stamps.ctime_nsec);
 
             if (type == node_type::regular || type == node_type::directory) {
                 out.set_flags(inode_extents);

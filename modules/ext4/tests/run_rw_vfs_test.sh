@@ -57,6 +57,43 @@ run_pass() {
 
     e2fsck -fn "$out"
 
+    header=$(dumpe2fs -h "$out" 2>/dev/null)
+    printf '%s\n' "$header"
+
+    mount_count=$(printf '%s\n' "$header" |
+        sed -n 's/^Mount count: *//p' | head -n 1)
+
+    if [ -z "$mount_count" ] || [ "$mount_count" -lt 1 ]; then
+        echo "mount count was not incremented (${label}): ${mount_count:-missing}" >&2
+        exit 1
+    fi
+
+    if ! printf '%s\n' "$header" |
+        grep -Eq '^Filesystem state:[[:space:]]*clean'; then
+        echo "filesystem state is not clean (${label})" >&2
+        exit 1
+    fi
+
+    times=$(debugfs -R 'stat /times' "$out" 2>/dev/null || true)
+    printf '%s\n' "$times"
+
+    # debugfs prints the raw ext4 *_extra word in the second hex field, i.e.
+    # (nanoseconds << 2) | epoch_bits, not the decoded nanosecond value.
+    if ! printf '%s\n' "$times" | grep -q 'atime: 0x6553f101:1d6f3454'; then
+        echo "times atime seconds/nanoseconds missing (${label})" >&2
+        exit 1
+    fi
+
+    if ! printf '%s\n' "$times" | grep -q 'mtime: 0x6553f102:eb79a2c4'; then
+        echo "times mtime seconds/nanoseconds missing (${label})" >&2
+        exit 1
+    fi
+
+    if ! printf '%s\n' "$times" | grep -q 'ctime: 0x6553f103:77359400'; then
+        echo "times ctime seconds/nanoseconds missing (${label})" >&2
+        exit 1
+    fi
+
     content=$(debugfs -R 'cat /result/persisted.txt' "$out" 2>/dev/null)
     printf '%s\n' "$content"
 

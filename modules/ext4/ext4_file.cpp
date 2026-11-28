@@ -260,4 +260,16 @@ namespace astia::ext4 {
 
         return _owner->touch_node(_node, times);
     }
+
+    fs::file_timestamps file::timestamps() const {
+        return mount::timestamps_of(_node);
+    }
+
+    u64 file::mtime_sec() const {
+        return _node.mtime_time().seconds;
+    }
+
+    u64 file::mtime_nsec() const {
+        return _node.mtime_time().nanoseconds;
+    }
 } // namespace astia::ext4

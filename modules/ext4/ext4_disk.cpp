@@ -8,7 +8,20 @@ namespace astia::ext4 {
         constexpr u32 crc32c_polynomial      = 0x82F63B78u;
         constexpr u32 superblock_block    = 1024;
         constexpr u32 superblock_checksum = 0x3FC;
+        constexpr u32 superblock_kbytes   = 0x178;
         constexpr u32 group_count_limit   = 1u << 24;
+
+        constexpr u32 inode_atime_offset        = 0x08;
+        constexpr u32 inode_ctime_offset        = 0x0C;
+        constexpr u32 inode_mtime_offset        = 0x10;
+        constexpr u32 inode_extra_isize_offset  = 0x80;
+        constexpr u32 inode_ctime_extra_offset  = 0x84;
+        constexpr u32 inode_mtime_extra_offset  = 0x88;
+        constexpr u32 inode_atime_extra_offset  = 0x8C;
+        constexpr u32 inode_crtime_offset       = 0x90;
+        constexpr u32 inode_crtime_extra_offset = 0x94;
+        constexpr u32 inode_extra_base          = 128;
+        constexpr u32 nanoseconds_per_second    = 1'000'000'000u;
 
         void copy_bytes(u8* destination, const u8* source, usz length) {
             for (usz i = 0; i < length; ++i) {
@@ -448,6 +461,21 @@ namespace astia::ext4 {
 
     void superblock::set_want_extra_isize(u16 value) {
         set16(0x15E, value);
+    }
+
+    u64 superblock::kbytes_written() const {
+        return get64(superblock_kbytes);
+    }
+
+    void superblock::set_kbytes_written(u64 value) {
+        set64(superblock_kbytes, value);
+    }
+
+    void superblock::add_kbytes_written(u64 amount) {
+        const u64 current = get64(superblock_kbytes);
+
+        set64(superblock_kbytes, amount > ~u64{0} - current ? ~u64{0}
+                                                           : current + amount);
     }
 
     u32 superblock::flags() const {
@@ -947,7 +975,101 @@ namespace astia::ext4 {
     }
 
     void inode_record::set_crtime_extra(u32 value) {
-        set32(0x94, value);
+        set32(inode_crtime_extra_offset, value);
+    }
+
+    bool inode_record::time_extra_fits(u32 offset) const {
+        if (inode_size < inode_extra_base)
+            return false;
+
+        const u32 extra = extra_isize();
+
+        if (extra > inode_size - inode_extra_base)
+            return false;
+
+        return inode_extra_base + extra >= offset + 4;
+    }
+
+    inode_time inode_record::read_time(u32 seconds_offset,
+                                       u32 extra_offset) const {
+        inode_time result;
+
+        if (seconds_offset + 4 > inode_size)
+            return result;
+
+        if (seconds_offset >= inode_extra_base && !time_extra_fits(seconds_offset))
+            return result;
+
+        result.seconds = static_cast<u64>(
+            static_cast<i64>(static_cast<i32>(get32(seconds_offset))));
+
+        if (!time_extra_fits(extra_offset))
+            return result;
+
+        const u32 extra = get32(extra_offset);
+
+        result.seconds += static_cast<u64>(extra & 3) << 32;
+        result.nanoseconds = extra >> 2;
+
+        return result;
+    }
+
+    bool inode_record::write_time(u32 seconds_offset, u32 extra_offset,
+                                  u64 seconds, u32 nanoseconds) {
+        if (seconds_offset + 4 > inode_size)
+            return false;
+
+        if (seconds_offset >= inode_extra_base && !time_extra_fits(seconds_offset))
+            return false;
+
+        set32(seconds_offset, static_cast<u32>(seconds));
+
+        if (!time_extra_fits(extra_offset))
+            return false;
+
+        if (nanoseconds >= nanoseconds_per_second)
+            nanoseconds = nanoseconds_per_second - 1;
+
+        set32(extra_offset, static_cast<u32>(nanoseconds << 2) |
+                                static_cast<u32>((seconds >> 32) & 3));
+
+        return true;
+    }
+
+    inode_time inode_record::atime_time() const {
+        return read_time(inode_atime_offset, inode_atime_extra_offset);
+    }
+
+    inode_time inode_record::ctime_time() const {
+        return read_time(inode_ctime_offset, inode_ctime_extra_offset);
+    }
+
+    inode_time inode_record::mtime_time() const {
+        return read_time(inode_mtime_offset, inode_mtime_extra_offset);
+    }
+
+    inode_time inode_record::crtime_time() const {
+        return read_time(inode_crtime_offset, inode_crtime_extra_offset);
+    }
+
+    bool inode_record::set_atime_time(u64 seconds, u32 nanoseconds) {
+        return write_time(inode_atime_offset, inode_atime_extra_offset, seconds,
+                          nanoseconds);
+    }
+
+    bool inode_record::set_ctime_time(u64 seconds, u32 nanoseconds) {
+        return write_time(inode_ctime_offset, inode_ctime_extra_offset, seconds,
+                          nanoseconds);
+    }
+
+    bool inode_record::set_mtime_time(u64 seconds, u32 nanoseconds) {
+        return write_time(inode_mtime_offset, inode_mtime_extra_offset, seconds,
+                          nanoseconds);
+    }
+
+    bool inode_record::set_crtime_time(u64 seconds, u32 nanoseconds) {
+        return write_time(inode_crtime_offset, inode_crtime_extra_offset, seconds,
+                          nanoseconds);
     }
 
     u16 inode_record::links_count() const {
@@ -1001,11 +1123,11 @@ namespace astia::ext4 {
     }
 
     u16 inode_record::extra_isize() const {
-        return get16(0x80);
+        return get16(inode_extra_isize_offset);
     }
 
     void inode_record::set_extra_isize(u16 value) {
-        set16(0x80, value);
+        set16(inode_extra_isize_offset, value);
     }
 
     u32 inode_record::projid() const {
@@ -1584,7 +1706,17 @@ namespace astia::ext4 {
         if (mul_overflow(block, block_size(), offset))
             return false;
 
-        return write_direct_bytes(offset, input, block_size());
+        if (!write_direct_bytes(offset, input, block_size()))
+            return false;
+
+        count_written_block();
+
+        return true;
+    }
+
+    void volume::count_written_block() {
+        _sb.add_kbytes_written(block_size() / 1024);
+        _dirty = true;
     }
 
     bool volume::write_data_block(u64 block, const void* input) {
