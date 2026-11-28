@@ -178,28 +178,80 @@ if [ -z "$launcher" ] && command -v setarch >/dev/null 2>&1; then
     launcher='setarch -R'
 fi
 
+sample_names() {
+    image=$1
+    out=$2
+    status=0
+
+    debugfs -R 'htree /big' "$image" 2>/dev/null |
+        awk '
+            /^Reading directory block / { block = $4; next }
+            /^[0-9]+ 0x[0-9a-f]+-[0-9a-f]+ \([0-9]+\) / {
+                if (block != "" && $4 != "." && $4 != ".." &&
+                    !seen[block]++) {
+                    print $4
+                    count++
+                }
+            }
+            END { exit count >= 2 ? 0 : 1 }
+        ' >"$out" || status=$?
+
+    if [ "$status" -ne 0 ]; then
+        fail "could not collect lookup samples from ${image}"
+    fi
+
+    echo "collected $(wc -l <"$out") leaf samples from ${image}"
+}
+
 run_tool() {
     image=$1
     output=$2
     log=$3
+    mode=${4:-indexed}
+    samples=${5:-}
+    status=0
 
-    if [ -n "$launcher" ]; then
-        $launcher "$tool" "$image" "$output" indexed >"$log" 2>&1
+    if [ -n "$samples" ]; then
+        if [ -n "$launcher" ]; then
+            env EXT4_INDEXED_SAMPLES="$samples" $launcher "$tool" "$image" \
+                "$output" "$mode" >"$log" 2>&1 || status=$?
+        else
+            env EXT4_INDEXED_SAMPLES="$samples" "$tool" "$image" "$output" \
+                "$mode" >"$log" 2>&1 || status=$?
+        fi
     else
-        "$tool" "$image" "$output" indexed >"$log" 2>&1
+        if [ -n "$launcher" ]; then
+            $launcher "$tool" "$image" "$output" "$mode" >"$log" 2>&1 ||
+                status=$?
+        else
+            "$tool" "$image" "$output" "$mode" >"$log" 2>&1 || status=$?
+        fi
     fi
 
     cat "$log"
+
+    if [ "$status" -ne 0 ]; then
+        fail "ext4 indexed-directory VFS tool failed for ${image}"
+    fi
 
     if ! grep -qx 'OK' "$log"; then
         fail "ext4 indexed-directory VFS tool did not report OK for ${image}"
     fi
 }
 
-run_tool "$main_image" "$main_output" "${work}/main-tool.log"
-run_tool "$deep_image" "$deep_output" "${work}/deep-tool.log"
-run_tool "$tea_image" "$tea_output" "${work}/tea-tool.log"
-run_tool "$unsigned_image" "$unsigned_output" "${work}/unsigned-tool.log"
+sample_names "$main_image" "${work}/main-samples.txt"
+sample_names "$deep_image" "${work}/deep-samples.txt"
+sample_names "$tea_image" "${work}/tea-samples.txt"
+sample_names "$unsigned_image" "${work}/unsigned-samples.txt"
+
+run_tool "$main_image" "$main_output" "${work}/main-tool.log" indexed \
+    "${work}/main-samples.txt"
+run_tool "$deep_image" "$deep_output" "${work}/deep-tool.log" indexed \
+    "${work}/deep-samples.txt"
+run_tool "$tea_image" "$tea_output" "${work}/tea-tool.log" indexed \
+    "${work}/tea-samples.txt"
+run_tool "$unsigned_image" "$unsigned_output" "${work}/unsigned-tool.log" \
+    indexed "${work}/unsigned-samples.txt"
 
 expected_names() {
     names=$1
@@ -310,4 +362,33 @@ verify_output "$tea_output" "${work}/names.txt" tea 0 22 "" 2
 verify_output "$unsigned_output" "${work}/names.txt" unsigned 0 22 \
     "${work}/unsigned-extra.txt" 2
 
-printf 'ext4 indexed directory insertion test passed\n'
+unlink_input=${work}/main-unlink.img
+unlink_output=${work}/main-unlink-out.img
+cp "$main_output" "$unlink_input"
+run_tool "$unlink_input" "$unlink_output" "${work}/main-unlink-tool.log" \
+    indexed-unlink
+
+status=0
+e2fsck -fn "$unlink_output" >"${work}/main-unlink-fsck.log" 2>&1 || status=$?
+cat "${work}/main-unlink-fsck.log"
+echo "e2fsck -fn ${unlink_output} exited ${status}"
+
+if [ "$status" -ne 0 ]; then
+    fail "e2fsck -fn rejected the indexed-unlink image"
+fi
+
+for victim in new-000.txt new-050.txt new-199.txt added.txt; do
+    if debugfs -R "stat /other/big/${victim}" "$unlink_output" 2>/dev/null |
+        grep -q '^Inode:'; then
+        fail "${victim} survived the indexed unlink"
+    fi
+done
+
+for survivor in new-001.txt new-100.txt new-198.txt known.txt; do
+    if ! debugfs -R "stat /other/big/${survivor}" "$unlink_output" 2>/dev/null |
+        grep -q '^Inode:'; then
+        fail "${survivor} is missing after the indexed unlink"
+    fi
+done
+
+printf 'ext4 indexed directory lookup test passed\n'

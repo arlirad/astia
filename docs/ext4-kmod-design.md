@@ -40,10 +40,11 @@ vtables that a live mount still points at.
   fan-out and bounds/overflow validation. It is read-and-free only; allocation
   requests for an indirect inode are refused.
 - `directory` iterates and searches dirents, creates and removes entries,
-  maintains `.` and `..`, maintains HTree indexes on insertion (hash probe,
-  leaf split, interior-node split, root growth and `dx_tail` checksums), spills
-  entries into new blocks for linear directories, and writes checksum tails on
-  metadata_csum directories.
+  maintains `.` and `..`, searches indexed directories through the HTree
+  (probing the hashed tree and falling back to a linear scan), maintains HTree
+  indexes on insertion (hash probe, leaf split, interior-node split, root
+  growth and `dx_tail` checksums), spills entries into new blocks for linear
+  directories, and writes checksum tails on metadata_csum directories.
 - `journal` implements JBD2 open, replay, checksum upgrade, transactions, and
   checkpointing.
 - `ext4_mount` and `ext4_file` are the VFS adapter: open/create, read/write,
@@ -159,8 +160,8 @@ mounts read-only. A filesystem without `extents` (ext2/ext3) is accepted
 read-only; `filetype` is required. The mount additionally rejects images with
 blocks beyond the source device, or with a non-directory root.
 
-HTree directories are read, enumerated, searched and mutated through the
-index. Inserting a name computes the superblock's directory hash (legacy,
+HTree directories are searched and mutated through the index, and enumerated
+linearly. Inserting a name computes the superblock's directory hash (legacy,
 half-MD4 or TEA, signed or unsigned), probes the `dx_root`/`dx_node` tree by
 binary search, and inserts into the selected leaf. A full leaf is split by
 hash, the upper half moved to a freshly allocated block, and
@@ -171,10 +172,12 @@ recomputed 8-byte `dx_tail` checksum over the inode number, generation, the
 used entries, and the zeroed tail; leaf blocks keep the 12-byte dirent tail.
 Unsupported hash versions (SipHash, which needs the fscrypt directory key) and
 unsatisfiable structural invariants return a negative errno so the transaction
-aborts instead of writing a partially updated tree. Lookups and enumeration
-still scan directory blocks linearly; only insertion uses the index. Root
-growth is implemented but no fixture forces it. No xattr, ACL, inline-data, or
-encryption support exists.
+aborts instead of writing a partially updated tree. Name lookup reuses that
+probe, scans the selected leaf, and also scans the following leaf when the
+hash equals the following index entry's separator (a split collision range);
+a miss, an unsupported hash, or a bad probe result falls back to the linear
+block scan. Enumeration and removal stay linear. Root growth is implemented but
+no fixture forces it. No xattr, ACL, inline-data, or encryption support exists.
 
 ## Concurrency and lifetime
 
@@ -251,8 +254,9 @@ that a real VFS replay recovers the committed file contents.
 - SipHash directory hashing (version 6) requires the fscrypt directory key and
   is refused with `-EOPNOTSUPP`; indexed directories using it cannot be
   mutated.
-- HTree lookup and enumeration remain linear scans; only insertion uses the
-  index. Root growth is implemented but not exercised by a fixture.
+- HTree enumeration remains a linear scan; lookup and insertion use the index,
+  with lookup falling back to the linear scan. Root growth is implemented but
+  not exercised by a fixture.
 - xattrs, ACLs, encryption, and inline data.
 - Legacy indirect-block inodes remain limited to 32-bit block pointers, so
   they cannot address blocks above 2^32; extents inodes have no such limit.

@@ -879,6 +879,61 @@ int main(int argc, char** argv) {
                 return 1;
         }
 
+        const char* sample_path  = std::getenv("EXT4_INDEXED_SAMPLES");
+        u32         sample_count = 0;
+
+        if (sample_path != nullptr && sample_path[0] != '\0') {
+            std::FILE* samples = std::fopen(sample_path, "r");
+
+            if (!check(samples != nullptr, "open indexed sample list"))
+                return 1;
+
+            char sample[256];
+
+            while (std::fgets(sample, sizeof sample, samples) != nullptr) {
+                usz end = std::strlen(sample);
+
+                while (end > 0 &&
+                       (sample[end - 1] == '\n' || sample[end - 1] == '\r'))
+                    sample[--end] = '\0';
+
+                if (end == 0)
+                    continue;
+
+                char path[512];
+
+                std::snprintf(path, sizeof path, "/tmp/ext4/other/big/%s",
+                              sample);
+
+                auto found = astia::fs::open(path, ASTIA_AIO_O_RDONLY);
+
+                if (!check_handle(found, "open indexed leaf sample") ||
+                    !check(astia::fs::node_type(path) ==
+                               astia::fs::directory_reg,
+                           "indexed leaf sample type")) {
+                    std::fclose(samples);
+
+                    return 1;
+                }
+
+                ++sample_count;
+            }
+
+            std::fclose(samples);
+
+            if (!check(sample_count >= 2, "indexed samples span leaves"))
+                return 1;
+        }
+
+        auto missing = astia::fs::open("/tmp/ext4/other/big/does-not-exist",
+                                       ASTIA_AIO_O_RDONLY);
+
+        if (!check(missing.get() == nullptr,
+                   "missing name absent from indexed directory"))
+            return 1;
+
+        missing = {};
+
         auto verify_added = astia::fs::open("/tmp/ext4/other/big/added.txt",
                                             ASTIA_AIO_O_RDONLY);
 
@@ -898,6 +953,63 @@ int main(int argc, char** argv) {
         if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
                    "unmount indexed ext4") ||
             !check(fake_device.store(output), "store indexed image"))
+            return 1;
+
+        std::printf("OK\n");
+
+        return 0;
+    }
+
+    if (std::strcmp(mode, "indexed-unlink") == 0) {
+        const char* victims[] = {"/tmp/ext4/other/big/new-000.txt",
+                                 "/tmp/ext4/other/big/new-050.txt",
+                                 "/tmp/ext4/other/big/new-199.txt",
+                                 "/tmp/ext4/other/big/added.txt"};
+
+        for (const char* victim : victims) {
+            if (!check(astia::fs::remove_path(victim, false) == 0,
+                       "unlink indexed entry"))
+                return 1;
+
+            auto gone = astia::fs::open(victim, ASTIA_AIO_O_RDONLY);
+
+            if (!check(gone.get() == nullptr,
+                       "unlinked indexed name absent"))
+                return 1;
+        }
+
+        const char* survivors[] = {"/tmp/ext4/other/big/new-001.txt",
+                                   "/tmp/ext4/other/big/new-100.txt",
+                                   "/tmp/ext4/other/big/new-198.txt",
+                                   "/tmp/ext4/other/big/known.txt"};
+
+        for (const char* survivor : survivors) {
+            auto found = astia::fs::open(survivor, ASTIA_AIO_O_RDONLY);
+
+            if (!check_handle(found, "survivor after indexed unlink"))
+                return 1;
+        }
+
+        const char* known_text = "indexed fixture known payload\n";
+
+        auto known = astia::fs::open(survivors[3], ASTIA_AIO_O_RDONLY);
+
+        char known_read[64]{};
+
+        if (!check_handle(known, "reopen known after indexed unlink") ||
+            !check(known.get() != nullptr &&
+                       known->read(known_read, sizeof known_read) ==
+                           static_cast<long>(std::strlen(known_text)),
+                   "read known after indexed unlink") ||
+            !check(std::strcmp(known_read, known_text) == 0,
+                   "known content after indexed unlink"))
+            return 1;
+
+        known = {};
+
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
+                   "unmount indexed unlink ext4") ||
+            !check(fake_device.store(output), "store indexed unlink image"))
             return 1;
 
         std::printf("OK\n");

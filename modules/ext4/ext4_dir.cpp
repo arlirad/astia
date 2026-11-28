@@ -243,6 +243,7 @@ namespace astia::ext4 {
             u32 limit;
             u32 index;
             u32 child;
+            u32 next;
             u32 lower;
             u32 upper;
         };
@@ -529,6 +530,9 @@ namespace astia::ext4 {
             frame.limit   = limit;
             frame.index   = dx_search(block, count_offset, count, hash);
             frame.child   = dx_child(block, count_offset, frame.index);
+            frame.next    = frame.index + 1 < count
+                                ? dx_child(block, count_offset, frame.index + 1)
+                                : 0;
             frame.lower   = frame.index == 0
                                 ? 0
                                 : dx_key(block, count_offset, frame.index) &
@@ -590,6 +594,71 @@ namespace astia::ext4 {
                 return -EIO;
 
             return 0;
+        }
+
+        bool scan_leaf(volume& v, const inode_record& dir, const dx_geometry& g,
+                       u32 logical, lookup_state& state) {
+            u64 physical = 0;
+
+            if (!extent::map(v, dir, logical, physical) || physical == 0)
+                return false;
+
+            u8 block[4096];
+
+            if (!v.read_block(physical, block) || !verify_block(v, dir, block))
+                return false;
+
+            walker      scan(block, g.usable);
+            dirent_view entry{};
+
+            while (scan.next(entry)) {
+                if (entry.inode == 0)
+                    continue;
+
+                if (!name_matches(entry.name, entry.name_len, state.name,
+                                  state.length))
+                    continue;
+
+                state.inode = entry.inode;
+                state.type  = entry.type;
+                state.found = true;
+
+                return true;
+            }
+
+            return scan.valid();
+        }
+
+        bool find_indexed(volume& v, const inode_record& dir, const char* name,
+                          u8 length, u32& inode, u8& type) {
+            dx_geometry g = make_dx_geometry(v);
+            dx_frame    frames[dx_max_frames]{};
+            u8          depth = 0;
+            u32         leaf  = 0;
+            u32         hash  = 0;
+
+            if (dx_probe(v, dir, g, name, length, frames, depth, leaf, hash) < 0)
+                return false;
+
+            lookup_state state{name, length, 0, 0, false};
+
+            if (!scan_leaf(v, dir, g, leaf, state))
+                return false;
+
+            const dx_frame& frame = frames[depth];
+
+            if (!state.found && hash == frame.upper && frame.next != 0 &&
+                frame.next != leaf &&
+                !scan_leaf(v, dir, g, frame.next, state))
+                return false;
+
+            if (!state.found)
+                return false;
+
+            inode = state.inode;
+            type  = state.type;
+
+            return true;
         }
 
         long try_insert_dx_leaf(volume& v, const inode_record& dir,
@@ -1347,6 +1416,10 @@ namespace astia::ext4 {
 
         if (!measure_name(name, length))
             return false;
+
+        if (is_indexed(dir) &&
+            find_indexed(v, dir, name, length, inode, type))
+            return true;
 
         lookup_state state{name, length, 0, 0, false};
 

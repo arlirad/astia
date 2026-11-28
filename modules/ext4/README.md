@@ -113,9 +113,16 @@ table of 64 open inodes; opening another inode when it is full fails.
   `dx_root`/`dx_node` gets a fresh `dx_tail` checksum and leaf blocks keep the
   normal dirent tail. SipHash (version 6) requires the fscrypt directory key and
   is refused with `-EOPNOTSUPP` instead of writing an index whose hashes differ
-  from `e2fsck`'s. `find` and `iterate` still scan directory blocks linearly;
-  only insertion uses the index. Root growth is implemented but no fixture
-  forces it (that needs more than 123 interior nodes at 1 KiB blocks).
+  from `e2fsck`'s. Name lookup in an indexed directory recomputes the hash,
+  probes the same `dx_root`/`dx_node` tree, and scans the selected leaf; when
+  the hash equals the separator of the following index entry the following
+  leaf is scanned too, covering a collision range that a split left on both
+  sides of a boundary. A miss, an unsupported hash version, or a structural
+  failure falls back to the linear block scan, so correctness never depends on
+  the index being perfect. Enumeration (`iterate`) remains a linear scan, and
+  `remove` keeps its linear scan because it needs the entry's block for the
+  record merge. Root growth is implemented but no fixture forces it (that needs
+  more than 123 interior nodes at 1 KiB blocks).
 - No inline data, xattrs, ACLs, or encryption.
 - Extents are the writable layout. Legacy indirect-block inodes (12 direct
   pointers, single/double/triple indirect) are read through the same mapper and
@@ -199,10 +206,16 @@ table of 64 open inodes; opening another inode when it is full fails.
   freed and `orphan_present` is cleared.
 - `ext4_indexed_test` builds an `e2fsck -D` HTree-indexed `/big` directory,
   renames it into `/other`, and inserts 200 files through the same tool in
-  `indexed` mode. A second 1 KiB fixture with 700 long names starts at
-  `Indirect levels: 1`. The script checks with `e2fsck -fn` (pass 5),
-  `debugfs htree`/`stat` that the index flag is still set, the reported count
-  and depth are plausible, every original and new name is listed, every new
-  file's content matches, and the rename across parents survived.
+  `indexed` mode. Before the run the script reads `debugfs htree` and samples
+  one name from every distinct leaf; the tool reopens those names after all
+  insertions and asserts `/other/big/does-not-exist` is not found. A second
+  1 KiB fixture with 700 long names starts at `Indirect levels: 1`. The script
+  checks with `e2fsck -fn` (pass 5), `debugfs htree`/`stat` that the index
+  flag is still set, the reported count and depth are plausible, every
+  original and new name is listed, every new file's content matches, and the
+  rename across parents survived. A final `indexed-unlink` pass removes
+  entries from the indexed directory, reopens the survivors and neighbouring
+  names, and verifies with `e2fsck -fn` and `debugfs` that only the removed
+  names are gone.
 - `ext4_qemu_module_load` boots `astiakrn_module_runtime` with `ext4.km` in
   `mod/` and checks the serial log.
