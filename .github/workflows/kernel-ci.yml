@@ -115,6 +115,7 @@ jobs:
           set -o pipefail
           ctest --test-dir build-tests \
             --label-exclude 'external|manual|userspace|qemu' \
+            --exclude-regex '^(astia_userspace_workflow|astia_ncurses_cross|astia_ncurses_abi|astia_openssh_port)$' \
             --output-on-failure \
             --output-log build-tests/ctest.log \
             --test-timeout 120 \

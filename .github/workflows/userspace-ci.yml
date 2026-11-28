@@ -55,6 +55,7 @@ jobs:
         run: |
           set -o pipefail
           rm -rf build-userspace
+          mkdir -p build-userspace
           cmake -S . -B build-userspace -G Ninja \
             -DARCH=x86_64 \
             -DPLATFORM=virt \
