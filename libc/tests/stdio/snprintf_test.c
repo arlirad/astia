@@ -435,6 +435,13 @@ static void test_hex_floats(void) {
     check_hex_value("%.0a", 1.75, 2.0, __LINE__);
     check_hex_value("%.0a", almost_two, 2.0, __LINE__);
     check_hex_value("%.0a", 1.25, 1.0, __LINE__);
+    check_hex_value("%a", DBL_TRUE_MIN, DBL_TRUE_MIN, __LINE__);
+    check_hex_value("%a", double_from_bits(UINT64_C(0x0000000000000002)),
+                    double_from_bits(UINT64_C(0x0000000000000002)), __LINE__);
+    check_hex_value("%a", double_from_bits(UINT64_C(0x0008000000000000)),
+                    double_from_bits(UINT64_C(0x0008000000000000)), __LINE__);
+    check_hex_value("%a", double_from_bits(UINT64_C(0x000fffffffffffff)),
+                    double_from_bits(UINT64_C(0x000fffffffffffff)), __LINE__);
 }
 
 static void test_truncation(void) {

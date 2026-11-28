@@ -554,17 +554,50 @@ static long double scale_binary(long double value, int exponent) {
     return value;
 }
 
-static long double parse_floating(const char* nptr, char** endptr, int* negative_out,
-                                  int* nonzero_out) {
+enum floating_kind {
+    FLOATING_FINITE,
+    FLOATING_INFINITE,
+    FLOATING_NAN,
+};
+
+struct floating_parts {
+    uint64_t mantissa;
+    int      exponent;
+    int      binary;
+    int      negative;
+    int      nonzero;
+    int      kind;
+};
+
+static void floating_add_digit(uint64_t* mantissa, int* dropped, int* nonzero,
+                               unsigned int digit, unsigned int base) {
+    if (digit != 0)
+        *nonzero = 1;
+
+    if (*mantissa > (UINT64_MAX - digit) / base) {
+        (*dropped)++;
+
+        return;
+    }
+
+    *mantissa = *mantissa * base + digit;
+}
+
+static void parse_floating(const char* nptr, char** endptr,
+                           struct floating_parts* parts) {
     const char* s = nptr;
 
-    long double value             = 0.0L;
-    int         negative          = 0;
-    int         exponent          = 0;
-    int         exponent_negative = 0;
-    int         any               = 0;
-    int         nonzero           = 0;
-    int         frac_digits       = 0;
+    uint64_t mantissa = 0;
+
+    int negative          = 0;
+    int exponent          = 0;
+    int exponent_negative = 0;
+    int any               = 0;
+    int nonzero           = 0;
+    int dropped           = 0;
+    int frac_digits       = 0;
+
+    memset(parts, 0, sizeof *parts);
 
     while (isspace((unsigned char) *s)) {
         s++;
@@ -577,57 +610,37 @@ static long double parse_floating(const char* nptr, char** endptr, int* negative
     }
 
     if (ascii_equal_ci(s, "infinity", 8)) {
-        uint64_t bits = UINT64_C(0x7ff0000000000000);
-
-        double result;
-
-        memcpy(&result, &bits, sizeof result);
+        parts->kind     = FLOATING_INFINITE;
+        parts->negative = negative;
 
         if (endptr)
             *endptr = (char*) (s + 8);
 
-        *negative_out = negative;
-        *nonzero_out  = 0;
-
-        return (long double) result;
+        return;
     }
 
     if (ascii_equal_ci(s, "inf", 3)) {
-        uint64_t bits = UINT64_C(0x7ff0000000000000);
-
-        double result;
-
-        memcpy(&result, &bits, sizeof result);
+        parts->kind     = FLOATING_INFINITE;
+        parts->negative = negative;
 
         if (endptr)
             *endptr = (char*) (s + 3);
 
-        *negative_out = negative;
-        *nonzero_out  = 0;
-
-        return (long double) result;
+        return;
     }
 
     if (ascii_equal_ci(s, "nan", 3)) {
-        uint64_t bits = UINT64_C(0x7ff8000000000000);
-
-        double result;
-
-        memcpy(&result, &bits, sizeof result);
+        parts->kind = FLOATING_NAN;
 
         if (endptr)
             *endptr = (char*) (s + 3);
 
-        *negative_out = 0;
-        *nonzero_out  = 0;
-
-        return (long double) result;
+        return;
     }
 
     if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
         const char* hex_start = s;
 
-        int hex_fraction    = 0;
         int binary_exponent = 0;
         int binary_negative = 0;
         int digit;
@@ -635,10 +648,7 @@ static long double parse_floating(const char* nptr, char** endptr, int* negative
         s += 2;
 
         while ((digit = hex_digit_value((unsigned char) *s)) >= 0) {
-            value = value * 16.0L + (long double) digit;
-
-            if (digit != 0)
-                nonzero = 1;
+            floating_add_digit(&mantissa, &dropped, &nonzero, (unsigned int) digit, 16);
 
             s++;
 
@@ -649,12 +659,10 @@ static long double parse_floating(const char* nptr, char** endptr, int* negative
             s++;
 
             while ((digit = hex_digit_value((unsigned char) *s)) >= 0) {
-                value = value * 16.0L + (long double) digit;
+                floating_add_digit(&mantissa, &dropped, &nonzero, (unsigned int) digit,
+                                   16);
 
-                if (digit != 0)
-                    nonzero = 1;
-
-                hex_fraction++;
+                frac_digits++;
                 s++;
 
                 any = 1;
@@ -690,27 +698,25 @@ static long double parse_floating(const char* nptr, char** endptr, int* negative
                 }
             }
 
-            binary_exponent =
-                (binary_negative ? -binary_exponent : binary_exponent) - 4 * hex_fraction;
-            value = scale_binary(value, binary_exponent);
+            parts->mantissa = mantissa;
+            parts->exponent = 4 * (dropped - frac_digits) +
+                              (binary_negative ? -binary_exponent : binary_exponent);
+            parts->binary   = 1;
+            parts->negative = negative;
+            parts->nonzero  = nonzero;
+            parts->kind     = FLOATING_FINITE;
 
             if (endptr)
                 *endptr = (char*) s;
 
-            *negative_out = negative;
-            *nonzero_out  = nonzero;
-
-            return value;
+            return;
         }
 
         s = hex_start;
     }
 
     while (isdigit((unsigned char) *s)) {
-        value = value * 10.0L + (long double) (*s - '0');
-
-        if (*s != '0')
-            nonzero = 1;
+        floating_add_digit(&mantissa, &dropped, &nonzero, (unsigned int) (*s - '0'), 10);
 
         s++;
 
@@ -721,10 +727,8 @@ static long double parse_floating(const char* nptr, char** endptr, int* negative
         s++;
 
         while (isdigit((unsigned char) *s)) {
-            value = value * 10.0L + (long double) (*s - '0');
-
-            if (*s != '0')
-                nonzero = 1;
+            floating_add_digit(&mantissa, &dropped, &nonzero, (unsigned int) (*s - '0'),
+                               10);
 
             frac_digits++;
             s++;
@@ -737,13 +741,10 @@ static long double parse_floating(const char* nptr, char** endptr, int* negative
         if (endptr)
             *endptr = (char*) nptr;
 
-        *negative_out = 0;
-        *nonzero_out  = 0;
-
-        return 0.0L;
+        return;
     }
 
-    exponent -= frac_digits;
+    exponent = dropped - frac_digits;
 
     if (*s == 'e' || *s == 'E') {
         const char* ep = s++;
@@ -775,74 +776,117 @@ static long double parse_floating(const char* nptr, char** endptr, int* negative
         }
     }
 
-    value = scale_decimal(value, exponent);
+    parts->mantissa = mantissa;
+    parts->exponent = exponent;
+    parts->binary   = 0;
+    parts->negative = negative;
+    parts->nonzero  = nonzero;
+    parts->kind     = FLOATING_FINITE;
 
     if (endptr)
         *endptr = (char*) s;
-
-    *negative_out = negative;
-    *nonzero_out  = nonzero;
-
-    return value;
 }
 
-static int floating_underflow(long double value, int nonzero, long double minimum) {
-    return (value != 0.0L && value < minimum) || (value == 0.0L && nonzero);
+static long double floating_special(int kind) {
+    uint64_t bits = kind == FLOATING_INFINITE ? UINT64_C(0x7ff0000000000000)
+                                              : UINT64_C(0x7ff8000000000000);
+
+    double value;
+
+    memcpy(&value, &bits, sizeof value);
+
+    return (long double) value;
+}
+
+static long double floating_magnitude(const struct floating_parts* parts) {
+    long double value;
+
+    if (parts->kind != FLOATING_FINITE)
+        return floating_special(parts->kind);
+
+    value = (long double) parts->mantissa;
+
+    if (parts->binary)
+        return scale_binary(value, parts->exponent);
+
+    return scale_decimal(value, parts->exponent);
+}
+
+static int floating_underflowed(long double rounded, long double magnitude, int nonzero) {
+    return rounded == 0.0L && (magnitude != 0.0L || nonzero);
 }
 
 double strtod(const char* nptr, char** endptr) {
-    int negative;
-    int nonzero;
+    struct floating_parts parts;
 
-    long double value = parse_floating(nptr, endptr, &negative, &nonzero);
+    long double magnitude;
     double      result;
 
-    if (value > (long double) DBL_MAX && nonzero) {
+    parse_floating(nptr, endptr, &parts);
+
+    magnitude = floating_magnitude(&parts);
+
+    if (parts.kind != FLOATING_FINITE)
+        return parts.negative ? -magnitude : magnitude;
+
+    if (magnitude > (long double) DBL_MAX) {
         errno  = ERANGE;
         result = HUGE_VAL;
     }
     else {
-        if (floating_underflow(value, nonzero, (long double) DBL_MIN)) {
-            errno = ERANGE;
-            value = 0.0L;
-        }
+        result = (double) magnitude;
 
-        result = (double) value;
+        if (floating_underflowed((long double) result, magnitude, parts.nonzero))
+            errno = ERANGE;
     }
 
-    return negative ? -result : result;
+    return parts.negative ? -result : result;
 }
 
 float strtof(const char* nptr, char** endptr) {
-    int negative;
-    int nonzero;
+    struct floating_parts parts;
 
-    long double value  = parse_floating(nptr, endptr, &negative, &nonzero);
-    float       result = (float) value;
+    long double magnitude;
+    float       result;
 
-    if (value > (long double) FLT_MAX) {
+    parse_floating(nptr, endptr, &parts);
+
+    magnitude = floating_magnitude(&parts);
+
+    if (parts.kind != FLOATING_FINITE)
+        return parts.negative ? -(float) magnitude : (float) magnitude;
+
+    result = (float) magnitude;
+
+    if (magnitude > (long double) FLT_MAX) {
         if (result > FLT_MAX)
             errno = ERANGE;
     }
-    else if (floating_underflow(value, nonzero, (long double) FLT_MIN)) {
+    else if (floating_underflowed((long double) result, magnitude, parts.nonzero)) {
         errno = ERANGE;
     }
 
-    return negative ? -result : result;
+    return parts.negative ? -result : result;
 }
 
 long double strtold(const char* nptr, char** endptr) {
-    int negative;
-    int nonzero;
+    struct floating_parts parts;
 
-    long double value = parse_floating(nptr, endptr, &negative, &nonzero);
+    long double magnitude;
 
-    if (value > (long double) LDBL_MAX)
+    parse_floating(nptr, endptr, &parts);
+
+    magnitude = floating_magnitude(&parts);
+
+    if (parts.kind != FLOATING_FINITE)
+        return parts.negative ? -magnitude : magnitude;
+
+    if (magnitude > (long double) LDBL_MAX)
         errno = ERANGE;
-    else if (floating_underflow(value, nonzero, (long double) LDBL_MIN))
+    else if (floating_underflowed(magnitude, magnitude, parts.nonzero))
         errno = ERANGE;
 
-    return negative ? -value : value;
+    return parts.negative ? -magnitude : magnitude;
 }
 
 double atof(const char* nptr) {

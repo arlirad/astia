@@ -2628,5 +2628,81 @@ class GenerateTest(unittest.TestCase):
             self.assertEqual((output / "pl" / "my-notes.7.html").read_text(), "notes")
 
 
+class DocsHeadingFenceTest(unittest.TestCase):
+    def test_backtick_fenced_headings_do_not_satisfy(self):
+        markdown = (
+            "```markdown\n"
+            "# fake(2)\n"
+            "## SYNOPSIS\n"
+            "int x;\n"
+            "## DESCRIPTION\n"
+            "text\n"
+            "```\n"
+        )
+        with self.assertRaises(docs_manifest.DocsValidationError):
+            docs_manifest._h1(markdown, "fake")
+        self.assertIsNone(docs_manifest._section(markdown, "SYNOPSIS"))
+        self.assertIsNone(docs_manifest._section(markdown, "DESCRIPTION"))
+
+    def test_tilde_fenced_headings_do_not_satisfy(self):
+        markdown = "~~~markdown\n# fake(2)\n## SYNOPSIS\ntext\n~~~\n"
+        with self.assertRaises(docs_manifest.DocsValidationError):
+            docs_manifest._h1(markdown, "fake")
+        self.assertIsNone(docs_manifest._section(markdown, "SYNOPSIS"))
+
+    def test_indented_fence_headings_do_not_satisfy(self):
+        markdown = "   ```markdown\n   # fake(2)\n   ## SYNOPSIS\n   text\n   ```\n"
+        with self.assertRaises(docs_manifest.DocsValidationError):
+            docs_manifest._h1(markdown, "fake")
+        self.assertIsNone(docs_manifest._section(markdown, "SYNOPSIS"))
+
+    def test_nested_fence_headings_do_not_satisfy(self):
+        markdown = (
+            "````markdown\n"
+            "```\n"
+            "# fake(2)\n"
+            "## SYNOPSIS\n"
+            "```\n"
+            "````\n"
+        )
+        with self.assertRaises(docs_manifest.DocsValidationError):
+            docs_manifest._h1(markdown, "fake")
+        self.assertIsNone(docs_manifest._section(markdown, "SYNOPSIS"))
+
+    def test_inline_code_span_headings_do_not_satisfy(self):
+        markdown = "Prose `span\n# fake(2)\n## SYNOPSIS\n## DESCRIPTION\n` trailing\n"
+        with self.assertRaises(docs_manifest.DocsValidationError):
+            docs_manifest._h1(markdown, "fake")
+        self.assertIsNone(docs_manifest._section(markdown, "SYNOPSIS"))
+
+    def test_real_headings_before_and_after_fences_satisfy(self):
+        markdown = (
+            "# real(2)\n"
+            "\n"
+            "```c\n"
+            "# not a heading\n"
+            "```\n"
+            "\n"
+            "## SYNOPSIS\n"
+            "body\n"
+            "## DESCRIPTION\n"
+            "desc\n"
+        )
+        self.assertEqual(docs_manifest._h1(markdown, "real"), "real(2)")
+        self.assertEqual(docs_manifest._section(markdown, "SYNOPSIS"), "body")
+        self.assertEqual(docs_manifest._section(markdown, "DESCRIPTION"), "desc")
+
+    def test_unterminated_fence_is_rejected(self):
+        markdown = "# real(2)\n\n```c\nint x;\n## SYNOPSIS\n"
+        with self.assertRaises(docs_manifest.DocsValidationError):
+            docs_manifest._h1(markdown, "real")
+        with self.assertRaises(docs_manifest.DocsValidationError):
+            docs_manifest._section(markdown, "SYNOPSIS")
+
+    def test_fenced_headings_do_not_contribute_anchors(self):
+        markdown = "```\n# only\n```\n# only\n"
+        self.assertEqual(docs_manifest._heading_slugs(markdown), ["only"])
+
+
 if __name__ == "__main__":
     unittest.main()

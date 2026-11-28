@@ -5,6 +5,7 @@ import zlib
 try:
     from .png_asset import (
         MAX_DIMENSION,
+        MAX_TEXT_LENGTH,
         PNG_SIGNATURE,
         decode_rgba,
         pack_chunk,
@@ -14,6 +15,7 @@ try:
 except ImportError:
     from png_asset import (
         MAX_DIMENSION,
+        MAX_TEXT_LENGTH,
         PNG_SIGNATURE,
         decode_rgba,
         pack_chunk,
@@ -95,6 +97,76 @@ class PngDecodeLimitTest(unittest.TestCase):
 
                 with self.assertRaises(ValueError):
                     read_png_info(data)
+
+    def test_compressed_text_chunks_require_a_zlib_stream(self):
+        cases = (
+            (b"zTXt", b"Comment\x00\x00not-zlib"),
+            (b"zTXt", b"Comment\x00\x00"),
+            (b"zTXt", b"Comment\x00\x00" + zlib.compress(b"hello")[:-4]),
+            (b"zTXt", b"Comment\x00\x00" + zlib.compress(b"hello") + b"junk"),
+            (b"iTXt", b"Comment\x00\x01\x00en\x00translated\x00not-zlib"),
+            (
+                b"iTXt",
+                b"Comment\x00\x01\x00en\x00translated\x00"
+                + zlib.compress(b"hello")[:-4],
+            ),
+            (
+                b"iTXt",
+                b"Comment\x00\x01\x00en\x00translated\x00"
+                + zlib.compress(b"hello")
+                + b"junk",
+            ),
+            (b"iCCP", b"profile\x00\x00not-zlib"),
+        )
+        for chunk_type, payload in cases:
+            with self.subTest(chunk_type=chunk_type, payload=payload):
+                data = png_bytes(
+                    1, 1, zlib.compress(b"\x00" * 5), [(chunk_type, payload)]
+                )
+
+                with self.assertRaises(ValueError):
+                    read_png_info(data)
+
+    def test_compressed_text_chunk_errors_name_the_chunk(self):
+        for chunk_type, keyword, text in (
+            (b"zTXt", b"\x00\x00", b"not-zlib"),
+            (b"iTXt", b"\x00\x01\x00en\x00translated\x00", b"not-zlib"),
+            (b"iCCP", b"\x00\x00", b"not-zlib"),
+        ):
+            with self.subTest(chunk_type=chunk_type):
+                payload = b"Comment" + keyword + text
+                data = png_bytes(
+                    1, 1, zlib.compress(b"\x00" * 5), [(chunk_type, payload)]
+                )
+
+                with self.assertRaisesRegex(ValueError, chunk_type.decode()):
+                    read_png_info(data)
+
+    def test_oversized_compressed_text_is_rejected(self):
+        payload = b"Comment\x00\x00" + zlib.compress(b"a" * (MAX_TEXT_LENGTH + 1))
+        data = png_bytes(1, 1, zlib.compress(b"\x00" * 5), [(b"zTXt", payload)])
+
+        with self.assertRaisesRegex(ValueError, "exceeds the supported length"):
+            read_png_info(data)
+
+    def test_compressed_international_text_and_plain_text_are_accepted(self):
+        data = png_bytes(
+            1,
+            1,
+            zlib.compress(b"\x00" * 5),
+            [
+                (b"zTXt", b"Comment\x00\x00" + zlib.compress(b"hello")),
+                (
+                    b"iTXt",
+                    b"Comment\x00\x01\x00en\x00translated\x00"
+                    + zlib.compress(b"hello"),
+                ),
+                (b"iTXt", b"Comment\x00\x00\x00en\x00translated\x00not-zlib"),
+                (b"iCCP", b"profile\x00\x00" + zlib.compress(b"icc")),
+            ],
+        )
+
+        self.assertEqual(decode_rgba(data), b"\x00\x00\x00\x00")
 
     def test_well_formed_auxiliary_chunks_are_accepted(self):
         idat = zlib.compress(b"\x00" * 5)

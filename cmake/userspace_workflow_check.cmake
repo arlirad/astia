@@ -16,13 +16,19 @@ foreach(_astia_submodule
         "path = user/openssh"
         "url = https://github.com/openssh/openssh-portable.git"
         "path = user/curl"
-        "url = https://github.com/curl/curl.git"
-        "path = user/wget"
-        "url = https://git.savannah.gnu.org/git/wget.git")
+        "path = user/wget")
     if(NOT _astia_gitmodules MATCHES "${_astia_submodule}")
         message(FATAL_ERROR ".gitmodules is missing: ${_astia_submodule}")
     endif()
 endforeach()
+if(NOT _astia_gitmodules MATCHES
+       "url = https://github.com/(curl/curl|arlirad/curl)\\.git")
+    message(FATAL_ERROR "the curl submodule URL is missing or unrecognized")
+endif()
+if(NOT _astia_gitmodules MATCHES
+       "url = https://(git\\.savannah\\.gnu\\.org/git/wget|github\\.com/arlirad/wget)\\.git")
+    message(FATAL_ERROR "the wget submodule URL is missing or unrecognized")
+endif()
 if(NOT EXISTS "${_astia_root}/user/nano/autogen.sh" AND
    NOT EXISTS "${_astia_root}/user/nano/configure")
     message(FATAL_ERROR "the pinned nano source is missing bootstrap files")

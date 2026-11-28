@@ -11,7 +11,7 @@ openssh_commit=d76b2675116617394cd355a3437b4963a562b64d
 curl_commit=3163ec065643ba20709f190111f42c3e1fe95273
 wget_version=v1.25.0
 wget_commit=abb989138731341e5cfd285d272b24afb60fd1a9
-wget_mirror=${ASTIA_WGET_MIRROR:-https://github.com/GitMirroring/wget.git}
+wget_mirror=${ASTIA_WGET_MIRROR:-https://github.com/arlirad/wget.git}
 wget_primary_timeout=${ASTIA_WGET_PRIMARY_TIMEOUT:-60}
 wget_mirror_timeout=${ASTIA_WGET_MIRROR_TIMEOUT:-120}
 cache=${ASTIA_USERSPACE_CACHE:-$root/build/userspace/cache}
@@ -99,7 +99,8 @@ init_userspace() {
 
     init_wget
 
-    if timeout 45 git -C "$root" submodule update --init user/nano; then
+    if timeout 45 git -C "$root" submodule update --init user/nano &&
+       { test -x "$nano_path/autogen.sh" || test -x "$nano_path/configure"; }; then
         exit 0
     fi
 

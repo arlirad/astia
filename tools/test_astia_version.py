@@ -280,6 +280,57 @@ class VersionTests(unittest.TestCase):
         with self.assertRaises(VersionError):
             derive(metadata(commits=-1))
 
+    def test_boolean_metadata_rejects_non_booleans(self):
+        variants = ("false", "true", "0", "1", "no", "yes", "", None, 0, 1)
+        for field in ("dirty", "shallow"):
+            for value in variants:
+                with self.subTest(field=field, value=value):
+                    with self.assertRaises(VersionError) as raised:
+                        derive(metadata(**{field: value}))
+                    self.assertIn(f"{field} must be a boolean", str(raised.exception))
+
+    def test_boolean_metadata_controls_release_state(self):
+        tagged = {"tag": "v1.0.0", "distance": 0}
+        clean = derive(metadata(tags=[tagged], dirty=False))
+        self.assertEqual(clean["version"], "1.0.0")
+        self.assertEqual(clean["package_version"], "1.0.0")
+        self.assertFalse(clean["dirty"])
+        self.assertTrue(clean["release"])
+
+        dirty = derive(metadata(tags=[tagged], dirty=True))
+        self.assertEqual(dirty["version"], f"1.0.0-dev.0+{SHA[:12]}.dirty")
+        self.assertEqual(
+            dirty["package_version"], f"1.0.0-dev.0.g{SHA[:12]}.dirty"
+        )
+        self.assertTrue(dirty["dirty"])
+        self.assertFalse(dirty["release"])
+
+    def test_non_boolean_metadata_json_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            fixture = directory / "metadata.json"
+            output = directory / "version.json"
+            fixture.write_text(
+                json.dumps(
+                    metadata(
+                        tags=[{"tag": "v1.0.0", "distance": 0}], dirty="false"
+                    )
+                )
+            )
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    main(
+                        [
+                            "--metadata-json",
+                            str(fixture),
+                            "--output",
+                            str(output),
+                        ]
+                    ),
+                    1,
+                )
+            self.assertFalse(output.exists())
+
     def test_invalid_metadata_json_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)

@@ -63,7 +63,7 @@ build scripts run `autoreconf`/`bootstrap` in a build-tree copy, so the
 submodules stay clean; wget reuses the pinned `user/gnulib` checkout. The
 wget checkout is bounded to 60 seconds on the Savannah endpoint; if it fails,
 the initializer retries the pinned tag from
-`https://github.com/GitMirroring/wget.git` and rejects the result unless
+`https://github.com/arlirad/wget.git` and rejects the result unless
 `git rev-parse HEAD` equals the pin. `ASTIA_WGET_MIRROR`,
 `ASTIA_WGET_PRIMARY_TIMEOUT`, and `ASTIA_WGET_MIRROR_TIMEOUT` override the
 fallback URL and bounds. The fallback is covered by

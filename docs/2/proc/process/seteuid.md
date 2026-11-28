@@ -17,7 +17,7 @@ Returns zero, or a negative errno.
 ## ERRORS
 
 - `-EINVAL`: Uid is outside the unsigned 32-bit range.
-- `-EPERM`: The current effective UID is nonzero and uid is neither the real nor effective UID.
+- `-EPERM`: The current effective UID is nonzero and uid is neither the real, effective, nor saved set-user-ID.
 - `-ESRCH`: There is no current process.
 
 ## NOTES
