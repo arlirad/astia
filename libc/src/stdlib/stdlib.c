@@ -10,8 +10,78 @@
 
 extern char** environ;
 
+/*
+ * The initial environ vector belongs to the process image and putenv()
+ * strings stay owned by the caller; only vectors built here and setenv()
+ * copies may be released.  Tracking both keeps the replacement path from
+ * leaking while never handing a caller-owned pointer to free().
+ */
+static char** environment_owned_vector;
+static char** environment_owned_entries;
+static size_t environment_owned_count;
+static size_t environment_owned_capacity;
+
 static int environment_name_matches(const char* entry, const char* name, size_t length) {
     return strncmp(entry, name, length) == 0 && entry[length] == '=';
+}
+
+static int environment_vector_contains(char** vector, char* entry) {
+    char** item;
+
+    for (item = vector; *item != NULL; ++item) {
+        if (*item == entry)
+            return 1;
+    }
+
+    return 0;
+}
+
+static int environment_owned_add(char* entry) {
+    size_t capacity = environment_owned_capacity;
+
+    char** entries;
+
+    if (environment_owned_count == capacity) {
+        capacity = capacity == 0 ? 8 : capacity * 2;
+        entries =
+            (char**) realloc(environment_owned_entries, capacity * sizeof(*entries));
+        if (entries == NULL)
+            return -1;
+
+        environment_owned_entries  = entries;
+        environment_owned_capacity = capacity;
+    }
+
+    environment_owned_entries[environment_owned_count++] = entry;
+
+    return 0;
+}
+
+static void environment_owned_prune(char** vector) {
+    size_t kept = 0;
+
+    size_t i;
+
+    for (i = 0; i < environment_owned_count; ++i) {
+        char* entry = environment_owned_entries[i];
+
+        if (environment_vector_contains(vector, entry))
+            environment_owned_entries[kept++] = entry;
+        else
+            free(entry);
+    }
+
+    environment_owned_count = kept;
+}
+
+static void environment_replace_vector(char** next) {
+    char** previous = environ;
+
+    if (previous != NULL && previous == environment_owned_vector)
+        free(previous);
+
+    environ                  = next;
+    environment_owned_vector = next;
 }
 
 char* getenv(const char* name) {
@@ -99,7 +169,18 @@ static int environment_update(const char* name, const char* value, int remove,
         next[out_count++] = replacement;
 
     next[out_count] = NULL;
-    environ         = next;
+
+    if (allocated_replacement && environment_owned_add(replacement) != 0) {
+        free(next);
+        free(replacement);
+
+        errno = ENOMEM;
+
+        return -1;
+    }
+
+    environment_owned_prune(next);
+    environment_replace_vector(next);
 
     return 0;
 }
