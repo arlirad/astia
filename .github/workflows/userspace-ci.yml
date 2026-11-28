@@ -98,9 +98,11 @@ jobs:
       - name: Run userspace and boot tests
         run: |
           set -o pipefail
+          # These harnesses require a separate clean-tree/path-safety job or
+          # interactive display setup and are covered outside this fast lane.
           ctest --test-dir build-userspace \
             --label-regex 'userspace|external|qemu|boot|libc|cross|zsh|openssh|nano|ncurses|coreutils|sysutils' \
-            --exclude-regex '^astia_posix_batch$' \
+            --exclude-regex '^(astia_dev_initrd_clean_build|astia_posix_batch|astia_zsh_pty_regression|astia_zsh_signal_regression|astia_vga_pvh_fallback)$' \
             --output-on-failure \
             --output-log build-userspace/ctest.log \
             --test-timeout 900 \
