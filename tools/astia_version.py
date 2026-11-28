@@ -112,6 +112,13 @@ def _metadata_integer(metadata, key):
     return value
 
 
+def _metadata_boolean(metadata, key):
+    value = metadata.get(key, False)
+    if not isinstance(value, bool):
+        raise VersionError(f"Git metadata {key} must be a boolean")
+    return value
+
+
 def _release_candidates(tags):
     if not isinstance(tags, list):
         raise VersionError("Git metadata tags must be a list")
@@ -239,8 +246,8 @@ def derive(metadata, override=None):
     sha = _metadata_sha(metadata)
     commits = _metadata_integer(metadata, "commits")
     branch = str(metadata.get("branch") or "")
-    dirty = bool(metadata.get("dirty", False))
-    shallow = bool(metadata.get("shallow", False))
+    dirty = _metadata_boolean(metadata, "dirty")
+    shallow = _metadata_boolean(metadata, "shallow")
     candidates = _release_candidates(metadata.get("tags", []))
     if candidates:
         parts, tag, distance = max(candidates, key=lambda item: (item[0], item[1]))
