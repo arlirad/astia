@@ -6,4 +6,4 @@
 
 Each directory keeps its own build script, README, and QEMU regression suite.
 The documented module lifecycle commands are described in
-[`docs/3`](../docs/3/).
+[`docs/1`](../docs/1/).
