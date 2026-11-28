@@ -3,7 +3,9 @@
 #include <limits.h>
 #include <stdarg.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -87,6 +89,39 @@ static void check_float_precision(const char* fmt, double value, int line) {
 
     if (!ok) {
         printf("FAIL snprintf_test:%d: fmt %s out of bounds\n", line, fmt);
+
+        fails++;
+    }
+}
+
+static double double_from_bits(uint64_t bits) {
+    double value;
+
+    memcpy(&value, &bits, sizeof value);
+
+    return value;
+}
+
+static void check_hex_value(const char* fmt, double value, double want, int line) {
+    char text[300];
+
+    char* end;
+
+    double parsed;
+
+    if (snprintf(text, sizeof text, fmt, value) < 0) {
+        printf("FAIL snprintf_test:%d: %s formatting failed\n", line, fmt);
+
+        fails++;
+
+        return;
+    }
+
+    parsed = strtod(text, &end);
+
+    if (*end != '\0' || memcmp(&parsed, &want, sizeof want) != 0) {
+        printf("FAIL snprintf_test:%d: %s gave \"%s\", want ", line, fmt, text);
+        printf("%.17g\n", want);
 
         fails++;
     }
@@ -356,6 +391,50 @@ static void test_float_precision(void) {
     check_float_precision("%.2000f", DBL_MAX, __LINE__);
     check_float_precision("%.2000e", DBL_MAX, __LINE__);
     check_float_precision("%.2000g", DBL_MAX, __LINE__);
+    check_float_precision("%.2000a", 1.0, __LINE__);
+    check_float_precision("%.2000a", DBL_TRUE_MIN, __LINE__);
+    check_float_precision("%.2000a", DBL_MAX, __LINE__);
+}
+
+static void test_hex_floats(void) {
+    double almost_two = double_from_bits(UINT64_C(0x3fffffffffffffff));
+    double inf        = double_from_bits(UINT64_C(0x7ff0000000000000));
+    double nan        = double_from_bits(UINT64_C(0x7ff8000000000000));
+    double wide       = double_from_bits(UINT64_C(0x409123456789abcd));
+
+    CHECK_FMT("0x1.8p+0", 8, "%a", 1.5);
+    CHECK_FMT("0x1p+0", 6, "%a", 1.0);
+    CHECK_FMT("0x1.0000000000001p+0", 20, "%a", 1.0 + DBL_EPSILON);
+    CHECK_FMT("0x2p+0", 6, "%.0a", 1.75);
+    CHECK_FMT("0x1.cp+0", 8, "%.1a", 1.75);
+    CHECK_FMT("0x1.8000000000000p+0", 20, "%.13a", 1.5);
+    CHECK_FMT("0x1p+0", 6, "%.0a", 1.25);
+    CHECK_FMT("0x2p+0", 6, "%.0a", 1.5);
+    CHECK_FMT("0x2p+0", 6, "%.0a", almost_two);
+    CHECK_FMT("0x2.0p+0", 8, "%.1a", almost_two);
+    CHECK_FMT("0x2p+1023", 9, "%.0a", DBL_MAX);
+    CHECK_FMT("0x1.p+0", 7, "%#a", 1.0);
+    CHECK_FMT("0x0p+0", 6, "%a", 0.0);
+    CHECK_FMT("0x0.000p+0", 10, "%.3a", 0.0);
+    CHECK_FMT("0x0.p+0", 7, "%#.0a", 0.0);
+    CHECK_FMT("-0x1.8p+0", 9, "%a", -1.5);
+    CHECK_FMT("0x0.0000000000001p-1022", 23, "%a", DBL_TRUE_MIN);
+    CHECK_FMT("0x0p-1022", 9, "%.0a", DBL_TRUE_MIN);
+    CHECK_FMT("0x0.0000000000001p-1022", 23, "%.13a", DBL_TRUE_MIN);
+    CHECK_FMT("0x1.fffffffffffffp+1023", 23, "%a", DBL_MAX);
+    CHECK_FMT("0X1.8P+0", 8, "%A", 1.5);
+    CHECK_FMT("inf", 3, "%a", inf);
+    CHECK_FMT("nan", 3, "%a", nan);
+
+    check_hex_value("%a", 0.1, 0.1, __LINE__);
+    check_hex_value("%a", 1.0 + DBL_EPSILON, 1.0 + DBL_EPSILON, __LINE__);
+    check_hex_value("%a", DBL_MAX, DBL_MAX, __LINE__);
+    check_hex_value("%.13a", 0.1, 0.1, __LINE__);
+    check_hex_value("%.13a", wide, wide, __LINE__);
+    check_hex_value("%.1a", 1.75, 1.75, __LINE__);
+    check_hex_value("%.0a", 1.75, 2.0, __LINE__);
+    check_hex_value("%.0a", almost_two, 2.0, __LINE__);
+    check_hex_value("%.0a", 1.25, 1.0, __LINE__);
 }
 
 static void test_truncation(void) {
@@ -439,6 +518,7 @@ int main(void) {
     test_wide_chars_and_strings();
     test_unsupported();
     test_float_precision();
+    test_hex_floats();
     test_truncation();
     test_entry_points();
     test_percent_n();
