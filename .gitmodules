@@ -16,8 +16,8 @@
 
 [submodule "user/curl"]
 	path = user/curl
-	url = https://github.com/curl/curl.git
+	url = https://github.com/arlirad/curl.git
 
 [submodule "user/wget"]
 	path = user/wget
-	url = https://git.savannah.gnu.org/git/wget.git
+	url = https://github.com/arlirad/wget.git
