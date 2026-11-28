@@ -22,4 +22,4 @@ Returns zero, or a negative errno.
 
 ## NOTES
 
-The process implementation accepts the current real or effective UID, and root may select any 32-bit UID.
+Each requested UID must match the caller's real, effective, or saved set-user-ID unless the effective UID is zero, which may select any 32-bit UID. The sentinel all-ones value leaves the corresponding UID unchanged. Setting the real UID, or setting the effective UID to a value other than the previous real UID, sets the saved set-user-ID to the new effective UID.

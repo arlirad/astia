@@ -17,7 +17,7 @@ Returns zero, or a negative errno.
 ## ERRORS
 
 - `-EINVAL`: Gid is outside the unsigned 32-bit range.
-- `-EPERM`: The current effective GID is nonzero and gid is neither the real nor effective GID.
+- `-EPERM`: The current effective GID is nonzero and gid is neither the real, effective, nor saved set-group-ID.
 - `-ESRCH`: There is no current process.
 
 ## NOTES

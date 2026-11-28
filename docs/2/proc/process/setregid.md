@@ -22,4 +22,4 @@ Returns zero, or a negative errno.
 
 ## NOTES
 
-The process implementation accepts the current real or effective GID, and root may select any 32-bit GID.
+Each requested GID must match the caller's real, effective, or saved set-group-ID unless the effective GID is zero, which may select any 32-bit GID. The sentinel all-ones value leaves the corresponding GID unchanged. Setting the real GID, or setting the effective GID to a value other than the previous real GID, sets the saved set-group-ID to the new effective GID.
