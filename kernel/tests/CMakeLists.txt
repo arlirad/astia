@@ -1445,6 +1445,14 @@ set_tests_properties(ext4_legacy_test PROPERTIES
         ENVIRONMENT "EXT4_LEGACY_DIR=${CMAKE_CURRENT_BINARY_DIR}/ext4-legacy")
 astia_add_test_label(ext4_legacy_test "ext4;filesystem;sanitizer-host-partial")
 
+add_test(NAME ext4_ext3_rw_test
+        COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_ext3_rw_test.sh
+                $<TARGET_FILE:astia_ext4_rw_vfs_test>
+                ${CMAKE_CURRENT_BINARY_DIR}/ext3-rw)
+set_tests_properties(ext4_ext3_rw_test PROPERTIES
+        ENVIRONMENT "EXT3_RW_DIR=${CMAKE_CURRENT_BINARY_DIR}/ext3-rw")
+astia_add_test_label(ext4_ext3_rw_test "ext4;filesystem;sanitizer-host-partial")
+
 add_test(NAME ext4_orphan_test
         COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_orphan_test.sh
                 $<TARGET_FILE:astia_ext4_rw_vfs_test>

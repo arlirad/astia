@@ -1046,7 +1046,7 @@ namespace astia::ext4 {
             return false;
 
         if ((node.flags() & inode_extents) == 0)
-            return false;
+            return indirect::map_or_alloc(v, alloc, node, logical, physical);
 
         const geometry g     = make_geometry(v);
         const u8*      root  = node.block_area();
@@ -1108,12 +1108,8 @@ namespace astia::ext4 {
         if ((node.flags() & inode_inline_data) != 0)
             return false;
 
-        if ((node.flags() & inode_extents) == 0) {
-            if (new_size != 0)
-                return false;
-
-            return indirect::free_all(v, alloc, node);
-        }
+        if ((node.flags() & inode_extents) == 0)
+            return indirect::truncate(v, alloc, node, new_size);
 
         const u64 block_size = v.block_size();
 
@@ -1171,7 +1167,10 @@ namespace astia::ext4 {
         return truncate(v, alloc, node, 0);
     }
 
-    u64 extent::max_blocks(const volume& v) {
+    u64 extent::max_blocks(const volume& v, const inode_record& node) {
+        if ((node.flags() & (inode_inline_data | inode_extents)) == 0)
+            return indirect::max_blocks(v);
+
         const geometry g     = make_geometry(v);
         const u64      bound = u64{1} << 32;
 

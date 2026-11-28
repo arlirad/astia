@@ -35,10 +35,12 @@ vtables that a live mount still points at.
 - `extent` maps logical blocks through the extent B-tree, allocates and grows
   trees, splits leaf and index nodes, and truncates or frees extents. Inodes
   without the extents flag are dispatched to `indirect`.
-- `indirect` maps and frees legacy (ext2/ext3) inodes: 12 direct pointers plus
-  single, double and triple indirect trees, with block-size-derived pointer
-  fan-out and bounds/overflow validation. It is read-and-free only; allocation
-  requests for an indirect inode are refused.
+- `indirect` maps, allocates, truncates and frees legacy (ext2/ext3) inodes:
+  12 direct pointers plus single, double and triple indirect trees, with
+  block-size-derived pointer fan-out and bounds/overflow validation. It
+  allocates zeroed pointer blocks and data blocks from `space`, journals the
+  metadata writes, updates `i_blocks` per block, and prunes empty pointer
+  blocks on truncate. Pointer values remain 32-bit.
 - `directory` iterates and searches dirents, creates and removes entries,
   maintains `.` and `..`, searches indexed directories through the HTree
   (probing the hashed tree and falling back to a linear scan), maintains HTree
@@ -54,11 +56,16 @@ vtables that a live mount still points at.
 
 ## On-disk guarantees
 
-Files and directories on an extents filesystem are extent-mapped; extent
-allocation is the only writable layout. Legacy indirect-block inodes (12 direct
-pointers plus single, double and triple indirect trees) are read and freed, but
-writes to them return `-EOPNOTSUPP`. A filesystem without the extents feature
-(ext2/ext3) is accepted and mounted read-only. Bigalloc filesystems accept
+Files and directories are extent-mapped on an extents filesystem, while legacy
+indirect-block inodes (12 direct pointers plus single, double and triple
+indirect trees) are fully writable too: allocation grows a direct pointer or a
+single/double/triple tree by allocating zeroed pointer blocks and data blocks
+from the group bitmaps, and truncate frees data blocks at and beyond the new
+size, reclaims pointer blocks whose entries all become zero, and decrements
+`i_blocks` for every freed block. A filesystem without the extents feature
+(ext2/ext3) mounts read-write when `filetype` is present; ext3 replays and
+attaches its journal, ext2 has no journal and writes metadata directly with the
+weaker crash semantics that implies. Bigalloc filesystems accept
 `RO_COMPAT_BIGALLOC` and mount read-only after the journal is replayed when the
 device is writable; `s_log_cluster_size` must not be smaller than
 `s_log_block_size`, the cluster ratio must not exceed 2^16, and
@@ -123,9 +130,9 @@ Replay runs before the mount is usable. A journal without checksum features is
 upgraded to `CSUM_V3` on the first read-write mount; if that upgrade fails, the
 mount falls back to read-only. An unsupported journal also mounts read-only,
 but a dirty journal on a read-only source refuses to mount. The ext3 journal
-inode is indirect-block mapped, so replay reads it through the legacy mapper
-before a non-extents mount is declared read-only (no checksum upgrade, no
-attach). Images without a journal remain writable through the direct block
+inode is indirect-block mapped, so replay reads it through the legacy mapper;
+an ext3 filesystem then attaches the journal and writes are journaled like
+ext4. Images without a journal (ext2) remain writable through the direct block
 path.
 
 ## Supported and refused features
@@ -169,7 +176,8 @@ truncate unchanged; new inodes start with project id 0.
 Everything else is refused at open: encryption, external journal devices,
 unknown feature bits, and the read-only flag. Bigalloc is accepted but mounts
 read-only, and inline data is accepted but mounts read-only. A filesystem
-without `extents` (ext2/ext3) is accepted read-only; `filetype` is required.
+without `extents` (ext2/ext3) is accepted read-write when `filetype` is
+present; a filesystem without `filetype` mounts read-only.
 The mount additionally rejects images with blocks beyond the source device, or
 with a non-directory root.
 
@@ -245,14 +253,20 @@ is full fails.
   file needs tmpfs because the ext4 build filesystem caps files at 16 TiB, so
   the script falls back to `${TMPDIR:-/tmp}/astia-ext4-big` and removes it.
 - `ext4_legacy_test` mounts `mke2fs -t ext3`/`-t ext2` images (1 KiB blocks,
-  128-byte inodes) read-only through the RW tool in `legacy-read` mode, verifies
-  a 200 KiB indirect-block file against its byte pattern, and checks that
-  mutations return `-EROFS`; an `inline_data` phase reads a 30-byte inline
-  file, a 100-byte file spanning `i_block` and `system.data`, a 200-byte file
-  in normal blocks, and inline directories `/inl` and `/dir`, while `debugfs`
-  checks the inline flag and `e2fsck -fn` checks the unchanged image; a third
-  phase crafts an indirect ext4 inode with `debugfs` and verifies that
-  `legacy-unlink` frees it and leaves a clean image.
+  128-byte inodes) read-write through the RW tool in `legacy-rw-read` mode,
+  verifies a 200 KiB indirect-block file against its byte pattern, and checks
+  both fixture and output with `e2fsck -fn`; an `inline_data` phase reads a
+  30-byte inline file, a 100-byte file spanning `i_block` and `system.data`, a
+  200-byte file in normal blocks, and inline directories `/inl` and `/dir`,
+  while `debugfs` checks the inline flag and `e2fsck -fn` checks the unchanged
+  image; a third phase crafts an indirect ext4 inode with `debugfs` and
+  verifies that `legacy-unlink` frees it and leaves a clean image.
+- `ext4_ext3_rw_test` writes, appends and truncates a 300+100 KiB indirect
+  file on a 32 MiB ext3 image, exercises directory mutation, and checks the
+  truncated 100 KiB dump with `cmp`, the `Size`, `Block count: 202` and
+  `(IND)`/no-`(DIND)` fields from `debugfs stat`, and `e2fsck -fn`. It also
+  runs a 16 MiB ext2 create/write/unlink phase with `e2fsck -fn` and a
+  crash/recover phase that proves journal replay on the ext3 fixture.
 - `ext4_orphan_test` plants an unlinked file on the old orphan list and in the
   orphan file, mounts read-write through the RW tool, and checks with
   `e2fsck -fn`, `dumpe2fs` and `debugfs` that the inode was freed exactly once
@@ -276,8 +290,11 @@ that a real VFS replay recovers the committed file contents.
   not exercised by a fixture.
 - xattrs, ACLs, encryption, and inline-data writes (inline files and
   directories are read-only).
-- Legacy indirect-block inodes remain limited to 32-bit block pointers, so
-  they cannot address blocks above 2^32; extents inodes have no such limit.
+- Legacy indirect-block inodes remain limited to 32-bit block pointers, so such
+  inodes cannot address blocks above 2^32; extents inodes have no such limit.
+- ext2 has no journal: an ext3 filesystem gets ordered journaled metadata and
+  replay, while an ext2 filesystem writes metadata directly and relies on
+  `e2fsck` after an interrupted update.
 - External journal devices.
 - Quota.
 - fsck-time-only fields such as MMP.

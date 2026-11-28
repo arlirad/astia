@@ -36,10 +36,17 @@ namespace {
     constexpr u32 payload_size   = 100000;
     constexpr u32 legacy_payload_size = 200 * 1024;
     constexpr u32 legacy_unlink_payload_size = 700;
+    constexpr u32 legacy_rw_payload_size = 200 * 1024;
+    constexpr u32 ext3_payload_size = 400 * 1024;
+    constexpr u32 ext3_truncated_size = 100 * 1024;
+    constexpr u32 ext3_initial_write = 300 * 1024;
 
     u8 payload[payload_size];
     u8 readback[payload_size];
     u8 legacy_buffer[legacy_payload_size];
+    u8 legacy_rw_buffer[legacy_rw_payload_size];
+    u8 ext3_buffer[ext3_payload_size];
+    u8 ext3_readback[ext3_payload_size];
 
     u32 parking_events = 0;
 
@@ -397,6 +404,65 @@ namespace {
 
         return true;
     }
+
+    bool verify_legacy_files(bool writable) {
+        auto big = astia::fs::open("/tmp/ext4/big.bin", ASTIA_AIO_O_RDONLY);
+
+        if (!check_handle(big, "open legacy big.bin") ||
+            !check(big.get() != nullptr &&
+                       big->size() == static_cast<long>(legacy_payload_size),
+                   "legacy big.bin size") ||
+            !check(big.get() != nullptr &&
+                       big->read(legacy_buffer, legacy_payload_size) ==
+                           static_cast<long>(legacy_payload_size),
+                   "read legacy big.bin") ||
+            !check(verify_payload_prefix(legacy_buffer, legacy_payload_size),
+                   "legacy big.bin matches pattern"))
+            return false;
+
+        big = {};
+
+        const char* plain_text = "filetype-less ext2 payload\n";
+        const u32   plain_length = static_cast<u32>(std::strlen(plain_text));
+
+        auto plain = astia::fs::open("/tmp/ext4/plain.txt", ASTIA_AIO_O_RDONLY);
+
+        char plain_read[64]{};
+
+        if (!check_handle(plain, "open legacy plain.txt") ||
+            !check(plain.get() != nullptr &&
+                       plain->read(plain_read, sizeof plain_read) ==
+                           static_cast<long>(plain_length),
+                   "read legacy plain.txt") ||
+            !check(std::strcmp(plain_read, plain_text) == 0,
+                   "legacy plain.txt content"))
+            return false;
+
+        plain = {};
+
+        if (!writable &&
+            (!check(astia::fs::remove_path("/tmp/ext4/big.bin", false) ==
+                        -EROFS,
+                    "legacy unlink is read-only") ||
+             !check(astia::fs::make_directory(
+                        "/tmp/ext4/newdir",
+                        astia::fs::file_mode(astia::fs::directory_dir,
+                                             astia::fs::file_permissions(0755))) ==
+                        -EROFS,
+                    "legacy mkdir is read-only")))
+            return false;
+
+        return true;
+    }
+
+    bool write_pattern(astia::fs::open_file& target, u8* buffer, u32 length,
+                       u32 offset) {
+        for (u32 i = 0; i < length; ++i)
+            buffer[offset + i] = pattern_byte(offset + i);
+
+        return target.write(buffer + offset, length) ==
+               static_cast<long>(length);
+    }
 } // namespace
 
 int main(int argc, char** argv) {
@@ -491,57 +557,194 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    if (std::strcmp(mode, "legacy-read") == 0) {
-        if (!initialize_runtime(false))
-            return 1;
+    if (std::strcmp(mode, "legacy-read") == 0 ||
+        std::strcmp(mode, "legacy-rw-read") == 0) {
+        const bool writable = std::strcmp(mode, "legacy-rw-read") == 0;
 
-        auto big = astia::fs::open("/tmp/ext4/big.bin", ASTIA_AIO_O_RDONLY);
-
-        if (!check_handle(big, "open legacy big.bin") ||
-            !check(big.get() != nullptr &&
-                       big->size() == static_cast<long>(legacy_payload_size),
-                   "legacy big.bin size") ||
-            !check(big.get() != nullptr &&
-                       big->read(legacy_buffer, legacy_payload_size) ==
-                           static_cast<long>(legacy_payload_size),
-                   "read legacy big.bin") ||
-            !check(verify_payload_prefix(legacy_buffer, legacy_payload_size),
-                   "legacy big.bin matches pattern"))
-            return 1;
-
-        big = {};
-
-        const char* plain_text = "filetype-less ext2 payload\n";
-        const u32   plain_length = static_cast<u32>(std::strlen(plain_text));
-
-        auto plain = astia::fs::open("/tmp/ext4/plain.txt", ASTIA_AIO_O_RDONLY);
-
-        char plain_read[64]{};
-
-        if (!check_handle(plain, "open legacy plain.txt") ||
-            !check(plain.get() != nullptr &&
-                       plain->read(plain_read, sizeof plain_read) ==
-                           static_cast<long>(plain_length),
-                   "read legacy plain.txt") ||
-            !check(std::strcmp(plain_read, plain_text) == 0,
-                   "legacy plain.txt content"))
-            return 1;
-
-        plain = {};
-
-        if (!check(astia::fs::remove_path("/tmp/ext4/big.bin", false) == -EROFS,
-                   "legacy unlink is read-only") ||
-            !check(astia::fs::make_directory(
-                       "/tmp/ext4/newdir",
-                       astia::fs::file_mode(astia::fs::directory_dir,
-                                            astia::fs::file_permissions(0755))) ==
-                       -EROFS,
-                   "legacy mkdir is read-only"))
+        if (!initialize_runtime(writable) ||
+            !verify_legacy_files(writable))
             return 1;
 
         if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
                    "unmount legacy image") ||
             !check(fake_device.store(output), "store legacy image"))
+            return 1;
+
+        std::printf("OK\n");
+
+        return 0;
+    }
+
+    if (std::strcmp(mode, "ext3-rw") == 0) {
+        if (!initialize_runtime())
+            return 1;
+
+        auto big = astia::fs::open("/tmp/ext4/big.bin",
+                                   ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+
+        if (!check_handle(big, "create big.bin") ||
+            !check(big.get() != nullptr,
+                   "big.bin handle") ||
+            !check(write_pattern(*big, ext3_buffer, ext3_initial_write, 0),
+                   "write initial big.bin payload") ||
+            !check(big->size() == static_cast<long>(ext3_initial_write),
+                   "initial big.bin size") ||
+            !check(write_pattern(*big, ext3_buffer,
+                                 ext3_payload_size - ext3_initial_write,
+                                 ext3_initial_write),
+                   "append big.bin payload") ||
+            !check(big->size() == static_cast<long>(ext3_payload_size),
+                   "grown big.bin size"))
+            return 1;
+
+        big = {};
+
+        auto grown = astia::fs::open("/tmp/ext4/big.bin", ASTIA_AIO_O_RDONLY);
+
+        if (!check_handle(grown, "reopen grown big.bin") ||
+            !check(grown.get() != nullptr &&
+                       grown->read(ext3_readback, ext3_payload_size) ==
+                           static_cast<long>(ext3_payload_size),
+                   "read grown big.bin") ||
+            !check(verify_payload_prefix(ext3_readback, ext3_payload_size),
+                   "grown big.bin matches pattern"))
+            return 1;
+
+        grown = {};
+
+        auto truncated = astia::fs::open("/tmp/ext4/big.bin",
+                                         ASTIA_AIO_O_RDWR);
+
+        if (!check_handle(truncated, "reopen big.bin for truncate") ||
+            !check(truncated.get() != nullptr &&
+                       truncated->truncate(ext3_truncated_size) == 0,
+                   "truncate big.bin") ||
+            !check(truncated.get() != nullptr &&
+                       truncated->size() ==
+                           static_cast<long>(ext3_truncated_size),
+                   "truncated big.bin size"))
+            return 1;
+
+        truncated = {};
+
+        auto prefix = astia::fs::open("/tmp/ext4/big.bin", ASTIA_AIO_O_RDONLY);
+
+        if (!check_handle(prefix, "reopen truncated big.bin") ||
+            !check(prefix.get() != nullptr &&
+                       prefix->read(ext3_readback, ext3_payload_size) ==
+                           static_cast<long>(ext3_truncated_size),
+                   "read truncated big.bin") ||
+            !check(verify_payload_prefix(ext3_readback, ext3_truncated_size),
+                   "truncated big.bin matches prefix"))
+            return 1;
+
+        prefix = {};
+
+        if (!check(astia::fs::make_directory(
+                       "/tmp/ext4/sub2",
+                       astia::fs::file_mode(astia::fs::directory_dir,
+                                            astia::fs::file_permissions(0755))) == 0,
+                   "mkdir sub2"))
+            return 1;
+
+        const char* chunk      = "indirect ext3 payload\n";
+        const u32   chunk_size = static_cast<u32>(std::strlen(chunk));
+
+        auto data = astia::fs::open("/tmp/ext4/sub2/data",
+                                    ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY);
+
+        if (!check_handle(data, "create sub2/data") ||
+            !check(data.get() != nullptr &&
+                       data->write(chunk, chunk_size) ==
+                           static_cast<long>(chunk_size),
+                   "write sub2/data"))
+            return 1;
+
+        data = {};
+
+        if (!check(astia::fs::rename_path("/tmp/ext4/sub2/data",
+                                          "/tmp/ext4/sub2/moved") == 0,
+                   "rename sub2/data") ||
+            !check(astia::fs::link_path("/tmp/ext4/sub2/moved",
+                                        "/tmp/ext4/sub2/moved2") == 0,
+                   "link sub2/moved") ||
+            !check(astia::fs::make_symlink("moved",
+                                           "/tmp/ext4/sub2/link") == 0,
+                   "symlink sub2/link"))
+            return 1;
+
+        char target[32]{};
+
+        if (!check(astia::fs::read_symlink("/tmp/ext4/sub2/link", target,
+                                           sizeof target) == 5,
+                   "read sub2/link length") ||
+            !check(std::strcmp(target, "moved") == 0,
+                   "read sub2/link target"))
+            return 1;
+
+        if (!check(astia::fs::remove_path("/tmp/ext4/sub2/moved2", false) == 0,
+                   "unlink sub2/moved2") ||
+            !check(astia::fs::remove_path("/tmp/ext4/sub2/moved", false) == 0,
+                   "unlink sub2/moved") ||
+            !check(astia::fs::remove_path("/tmp/ext4/sub2/link", false) == 0,
+                   "unlink sub2/link") ||
+            !check(astia::fs::remove_path("/tmp/ext4/sub2", true) == 0,
+                   "rmdir sub2"))
+            return 1;
+
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
+                   "unmount ext3 image") ||
+            !check(fake_device.store(output), "store ext3 image"))
+            return 1;
+
+        std::printf("OK\n");
+
+        return 0;
+    }
+
+    if (std::strcmp(mode, "ext2-rw") == 0) {
+        if (!initialize_runtime())
+            return 1;
+
+        auto phase = astia::fs::open("/tmp/ext4/phase.bin",
+                                     ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+
+        if (!check_handle(phase, "create phase.bin") ||
+            !check(phase.get() != nullptr &&
+                       write_pattern(*phase, legacy_rw_buffer,
+                                     legacy_rw_payload_size, 0),
+                   "write phase.bin") ||
+            !check(phase->size() ==
+                       static_cast<long>(legacy_rw_payload_size),
+                   "phase.bin size"))
+            return 1;
+
+        phase = {};
+
+        auto reread = astia::fs::open("/tmp/ext4/phase.bin", ASTIA_AIO_O_RDONLY);
+
+        if (!check_handle(reread, "reopen phase.bin") ||
+            !check(reread.get() != nullptr &&
+                       reread->read(legacy_rw_buffer, legacy_rw_payload_size) ==
+                           static_cast<long>(legacy_rw_payload_size),
+                   "read phase.bin") ||
+            !check(verify_payload_prefix(legacy_rw_buffer,
+                                         legacy_rw_payload_size),
+                   "phase.bin matches pattern"))
+            return 1;
+
+        reread = {};
+
+        if (!check(astia::fs::remove_path("/tmp/ext4/phase.bin", false) == 0,
+                   "unlink phase.bin") ||
+            !check(astia::fs::node_type("/tmp/ext4/phase.bin") ==
+                       astia::fs::directory_unknown,
+                   "phase.bin is gone"))
+            return 1;
+
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
+                   "unmount ext2 image") ||
+            !check(fake_device.store(output), "store ext2 image"))
             return 1;
 
         std::printf("OK\n");

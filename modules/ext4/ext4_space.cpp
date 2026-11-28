@@ -490,7 +490,8 @@ namespace astia::ext4 {
             (void) out.set_mtime_time(stamps.mtime_sec, stamps.mtime_nsec);
             (void) out.set_crtime_time(stamps.ctime_sec, stamps.ctime_nsec);
 
-            if (type == node_type::regular || type == node_type::directory) {
+            if ((type == node_type::regular || type == node_type::directory) &&
+                v.has_extents_feature()) {
                 out.set_flags(inode_extents);
 
                 u8* area = out.block_area();

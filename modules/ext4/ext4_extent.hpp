@@ -14,6 +14,6 @@ namespace astia::ext4 {
         static bool truncate(volume& v, space& alloc, inode_record& node,
                              u64 new_size);
         static bool free_all(volume& v, space& alloc, inode_record& node);
-        static u64  max_blocks(const volume& v);
+        static u64  max_blocks(const volume& v, const inode_record& node);
     };
 } // namespace astia::ext4

@@ -1583,7 +1583,7 @@ namespace astia::ext4 {
         if (!dir.is_directory() || inode == 0 || !measure_name(name, length))
             return -EINVAL;
 
-        if ((dir.flags() & (inode_inline_data | inode_extents)) != inode_extents)
+        if ((dir.flags() & inode_inline_data) != 0)
             return -EOPNOTSUPP;
 
         if (v.block_size() == 0 || dir.size() % v.block_size() != 0)
@@ -1609,7 +1609,7 @@ namespace astia::ext4 {
         if (!dir.is_directory() || !measure_name(name, length))
             return -EINVAL;
 
-        if ((dir.flags() & (inode_inline_data | inode_extents)) != inode_extents)
+        if ((dir.flags() & inode_inline_data) != 0)
             return -EOPNOTSUPP;
 
         if ((length == 1 && name[0] == '.') ||
@@ -1701,7 +1701,7 @@ namespace astia::ext4 {
         if (!v.writable() || !dir.is_directory() || parent == 0)
             return false;
 
-        if ((dir.flags() & (inode_inline_data | inode_extents)) != inode_extents)
+        if ((dir.flags() & inode_inline_data) != 0)
             return false;
 
         u64 physical = 0;
@@ -1781,7 +1781,7 @@ namespace astia::ext4 {
         if (!dir.is_directory() || self == 0 || parent == 0)
             return -EINVAL;
 
-        if ((dir.flags() & (inode_inline_data | inode_extents)) != inode_extents)
+        if ((dir.flags() & inode_inline_data) != 0)
             return -EOPNOTSUPP;
 
         const u32 block_size = v.block_size();

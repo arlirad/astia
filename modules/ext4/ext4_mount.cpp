@@ -310,7 +310,6 @@ namespace astia::ext4 {
             return false;
 
         const bool has_journal = _volume.has_journal();
-        const bool has_extents = _volume.has_extents_feature();
         const bool has_filetype = _volume.has_filetype_feature();
         const bool has_bigalloc = _volume.has_bigalloc();
         const bool has_inline   = _volume.has_inline_data();
@@ -344,9 +343,8 @@ namespace astia::ext4 {
             }
         }
 
-        if (_volume.writable() && has_extents && has_filetype &&
-            !has_bigalloc && !has_inline && journal_ready &&
-            !_journal.requires_recovery() &&
+        if (_volume.writable() && has_filetype && !has_bigalloc && !has_inline &&
+            journal_ready && !_journal.requires_recovery() &&
             (_volume.feature_incompat() & incompat_recover) != 0) {
             _volume.sb().set_feature_incompat(_volume.feature_incompat() &
                                               ~incompat_recover);
@@ -361,10 +359,7 @@ namespace astia::ext4 {
 
         bool writable = false;
 
-        if (!has_extents) {
-            logs::warning("legacy (ext2/ext3) layout; mounting read-only");
-        }
-        else if (!has_filetype) {
+        if (!has_filetype) {
             logs::warning("dirent filetype feature missing; mounting read-only");
         }
         else if (has_bigalloc) {
@@ -1070,7 +1065,7 @@ namespace astia::ext4 {
             return 0;
 
         const u32 block_size = _volume.block_size();
-        const u64 max_blocks = extent::max_blocks(_volume);
+        const u64 max_blocks = extent::max_blocks(_volume, node);
 
         if (block_size == 0 || block_size > 4096 || max_blocks == 0)
             return -EFBIG;
@@ -1080,7 +1075,7 @@ namespace astia::ext4 {
         if (offset > limit || length > limit - offset)
             return -EFBIG;
 
-        if ((node.flags() & inode_extents) == 0)
+        if (node.is_inline())
             return -EOPNOTSUPP;
 
         auto* input    = static_cast<const u8*>(buffer);
@@ -1262,7 +1257,7 @@ namespace astia::ext4 {
             co_return i64{0};
 
         const u32 block_size = _volume.block_size();
-        const u64 max_blocks = extent::max_blocks(_volume);
+        const u64 max_blocks = extent::max_blocks(_volume, node);
 
         if (block_size == 0 || block_size > 4096 || max_blocks == 0)
             co_return static_cast<i64>(-EFBIG);
@@ -1272,7 +1267,7 @@ namespace astia::ext4 {
         if (offset > limit || length > limit - offset)
             co_return static_cast<i64>(-EFBIG);
 
-        if ((node.flags() & inode_extents) == 0)
+        if (node.is_inline())
             co_return static_cast<i64>(-EOPNOTSUPP);
 
         auto* input     = static_cast<const u8*>(buffer);
@@ -1406,7 +1401,7 @@ namespace astia::ext4 {
             return -EISDIR;
 
         const u32 block_size = _volume.block_size();
-        const u64 max_blocks = extent::max_blocks(_volume);
+        const u64 max_blocks = extent::max_blocks(_volume, node);
 
         if (block_size == 0 || block_size > 4096 || max_blocks == 0)
             return -EFBIG;
@@ -1414,7 +1409,7 @@ namespace astia::ext4 {
         if (size > max_blocks * static_cast<u64>(block_size))
             return -EFBIG;
 
-        if ((node.flags() & inode_extents) == 0)
+        if (node.is_inline())
             return -EOPNOTSUPP;
 
         if (!extent::truncate(_volume, _space, node, size))
@@ -2112,7 +2107,7 @@ namespace astia::ext4 {
         if (!directory_node.is_directory())
             return -EINVAL;
 
-        if ((directory_node.flags() & inode_extents) == 0)
+        if ((directory_node.flags() & inode_inline_data) != 0)
             return -EOPNOTSUPP;
 
         return directory::set_parent(_volume, directory_node, parent) ? 0
@@ -2385,19 +2380,24 @@ namespace astia::ext4 {
             node.set_flags(node.flags() & ~inode_extents);
         }
         else {
-            node.set_flags(node.flags() | inode_extents);
-
             u8* area = node.block_area();
 
             for (u32 i = 0; i < inline_symlink_max; ++i) {
                 area[i] = 0;
             }
 
-            store16(area, extent_magic);
-            store16(area + 2, 0);
-            store16(area + 4, 4);
-            store16(area + 6, 0);
-            store32(area + 8, 0);
+            if (_volume.has_extents_feature()) {
+                node.set_flags(node.flags() | inode_extents);
+
+                store16(area, extent_magic);
+                store16(area + 2, 0);
+                store16(area + 4, 4);
+                store16(area + 6, 0);
+                store32(area + 8, 0);
+            }
+            else {
+                node.set_flags(node.flags() & ~inode_extents);
+            }
 
             if (do_write_file(node, target, target_length, 0) !=
                 static_cast<long>(target_length)) {

@@ -13,15 +13,16 @@ kernel filesystem registry from `module_main.cpp`.
   `ext4: ready` on success and returns `enone`.
 - The filesystem factory accepts a block-device source path. `initialize()`
   opens it read-write, retrying read-only, and rejects images whose feature set
-  is unsupported or whose block count exceeds the device. Images without the
-  extents feature (ext2/ext3 layouts) are accepted and mounted read-only;
-  ext3 journal replay still runs first. Bigalloc images are also accepted
-  read-only: a dirty journal is replayed first, then the mount is declared
-  read-only without journal attach or orphan processing. An extents
-  filesystem without bigalloc mounts read-write as before. `inline_data` images
-  are accepted read-only too: small files and directories stored in the inode
-  (`i_block` plus the inode-body `system.data` attribute) are readable, and
-  every write returns `-EROFS`.
+  is unsupported or whose block count exceeds the device. Images with the
+  `filetype` feature mount read-write, including legacy ext2/ext3 layouts
+  without the extents feature: ext3 (`has_journal`) replays and attaches its
+  journal exactly like ext4, while ext2 without a journal writes through the
+  direct block path. Bigalloc images are accepted read-only: a dirty journal is
+  replayed first, then the mount is declared read-only without journal attach
+  or orphan processing. `inline_data` images are accepted read-only too: small
+  files and directories stored in the inode (`i_block` plus the inode-body
+  `system.data` attribute) are readable, and every write returns `-EROFS`.
+  A filesystem without `filetype` remains read-only.
 - Unloading calls `astia::ext4::unregister_filesystem()` (from a destructor),
   which refuses to unregister while any mount or in-flight registry operation
   still references the type.
@@ -65,10 +66,13 @@ of committing newly allocated extents.
 `CSUM_V3` on journals created without checksum features before attaching the
 journal to the volume. A journal that cannot be opened or upgraded makes the
 mount read-only (or fails when replay is required). The journal inode of an
-ext3 image is indirect-block mapped, and replay reads and writes it through
-the legacy mapper; a mount without the extents feature replays a dirty journal
-and is then declared read-only, with no checksum upgrade, no journal attach and
-no orphan processing.
+ext3 image is indirect-block mapped, and replay reads and writes it through the
+legacy mapper. An ext3 image is journaled for writes just like ext4: replay
+runs before use, orphans are processed, and every mutation commits through the
+attached journal. An ext2 image without a journal writes metadata directly
+through `volume::write_block`; it is writable but has the weaker crash
+semantics of ext2 (no ordered transaction to replay, so an interrupted
+metadata update can require `e2fsck`).
 
 Before a read-write mount is usable, `initialize()` processes the old-style
 orphan list (`s_last_orphan`, which overloads `i_dtime` as the next inode
@@ -133,11 +137,15 @@ table of 64 open inodes; opening another inode when it is full fails.
   bytes plus the `system.data` value. Inline files and directories are read
   through those two regions; the mount is forced read-only after journal
   replay, and inline write paths remain unsupported.
-- Extents are the writable layout. Legacy indirect-block inodes (12 direct
-  pointers, single/double/triple indirect) are read through the same mapper and
-  freed on unlink, orphan cleanup and truncate-to-zero; writing to an indirect
-  inode is unsupported and returns `-EOPNOTSUPP`. Images without the extents
-  feature (ext2/ext3) mount read-only.
+- Extents and legacy indirect blocks are both writable layouts. Legacy
+  indirect-block inodes (12 direct pointers, single/double/triple indirect) are
+  mapped, allocated, truncated and freed through the block-size-derived
+  pointer fan-out; writes allocate zeroed pointer blocks and data blocks from
+  the group bitmaps and journal the metadata writes like extent inodes.
+  Indirect allocation is limited to 32-bit block pointers, so such inodes
+  cannot address blocks above 2^32. Images without the extents feature
+  (ext2/ext3) mount read-write when `filetype` is present; ext3 uses its
+  journal, ext2 uses direct metadata writes.
 - Bigalloc images mount read-only. `RO_COMPAT_BIGALLOC` is accepted and the
   cluster geometry is validated: `s_log_cluster_size` is at least
   `s_log_block_size` with a ratio of at most 2^16, and
@@ -200,10 +208,11 @@ table of 64 open inodes; opening another inode when it is full fails.
   run under `e2fsck -fn`. The image lives on tmpfs when the build filesystem
   cannot hold a 17 TiB sparse file (ext4 caps it at 16 TiB).
 - `ext4_legacy_test` mounts `mke2fs -t ext3` and `-t ext2` images (1 KiB blocks,
-  128-byte inodes) through the same tool in `legacy-read` mode, reads a 200 KiB
-  indirect-block file and compares it byte for byte, and asserts the mount is
-  read-only (`remove_path`/`make_directory` return `-EROFS`). A filetype-less
-  phase reads `plain.txt`. A bigalloc phase (`-b 4096 -O bigalloc -C 16384`)
+  128-byte inodes) through the same tool in `legacy-rw-read` mode, reads a
+  200 KiB indirect-block file and compares it byte for byte, then unmounts
+  with `e2fsck -fn` over both the fixture and the written image. A
+  filetype-less phase reads `plain.txt` read-only. A bigalloc phase
+  (`-b 4096 -O bigalloc -C 16384`)
   mounts read-only, reads the same 200 KiB patterned file and `plain.txt`,
   asserts the image is byte-identical after the mount, and runs `e2fsck -fn`
   on both images. An `inline_data` phase (`-O inline_data`) creates a 30-byte
@@ -214,6 +223,18 @@ table of 64 open inodes; opening another inode when it is full fails.
   unchanged image passes `e2fsck -fn`. A final phase clears an ext4 inode's
   extents flag with `debugfs`, mounts read-write, reads the file and unlinks
   it, then checks the freed image with `e2fsck -fn` and `debugfs`.
+- `ext4_ext3_rw_test` mounts a 32 MiB `mke2fs -t ext3 -b 1024 -I 128` image
+  read-write. The tool writes 300 KiB, reads it back byte-exact, appends
+  100 KiB, rereads 400 KiB, truncates to 100 KiB and verifies the prefix and
+  size, then exercises mkdir/rename/link/symlink/unlink. The script dumps
+  `/big.bin` with `debugfs` and `cmp`s it against the expected 100 KiB,
+  asserts `Size: 102400`, `Block count: 202` and a single `(IND)` pointer with
+  no `(DIND)` left after truncate, checks `/sub2` is gone, and runs
+  `e2fsck -fn`. An ext2 (no journal) 16 MiB phase creates, writes 200 KiB,
+  rereads and unlinks a file, then runs `e2fsck -fn`. A crash/recover phase
+  reuses the journal tool hooks on an ext3 fixture: the crash image reports
+  `needs_recovery`, the real VFS replay mounts it, and the recovered
+  `/crash/keep.txt` matches the 8 KiB pattern with a clean `e2fsck -fn`.
 - `ext4_orphan_test` builds an unlinked `/victim` fixture, plants it on the old
   orphan list and in the orphan file, then mounts read-write through the same
   tool and checks with `e2fsck -fn` and `dumpe2fs` that exactly one inode was

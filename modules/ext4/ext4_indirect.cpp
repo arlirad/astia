@@ -112,6 +112,103 @@ namespace astia::ext4 {
 
             return true;
         }
+
+        bool prune_node(volume& v, space& alloc, u64 block, u32 level, u64 base,
+                        u64 keep, u64& freed, u64 sectors_per_block,
+                        bool& empty) {
+            empty = false;
+
+            if (level == 0 || !representable(block) || block >= v.blocks_count())
+                return false;
+
+            const u32 pointers = v.block_size() / 4;
+
+            if (pointers == 0)
+                return false;
+
+            u64 span = 1;
+
+            for (u32 i = 1; i < level; ++i) {
+                if (span > ~u64{0} / pointers)
+                    return false;
+
+                span *= pointers;
+            }
+
+            u8 data[sector_size_max]{};
+
+            if (!v.read_block(block, data))
+                return false;
+
+            bool retained = false;
+            bool changed  = false;
+
+            for (u32 index = 0; index < pointers; ++index) {
+                u8* entry = data + index * 4;
+                const u64 child = load32(entry);
+
+                if (child == 0)
+                    continue;
+
+                if (!representable(child))
+                    return false;
+
+                const u64 child_base = base + index * span;
+
+                if (child_base >= keep) {
+                    if (level == 1) {
+                        if (!alloc.free_block(child))
+                            return false;
+
+                        freed += sectors_per_block;
+                    }
+                    else if (!free_tree(v, alloc, child, level - 1, freed,
+                                        sectors_per_block)) {
+                        return false;
+                    }
+
+                    store32(entry, 0);
+                    changed = true;
+
+                    continue;
+                }
+
+                if (level == 1) {
+                    retained = true;
+
+                    continue;
+                }
+
+                bool child_empty = false;
+
+                if (!prune_node(v, alloc, child, level - 1, child_base, keep,
+                                freed, sectors_per_block, child_empty))
+                    return false;
+
+                if (child_empty) {
+                    store32(entry, 0);
+                    changed = true;
+                }
+                else {
+                    retained = true;
+                }
+            }
+
+            if (!retained) {
+                if (!alloc.free_block(block))
+                    return false;
+
+                freed += sectors_per_block;
+                empty = true;
+
+                return true;
+            }
+
+            if (changed && !v.write_block(block, data))
+                return false;
+
+            return true;
+        }
     } // namespace
 
     bool indirect::map(volume& v, const inode_record& node, u32 logical,
@@ -164,50 +261,323 @@ namespace astia::ext4 {
         return false;
     }
 
-    bool indirect::free_all(volume& v, space& alloc, inode_record& node) {
+    bool indirect::map_or_alloc(volume& v, space& alloc, inode_record& node,
+                                u32 logical, u64& physical) {
+        if (!v.writable())
+            return false;
+
         const u32 block_size = v.block_size();
 
         if (block_size == 0 || block_size > sector_size_max ||
             block_size % 4 != 0)
             return false;
 
-        const u64 sectors_per_block = block_size / 512;
-        const u8* area              = node.block_area();
+        const u32 pointers = block_size / 4;
+
+        if (pointers == 0)
+            return false;
+
+        const u64 blocks  = v.blocks_count();
+        const u64 sectors = block_size / 512;
+        u8*       area    = node.block_area();
+
+        if (logical < direct_blocks) {
+            const u64 direct = load32(area + logical * 4);
+
+            if (direct != 0) {
+                if (direct >= blocks)
+                    return false;
+
+                physical = direct;
+
+                return true;
+            }
+
+            u64 allocated = 0;
+
+            if (!alloc.alloc_block(allocated) || !representable(allocated)) {
+                if (allocated != 0)
+                    (void) alloc.free_block(allocated);
+
+                return false;
+            }
+
+            store32(area + logical * 4, static_cast<u32>(allocated));
+            node.set_blocks(node.blocks() + sectors);
+
+            physical = allocated;
+
+            return true;
+        }
+
+        u64 remaining = logical - direct_blocks;
+        u32 level     = 0;
+
+        if (remaining < pointers) {
+            level = 1;
+        }
+        else {
+            remaining -= pointers;
+
+            if (remaining < static_cast<u64>(pointers) * pointers) {
+                level = 2;
+            }
+            else {
+                remaining -= static_cast<u64>(pointers) * pointers;
+
+                if (remaining < static_cast<u64>(pointers) * pointers * pointers)
+                    level = 3;
+                else
+                    return false;
+            }
+        }
+
+        u8   data[max_levels][sector_size_max]{};
+        u64  numbers[max_levels]{};
+        u32  indices[max_levels]{};
+        bool fresh[max_levels]{};
+        bool dirty[max_levels]{};
+
+        u64 span = 1;
+
+        for (u32 i = 1; i < level; ++i) {
+            if (span > ~u64{0} / pointers)
+                return false;
+
+            span *= pointers;
+        }
+
+        u64 offset  = remaining;
+        u64 current = load32(area + (direct_blocks + level - 1) * 4);
+        u64 data_block = 0;
+        bool ok        = true;
+
+        for (u32 depth = 0; depth < level; ++depth) {
+            const u32 index =
+                static_cast<u32>((offset / span) % pointers);
+
+            indices[depth] = index;
+
+            if (current == 0) {
+                u64 allocated = 0;
+
+                if (!alloc.alloc_block(allocated) ||
+                    !representable(allocated)) {
+                    if (allocated != 0)
+                        (void) alloc.free_block(allocated);
+
+                    ok = false;
+
+                    break;
+                }
+
+                numbers[depth] = allocated;
+                fresh[depth]   = true;
+                dirty[depth]   = true;
+                node.set_blocks(node.blocks() + sectors);
+            }
+            else {
+                if (current >= blocks ||
+                    !v.read_block(current, data[depth])) {
+                    ok = false;
+
+                    break;
+                }
+
+                numbers[depth] = current;
+            }
+
+            if (depth == 0) {
+                if (fresh[0])
+                    store32(area + (direct_blocks + level - 1) * 4,
+                            static_cast<u32>(numbers[0]));
+            }
+            else {
+                store32(data[depth - 1] + indices[depth - 1] * 4,
+                        static_cast<u32>(numbers[depth]));
+                dirty[depth - 1] = true;
+            }
+
+            current = load32(data[depth] + index * 4);
+
+            if (depth + 1 < level) {
+                offset %= span;
+                span /= pointers;
+            }
+        }
+
+        if (ok && current != 0) {
+            if (current >= blocks)
+                ok = false;
+            else
+                physical = current;
+        }
+        else if (ok) {
+            u64 allocated = 0;
+
+            if (!alloc.alloc_block(allocated) || !representable(allocated)) {
+                if (allocated != 0)
+                    (void) alloc.free_block(allocated);
+
+                ok = false;
+            }
+            else {
+                store32(data[level - 1] + indices[level - 1] * 4,
+                        static_cast<u32>(allocated));
+                dirty[level - 1] = true;
+                node.set_blocks(node.blocks() + sectors);
+                data_block = allocated;
+                physical   = allocated;
+            }
+        }
+
+        if (ok) {
+            for (i32 depth = static_cast<i32>(level) - 1; depth >= 0; --depth) {
+                if (!dirty[depth])
+                    continue;
+
+                if (!v.write_block(numbers[depth], data[depth])) {
+                    ok = false;
+
+                    break;
+                }
+            }
+        }
+
+        if (!ok) {
+            const auto release = [&](u64 block) {
+                if (block == 0)
+                    return;
+
+                (void) alloc.free_block(block);
+
+                const u64 count = node.blocks();
+
+                node.set_blocks(count > sectors ? count - sectors : 0);
+            };
+
+            release(data_block);
+
+            for (u32 depth = 0; depth < level; ++depth) {
+                if (fresh[depth])
+                    release(numbers[depth]);
+            }
+
+            if (fresh[0])
+                store32(area + (direct_blocks + level - 1) * 4, 0);
+
+            physical = 0;
+
+            return false;
+        }
+
+        return true;
+    }
+
+    bool indirect::truncate(volume& v, space& alloc, inode_record& node,
+                            u64 new_size) {
+        if (!v.writable())
+            return false;
+
+        const u32 block_size = v.block_size();
+
+        if (block_size == 0 || block_size > sector_size_max ||
+            block_size % 4 != 0)
+            return false;
+
+        const u32 pointers = block_size / 4;
+
+        if (pointers == 0)
+            return false;
+
+        const u64 sectors = block_size / 512;
+        const u64 keep =
+            new_size / block_size + (new_size % block_size != 0 ? 1 : 0);
+        u8*       area = node.block_area();
+        u64       freed = 0;
 
         if (node.blocks() != 0) {
-            u64 freed = 0;
-
             for (u32 index = 0; index < direct_blocks; ++index) {
                 const u64 block = load32(area + index * 4);
 
-                if (block == 0)
+                if (block == 0 || static_cast<u64>(index) < keep)
                     continue;
 
                 if (!alloc.free_block(block))
                     return false;
 
-                freed += sectors_per_block;
+                store32(area + index * 4, 0);
+                freed += sectors;
             }
+
+            u64 base = direct_blocks;
+            u64 span = pointers;
 
             for (u32 level = 1; level <= max_levels; ++level) {
                 const u64 block =
                     load32(area + (direct_blocks + level - 1) * 4);
 
-                if (block == 0)
-                    continue;
+                if (block != 0) {
+                    bool empty = false;
 
-                if (!free_tree(v, alloc, block, level, freed,
-                               sectors_per_block))
-                    return false;
+                    if (keep <= base) {
+                        if (!free_tree(v, alloc, block, level, freed, sectors))
+                            return false;
+
+                        empty = true;
+                    }
+                    else if (!prune_node(v, alloc, block, level, base, keep,
+                                         freed, sectors, empty)) {
+                        return false;
+                    }
+
+                    if (empty)
+                        store32(area + (direct_blocks + level - 1) * 4, 0);
+                }
+
+                base += span;
+
+                if (span > ~u64{0} / pointers)
+                    span = ~u64{0};
+                else
+                    span *= pointers;
             }
 
             node.set_blocks(node.blocks() > freed ? node.blocks() - freed : 0);
         }
 
-        for (u32 index = 0; index < pointer_blocks; ++index) {
-            store32(node.block_area() + index * 4, 0);
-        }
+        node.set_size(new_size);
 
         return true;
+    }
+
+    bool indirect::free_all(volume& v, space& alloc, inode_record& node) {
+        return truncate(v, alloc, node, 0);
+    }
+
+    u64 indirect::max_blocks(const volume& v) {
+        const u32 pointers = v.block_size() / 4;
+
+        if (pointers == 0)
+            return 0;
+
+        u64 total = direct_blocks;
+        u64 span  = pointers;
+
+        for (u32 level = 1; level <= max_levels; ++level) {
+            if (total > ~u64{0} - span)
+                return ~u64{0};
+
+            total += span;
+
+            if (span > ~u64{0} / pointers) {
+                span = ~u64{0};
+            }
+            else {
+                span *= pointers;
+            }
+        }
+
+        return total;
     }
 } // namespace astia::ext4

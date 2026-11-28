@@ -68,7 +68,7 @@ E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext3 -b 1024 -I 128 \
     -d "$root" "$ext3" 32M
 e2fsck -fn "$ext3"
 
-run_tool legacy-read "$ext3" "$ext3_out" "${work}/legacy-ext3.log"
+run_tool legacy-rw-read "$ext3" "$ext3_out" "${work}/legacy-ext3.log"
 
 e2fsck -fn "$ext3"
 e2fsck -fn "$ext3_out"
@@ -81,7 +81,7 @@ E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext2 -b 1024 -I 128 \
     -d "$root" "$ext2" 16M
 e2fsck -fn "$ext2"
 
-run_tool legacy-read "$ext2" "$ext2_out" "${work}/legacy-ext2.log"
+run_tool legacy-rw-read "$ext2" "$ext2_out" "${work}/legacy-ext2.log"
 
 e2fsck -fn "$ext2"
 e2fsck -fn "$ext2_out"
