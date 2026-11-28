@@ -74,8 +74,14 @@ int gethostname(char* name, size_t namelen) {
         return -1;
 
     length = strnlen(uts.nodename, sizeof uts.nodename);
-    if (length >= namelen)
-        length = namelen - 1;
+    if (length >= namelen) {
+        memcpy(name, uts.nodename, namelen - 1);
+
+        name[namelen - 1] = '\0';
+        errno             = ENAMETOOLONG;
+
+        return -1;
+    }
 
     memcpy(name, uts.nodename, length);
 
