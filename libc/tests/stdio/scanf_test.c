@@ -260,6 +260,110 @@ static void test_narrow_unchanged(void) {
     CHECK(text[0] == 'a' && text[1] == 'b' && text[2] == 'c');
 }
 
+static size_t append_text(char* out, size_t n, const char* text) {
+    while (*text != '\0') {
+        out[n++] = *text++;
+    }
+
+    return n;
+}
+
+static void test_scanset_long(void) {
+    char   format[512];
+    char   text[16];
+    size_t n = 0;
+    size_t i;
+
+    n = append_text(format, n, "%[");
+
+    for (i = 0; i < 199; i++) {
+        format[n++] = 'a';
+    }
+
+    format[n++] = 'z';
+    format[n++] = ']';
+    format[n]   = '\0';
+
+    CHECK(sscanf("z", format, text) == 1);
+    CHECK(strcmp(text, "z") == 0);
+
+    CHECK(sscanf("aaz", format, text) == 1);
+    CHECK(strcmp(text, "aaz") == 0);
+
+    CHECK(sscanf("q", format, text) == 0);
+
+    for (i = 0; i < 64; i++) {
+        CHECK(sscanf("z", format, text) == 1);
+        CHECK(strcmp(text, "z") == 0);
+    }
+}
+
+static void test_scanset_ranges(void) {
+    char   format[512];
+    char   text[16];
+    size_t n = 0;
+    size_t i;
+
+    n = append_text(format, n, "%[");
+
+    for (i = 0; i < 30; i++) {
+        n = append_text(format, n, "a-zA-Z0-9_");
+    }
+
+    format[n++] = ']';
+    format[n]   = '\0';
+
+    CHECK(sscanf("aZ09_", format, text) == 1);
+    CHECK(strcmp(text, "aZ09_") == 0);
+
+    CHECK(sscanf("!", format, text) == 0);
+}
+
+static void test_scanset_negation(void) {
+    char   format[512];
+    char   text[16];
+    size_t n = 0;
+    size_t i;
+
+    CHECK(sscanf("ab12", "%[^0-9]", text) == 1);
+    CHECK(strcmp(text, "ab") == 0);
+
+    n = append_text(format, n, "%[^");
+
+    for (i = 0; i < 199; i++) {
+        format[n++] = 'a';
+    }
+
+    format[n++] = 'z';
+    format[n++] = ']';
+    format[n]   = '\0';
+
+    CHECK(sscanf("q", format, text) == 1);
+    CHECK(strcmp(text, "q") == 0);
+
+    CHECK(sscanf("z", format, text) == 0);
+}
+
+static void test_scanset_literals(void) {
+    char text[8];
+
+    CHECK(sscanf("]", "%[]]", text) == 1);
+    CHECK(strcmp(text, "]") == 0);
+
+    CHECK(sscanf("]a", "%[]a]", text) == 1);
+    CHECK(strcmp(text, "]a") == 0);
+
+    CHECK(sscanf("-a", "%[a-]", text) == 1);
+    CHECK(strcmp(text, "-a") == 0);
+
+    CHECK(sscanf("b", "%[a-]", text) == 0);
+
+    CHECK(sscanf("abc-e", "%[a-c-e]", text) == 1);
+    CHECK(strcmp(text, "abc-e") == 0);
+
+    CHECK(sscanf("z", "%[z-a]", text) == 0);
+}
+
 static void test_file_pushback(void) {
     static char buf[2];
 
@@ -359,6 +463,10 @@ int main(void) {
     test_wide_char();
     test_wide_string();
     test_narrow_unchanged();
+    test_scanset_long();
+    test_scanset_ranges();
+    test_scanset_negation();
+    test_scanset_literals();
     test_file_pushback();
 
     return fails != 0;
