@@ -1262,7 +1262,7 @@ namespace astia::ext4 {
         if (fn == nullptr || !dir.is_directory())
             return false;
 
-        if ((dir.flags() & (inode_inline_data | inode_extents)) != inode_extents)
+        if ((dir.flags() & inode_inline_data) != 0)
             return false;
 
         const u32 block_size = v.block_size();
@@ -1341,7 +1341,7 @@ namespace astia::ext4 {
         if (!dir.is_directory())
             return false;
 
-        if ((dir.flags() & (inode_inline_data | inode_extents)) != inode_extents)
+        if ((dir.flags() & inode_inline_data) != 0)
             return false;
 
         u64 physical = 0;

@@ -383,6 +383,7 @@ namespace astia::ext4 {
         u32  journal_inum() const;
         const u8* journal_uuid() const;
         bool journal_clean() const;
+        bool has_extents_feature() const;
 
         bool orphan_present() const;
 

@@ -33,7 +33,12 @@ vtables that a live mount still points at.
 - `space` allocates and frees blocks and inodes through the group bitmaps and
   keeps the descriptor and superblock counters in step.
 - `extent` maps logical blocks through the extent B-tree, allocates and grows
-  trees, splits leaf and index nodes, and truncates or frees extents.
+  trees, splits leaf and index nodes, and truncates or frees extents. Inodes
+  without the extents flag are dispatched to `indirect`.
+- `indirect` maps and frees legacy (ext2/ext3) inodes: 12 direct pointers plus
+  single, double and triple indirect trees, with block-size-derived pointer
+  fan-out and bounds/overflow validation. It is read-and-free only; allocation
+  requests for an indirect inode are refused.
 - `directory` iterates and searches dirents, creates and removes entries,
   maintains `.` and `..`, maintains HTree indexes on insertion (hash probe,
   leaf split, interior-node split, root growth and `dx_tail` checksums), spills
@@ -48,8 +53,11 @@ vtables that a live mount still points at.
 
 ## On-disk guarantees
 
-Files and directories are extent-mapped; the extents feature is required and
-indirect-block files are not supported. Block sizes of 1, 2 and 4 KiB are
+Files and directories on an extents filesystem are extent-mapped; extent
+allocation is the only writable layout. Legacy indirect-block inodes (12 direct
+pointers plus single, double and triple indirect trees) are read and freed, but
+writes to them return `-EOPNOTSUPP`. A filesystem without the extents feature
+(ext2/ext3) is accepted and mounted read-only. Block sizes of 1, 2 and 4 KiB are
 accepted; inode sizes 128 through 512; descriptor sizes 32 or 64; revision
 level must be 1 and `first_data_block` must match the block size. With
 metadata_csum, checksum type 1 (CRC32C) is required.
@@ -83,8 +91,11 @@ writes; a single operation may span multiple transactions if it exceeds the
 Replay runs before the mount is usable. A journal without checksum features is
 upgraded to `CSUM_V3` on the first read-write mount; if that upgrade fails, the
 mount falls back to read-only. An unsupported journal also mounts read-only,
-but a dirty journal on a read-only source refuses to mount. Images without a
-journal remain writable through the direct block path.
+but a dirty journal on a read-only source refuses to mount. The ext3 journal
+inode is indirect-block mapped, so replay reads it through the legacy mapper
+before a non-extents mount is declared read-only (no checksum upgrade, no
+attach). Images without a journal remain writable through the direct block
+path.
 
 ## Supported and refused features
 
@@ -102,9 +113,10 @@ zero, so a crash before the final close is reclaimed at the next mount instead
 of leaking until fsck.
 
 Everything else is refused at open: inline data, bigalloc, encryption, quota,
-external journal devices, unknown feature bits, and the read-only flag. The
-mount additionally rejects images without extents, with blocks beyond the
-source device, or with a non-directory root.
+external journal devices, unknown feature bits, and the read-only flag. A
+filesystem without `extents` (ext2/ext3) is accepted read-only; `filetype` is
+required. The mount additionally rejects images with blocks beyond the source
+device, or with a non-directory root.
 
 HTree directories are read, enumerated, searched and mutated through the
 index. Inserting a name computes the superblock's directory hash (legacy,
@@ -164,6 +176,11 @@ is full fails.
 - `ext4_stock_test` mounts stock `mke2fs` images with 1 KiB and 4 KiB blocks
   and default features through the RW tool, then checks the outputs with
   `e2fsck -fn`, `dumpe2fs` and `debugfs`.
+- `ext4_legacy_test` mounts `mke2fs -t ext3`/`-t ext2` images (1 KiB blocks,
+  128-byte inodes) read-only through the RW tool in `legacy-read` mode, verifies
+  a 200 KiB indirect-block file against its byte pattern, and checks that
+  mutations return `-EROFS`; a third phase crafts an indirect ext4 inode with
+  `debugfs` and verifies that `legacy-unlink` frees it and leaves a clean image.
 - `ext4_orphan_test` plants an unlinked file on the old orphan list and in the
   orphan file, mounts read-write through the RW tool, and checks with
   `e2fsck -fn`, `dumpe2fs` and `debugfs` that the inode was freed exactly once

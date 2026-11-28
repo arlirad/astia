@@ -287,6 +287,7 @@ namespace astia::ext4 {
             return false;
 
         const bool has_journal = _volume.has_journal();
+        const bool has_extents = _volume.has_extents_feature();
         bool       journal_ready = false;
 
         if (has_journal) {
@@ -317,7 +318,7 @@ namespace astia::ext4 {
             }
         }
 
-        if (_volume.writable() && journal_ready &&
+        if (_volume.writable() && has_extents && journal_ready &&
             !_journal.requires_recovery() &&
             (_volume.feature_incompat() & incompat_recover) != 0) {
             _volume.sb().set_feature_incompat(_volume.feature_incompat() &
@@ -333,7 +334,10 @@ namespace astia::ext4 {
 
         bool writable = false;
 
-        if (_volume.writable()) {
+        if (!has_extents) {
+            logs::warning("legacy (ext2/ext3) layout; mounting read-only");
+        }
+        else if (_volume.writable()) {
             if (!has_journal) {
                 writable = true;
             }
@@ -364,9 +368,6 @@ namespace astia::ext4 {
 
         _writable = writable;
 
-        if ((_volume.feature_incompat() & incompat_extents) == 0)
-            return false;
-
         if (_volume.blocks_count() == 0 ||
             _volume.blocks_count() * static_cast<u64>(_volume.block_size()) >
                 static_cast<u64>(source_size))
@@ -382,16 +383,8 @@ namespace astia::ext4 {
 
     bool mount::cleanup_orphan_inode(inode_record& node) {
         if (node.links_count() == 0) {
-            if ((node.flags() & inode_extents) == 0) {
-                if (node.blocks() != 0) {
-                    logs::error("orphan inode without extents still owns blocks");
-
-                    return false;
-                }
-            }
-            else if (!extent::free_all(_volume, _space, node)) {
+            if (!extent::free_all(_volume, _space, node))
                 return false;
-            }
 
             return _space.free_inode(node);
         }
@@ -912,16 +905,8 @@ namespace astia::ext4 {
             const u32 amount  = remaining < need ? remaining : need;
             u64       physical = 0;
 
-            if ((node.flags() & inode_extents) != 0) {
-                if (!extent::map(_volume, node, logical, physical))
-                    return -EIO;
-            }
-            else if (logical < 12) {
-                physical = node.logical_block_at(logical);
-            }
-            else {
+            if (!extent::map(_volume, node, logical, physical))
                 return -EIO;
-            }
 
             if (physical == 0) {
                 for (u32 i = 0; i < amount; ++i) {
@@ -1096,13 +1081,7 @@ namespace astia::ext4 {
             {
                 core::spinlock_guard guard(_lock);
 
-                if ((node.flags() & inode_extents) != 0) {
-                    mapped = extent::map(_volume, node, logical, physical);
-                }
-                else if (logical < 12) {
-                    physical = node.logical_block_at(logical);
-                    mapped   = true;
-                }
+                mapped = extent::map(_volume, node, logical, physical);
             }
 
             if (!mapped)
@@ -1400,10 +1379,8 @@ namespace astia::ext4 {
                 return false;
             }
 
-            if ((node.flags() & inode_extents) != 0) {
-                if (!extent::free_all(_volume, _space, node))
-                    return false;
-            }
+            if (!extent::free_all(_volume, _space, node))
+                return false;
 
             return _space.free_inode(node);
         }
@@ -1882,8 +1859,7 @@ namespace astia::ext4 {
                 return _volume.write_inode(node) ? 0 : -EIO;
             }
 
-            if ((node.flags() & inode_extents) != 0 &&
-                !extent::free_all(_volume, _space, node))
+            if (!extent::free_all(_volume, _space, node))
                 return -EIO;
 
             return _space.free_inode(node) ? 0 : -EIO;
@@ -2286,9 +2262,7 @@ namespace astia::ext4 {
                             dirent_symlink);
 
         if (rc < 0) {
-            if ((node.flags() & inode_extents) != 0)
-                (void) extent::free_all(_volume, _space, node);
-
+            (void) extent::free_all(_volume, _space, node);
             (void) _space.free_inode(node);
 
             return finish(rc);

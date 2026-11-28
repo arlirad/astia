@@ -8,6 +8,7 @@ set(ASTIA_EXT4_SOURCES
         ext4_disk.cpp
         ext4_space.cpp
         ext4_extent.cpp
+        ext4_indirect.cpp
         ext4_dir.cpp
         ext4_hash.cpp
         ext4_journal.cpp)
@@ -18,6 +19,7 @@ set(ASTIA_EXT4_LOCAL_HEADERS
         ${CMAKE_CURRENT_SOURCE_DIR}/ext4_disk.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/ext4_space.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/ext4_extent.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/ext4_indirect.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/ext4_dir.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/ext4_hash.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/ext4_journal.hpp)
@@ -169,6 +171,7 @@ add_custom_command(
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_space.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_extent.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_indirect.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
                 ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
                 -o ${ASTIA_EXT4_EXTENT_UNIT}
@@ -177,6 +180,7 @@ add_custom_command(
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_space.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_extent.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_indirect.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
                 ${ASTIA_EXT4_LOCAL_HEADERS}
                 ${ASTIA_EXT4_ABI_HEADERS}
@@ -199,6 +203,7 @@ add_custom_command(
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_space.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_extent.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_indirect.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_dir.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_hash.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
@@ -209,6 +214,7 @@ add_custom_command(
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_space.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_extent.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_indirect.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_dir.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_hash.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
@@ -234,6 +240,7 @@ add_custom_command(
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_space.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_extent.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_indirect.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_dir.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_hash.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_journal.cpp
@@ -245,6 +252,7 @@ add_custom_command(
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_space.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_extent.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_indirect.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_dir.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_journal.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}

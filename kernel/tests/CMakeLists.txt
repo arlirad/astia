@@ -1304,6 +1304,7 @@ astia_add_arena_test(astia_ext4_vfs_test
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_disk.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_space.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_extent.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_indirect.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_dir.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_hash.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_journal.cpp
@@ -1335,6 +1336,7 @@ add_executable(astia_ext4_rw_vfs_test
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_disk.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_space.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_extent.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_indirect.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_dir.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_hash.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_journal.cpp
@@ -1386,6 +1388,14 @@ add_test(NAME ext4_stock_test
 set_tests_properties(ext4_stock_test PROPERTIES
         ENVIRONMENT "EXT4_STOCK_DIR=${CMAKE_CURRENT_BINARY_DIR}/ext4-stock")
 astia_add_test_label(ext4_stock_test "ext4;filesystem;sanitizer-host-partial")
+
+add_test(NAME ext4_legacy_test
+        COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_legacy_test.sh
+                $<TARGET_FILE:astia_ext4_rw_vfs_test>
+                ${CMAKE_CURRENT_BINARY_DIR}/ext4-legacy)
+set_tests_properties(ext4_legacy_test PROPERTIES
+        ENVIRONMENT "EXT4_LEGACY_DIR=${CMAKE_CURRENT_BINARY_DIR}/ext4-legacy")
+astia_add_test_label(ext4_legacy_test "ext4;filesystem;sanitizer-host-partial")
 
 add_test(NAME ext4_orphan_test
         COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_orphan_test.sh
@@ -2757,7 +2767,7 @@ foreach (_astia_vga_test IN ITEMS astia_pvh_test astia_framebuffer_test astia_vi
         astia_add_test_label(${_astia_vga_test} "vga;pvh;ttv0")
     endif()
 endforeach()
-foreach (_astia_ext4_test IN ITEMS astia_ext4_test astia_ext4_real_test astia_ext4_vfs_test astia_ext4_rw_vfs_test ext4_journal_vfs_test ext4_stock_test ext4_orphan_test ext4_indexed_test)
+foreach (_astia_ext4_test IN ITEMS astia_ext4_test astia_ext4_real_test astia_ext4_vfs_test astia_ext4_rw_vfs_test ext4_journal_vfs_test ext4_stock_test ext4_legacy_test ext4_orphan_test ext4_indexed_test)
     if(TEST ${_astia_ext4_test})
         astia_add_test_label(${_astia_ext4_test} "ext4;filesystem")
     endif()

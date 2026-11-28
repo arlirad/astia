@@ -152,8 +152,7 @@ namespace astia::ext4 {
         if (_block_size == 0 || !v.read_inode(inode_number, _inode))
             return false;
 
-        if ((_inode.flags() & inode_extents) == 0 || _inode.size() == 0 ||
-            _inode.size() % _block_size != 0)
+        if (_inode.size() == 0 || _inode.size() % _block_size != 0)
             return false;
 
         u64 physical = 0;

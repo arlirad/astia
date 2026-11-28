@@ -12,8 +12,11 @@ kernel filesystem registry from `module_main.cpp`.
   static `fs::filesystem` instance through `fs::register_type()`. It logs
   `ext4: ready` on success and returns `enone`.
 - The filesystem factory accepts a block-device source path. `initialize()`
-  opens it read-write, retrying read-only, and rejects images that are not
-  ext4, lack the extents feature, or whose block count exceeds the device.
+  opens it read-write, retrying read-only, and rejects images whose feature set
+  is unsupported or whose block count exceeds the device. Images without the
+  extents feature (ext2/ext3 layouts) are accepted and mounted read-only;
+  ext3 journal replay still runs first. An extents filesystem mounts read-write
+  as before.
 - Unloading calls `astia::ext4::unregister_filesystem()` (from a destructor),
   which refuses to unregister while any mount or in-flight registry operation
   still references the type.
@@ -56,7 +59,11 @@ of committing newly allocated extents.
 (`INCOMPAT_RECOVER` / a nonzero journal `s_start`) is set, then enables
 `CSUM_V3` on journals created without checksum features before attaching the
 journal to the volume. A journal that cannot be opened or upgraded makes the
-mount read-only (or fails when replay is required).
+mount read-only (or fails when replay is required). The journal inode of an
+ext3 image is indirect-block mapped, and replay reads and writes it through
+the legacy mapper; a mount without the extents feature replays a dirty journal
+and is then declared read-only, with no checksum upgrade, no journal attach and
+no orphan processing.
 
 Before a read-write mount is usable, `initialize()` processes the old-style
 orphan list (`s_last_orphan`, which overloads `i_dtime` as the next inode
@@ -74,9 +81,9 @@ legacy `s_last_orphan` list when the orphan-file feature is absent), clears
 `links_count`, records `dtime` and keeps the bitmap bit and data blocks
 allocated. If the kernel crashes before the last close, the next read-write
 mount replays the journal and frees the registered orphan. The last handle
-close removes the orphan entry, frees the extents (when the inode uses them)
-and the inode, and commits. The mount keeps a bounded table of 64 open inodes;
-opening another inode when it is full fails.
+close removes the orphan entry, frees the inode's blocks (extent tree or
+legacy indirect pointers) and the inode, and commits. The mount keeps a bounded
+table of 64 open inodes; opening another inode when it is full fails.
 
 ## Limits
 
@@ -91,7 +98,11 @@ opening another inode when it is full fails.
   only insertion uses the index. Root growth is implemented but no fixture
   forces it (that needs more than 123 interior nodes at 1 KiB blocks).
 - No inline data, xattrs, ACLs, or encryption.
-- Extent trees only (the extents feature is required); no indirect-block files.
+- Extents are the writable layout. Legacy indirect-block inodes (12 direct
+  pointers, single/double/triple indirect) are read through the same mapper and
+  freed on unlink, orphan cleanup and truncate-to-zero; writing to an indirect
+  inode is unsupported and returns `-EOPNOTSUPP`. Images without the extents
+  feature (ext2/ext3) mount read-only.
 - Stock `mke2fs` layouts mount read-write: `flex_bg` allocation, 64-byte group
   descriptors with the `64bit` feature, and `metadata_csum_seed` are supported.
   `RO_COMPAT_ORPHAN_PRESENT` is accepted and its pending orphans are cleaned up
@@ -123,6 +134,13 @@ opening another inode when it is full fails.
 - `ext4_stock_test` mounts stock `mke2fs` images (1 KiB and 4 KiB blocks,
   default features) through the same tool in `normal` mode and checks the
   output with `e2fsck -fn`, `dumpe2fs` and `debugfs`.
+- `ext4_legacy_test` mounts `mke2fs -t ext3` and `-t ext2` images (1 KiB blocks,
+  128-byte inodes) through the same tool in `legacy-read` mode, reads a 200 KiB
+  indirect-block file and compares it byte for byte, and asserts the mount is
+  read-only (`remove_path`/`make_directory` return `-EROFS`). A third phase
+  clears an ext4 inode's extents flag with `debugfs`, mounts read-write, reads
+  the file and unlinks it, then checks the freed image with `e2fsck -fn` and
+  `debugfs`.
 - `ext4_orphan_test` builds an unlinked `/victim` fixture, plants it on the old
   orphan list and in the orphan file, then mounts read-write through the same
   tool and checks with `e2fsck -fn` and `dumpe2fs` that exactly one inode was

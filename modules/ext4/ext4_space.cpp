@@ -68,6 +68,9 @@ namespace astia::ext4 {
 
         void refresh_itable_unused(volume& v, group_descriptor& descriptor,
                                    const u8* bitmap) {
+            if ((v.feature_ro_compat() & (ro_gdt_csum | ro_metadata_csum)) == 0)
+                return;
+
             const u32 per_group = v.inodes_per_group();
             u32       used      = per_group;
 

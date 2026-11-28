@@ -1,5 +1,7 @@
 #include "ext4_extent.hpp"
 
+#include "ext4_indirect.hpp"
+
 namespace astia::ext4 {
     namespace {
         constexpr u16 extent_root_entries = 4;
@@ -996,7 +998,7 @@ namespace astia::ext4 {
             return false;
 
         if ((node.flags() & inode_extents) == 0)
-            return false;
+            return indirect::map(v, node, logical, physical);
 
         const geometry g    = make_geometry(v);
         const u8*      root = node.block_area();
@@ -1097,9 +1099,15 @@ namespace astia::ext4 {
         if (!v.writable())
             return false;
 
-        if ((node.flags() & inode_inline_data) != 0 ||
-            (node.flags() & inode_extents) == 0)
+        if ((node.flags() & inode_inline_data) != 0)
             return false;
+
+        if ((node.flags() & inode_extents) == 0) {
+            if (new_size != 0)
+                return false;
+
+            return indirect::free_all(v, alloc, node);
+        }
 
         const u64 block_size = v.block_size();
 
@@ -1145,6 +1153,12 @@ namespace astia::ext4 {
     }
 
     bool extent::free_all(volume& v, space& alloc, inode_record& node) {
+        if ((node.flags() & inode_inline_data) != 0)
+            return false;
+
+        if ((node.flags() & inode_extents) == 0)
+            return indirect::free_all(v, alloc, node);
+
         return truncate(v, alloc, node, 0);
     }
 

@@ -32,9 +32,12 @@ namespace {
 
     constexpr u32 sector_size    = 512;
     constexpr u32 payload_size   = 100000;
+    constexpr u32 legacy_payload_size = 200 * 1024;
+    constexpr u32 legacy_unlink_payload_size = 700;
 
     u8 payload[payload_size];
     u8 readback[payload_size];
+    u8 legacy_buffer[legacy_payload_size];
 
     u32 parking_events = 0;
 
@@ -325,7 +328,14 @@ namespace {
         return true;
     }
 
-    bool initialize_runtime() {
+    bool fixed_clock(u64& sec, u64& nsec) {
+        sec  = 1700000000;
+        nsec = 0;
+
+        return true;
+    }
+
+    bool initialize_runtime(bool writable = true) {
         astia_test::map_arena();
 
         astia::mm::memory_map map;
@@ -335,6 +345,7 @@ namespace {
         astia::mm::kernel_frames().init(map);
         astia::mm::heap::configure(ext4_rw_heap_storage,
                                    sizeof ext4_rw_heap_storage, no_mapping);
+        astia::fs::set_realtime_source(fixed_clock);
 
         if (!check(astia::mm::heap::init(), "heap init") ||
             !check(astia::fs::init(), "fs init"))
@@ -356,9 +367,15 @@ namespace {
         if (!check(astia::ext4::register_filesystem(), "register ext4"))
             return false;
 
-        return check(astia::fs::mount_type("ext4", "/tmp/ext4", "/dev/fake-ext4") == 0,
-                     "mount ext4") &&
-               check(!astia::fs::read_only_path("/tmp/ext4"), "mount is writable");
+        if (!check(astia::fs::mount_type("ext4", "/tmp/ext4", "/dev/fake-ext4") == 0,
+                   "mount ext4"))
+            return false;
+
+        return writable
+                   ? check(!astia::fs::read_only_path("/tmp/ext4"),
+                           "mount is writable")
+                   : check(astia::fs::read_only_path("/tmp/ext4"),
+                           "mount is read-only");
     }
 
     bool verify_payload_prefix(const u8* data, u32 length) {
@@ -463,8 +480,84 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if (std::strcmp(mode, "legacy-read") == 0) {
+        if (!initialize_runtime(false))
+            return 1;
+
+        auto big = astia::fs::open("/tmp/ext4/big.bin", ASTIA_AIO_O_RDONLY);
+
+        if (!check_handle(big, "open legacy big.bin") ||
+            !check(big.get() != nullptr &&
+                       big->size() == static_cast<long>(legacy_payload_size),
+                   "legacy big.bin size") ||
+            !check(big.get() != nullptr &&
+                       big->read(legacy_buffer, legacy_payload_size) ==
+                           static_cast<long>(legacy_payload_size),
+                   "read legacy big.bin") ||
+            !check(verify_payload_prefix(legacy_buffer, legacy_payload_size),
+                   "legacy big.bin matches pattern"))
+            return 1;
+
+        big = {};
+
+        if (!check(astia::fs::remove_path("/tmp/ext4/big.bin", false) == -EROFS,
+                   "legacy unlink is read-only") ||
+            !check(astia::fs::make_directory(
+                       "/tmp/ext4/newdir",
+                       astia::fs::file_mode(astia::fs::directory_dir,
+                                            astia::fs::file_permissions(0755))) ==
+                       -EROFS,
+                   "legacy mkdir is read-only"))
+            return 1;
+
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
+                   "unmount legacy image") ||
+            !check(fake_device.store(output), "store legacy image"))
+            return 1;
+
+        std::printf("OK\n");
+
+        return 0;
+    }
+
     if (!initialize_runtime())
         return 1;
+
+    if (std::strcmp(mode, "legacy-unlink") == 0) {
+        auto legacy = astia::fs::open("/tmp/ext4/legacy.bin", ASTIA_AIO_O_RDONLY);
+
+        if (!check_handle(legacy, "open legacy.bin") ||
+            !check(legacy.get() != nullptr &&
+                       legacy->size() ==
+                           static_cast<long>(legacy_unlink_payload_size),
+                   "legacy.bin size") ||
+            !check(legacy.get() != nullptr &&
+                       legacy->read(legacy_buffer, legacy_unlink_payload_size) ==
+                           static_cast<long>(legacy_unlink_payload_size),
+                   "read legacy.bin") ||
+            !check(verify_payload_prefix(legacy_buffer,
+                                         legacy_unlink_payload_size),
+                   "legacy.bin matches pattern"))
+            return 1;
+
+        legacy = {};
+
+        if (!check(astia::fs::remove_path("/tmp/ext4/legacy.bin", false) == 0,
+                   "unlink legacy.bin") ||
+            !check(astia::fs::node_type("/tmp/ext4/legacy.bin") ==
+                       astia::fs::directory_unknown,
+                   "legacy.bin is gone"))
+            return 1;
+
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
+                   "unmount unlinked legacy image") ||
+            !check(fake_device.store(output), "store unlinked legacy image"))
+            return 1;
+
+        std::printf("OK\n");
+
+        return 0;
+    }
 
     for (u32 i = 0; i < payload_size; ++i) {
         payload[i] = pattern_byte(i);

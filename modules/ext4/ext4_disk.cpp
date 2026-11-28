@@ -1075,6 +1075,9 @@ namespace astia::ext4 {
         if ((incompat & ~allowed_incompat) != 0)
             return false;
 
+        if ((incompat & incompat_filetype) == 0)
+            return false;
+
         if ((ro & ~allowed_ro) != 0 || (ro & ro_readonly) != 0)
             return false;
 
@@ -1083,9 +1086,6 @@ namespace astia::ext4 {
             return false;
 
         if ((ro & ro_metadata_csum) != 0 && _sb.checksum_type() != 1)
-            return false;
-
-        if ((incompat & incompat_extents) == 0)
             return false;
 
         const u32 log_block_size = _sb.log_block_size();
@@ -1253,6 +1253,10 @@ namespace astia::ext4 {
 
     bool volume::has_journal() const {
         return (_sb.feature_compat() & compat_has_journal) != 0;
+    }
+
+    bool volume::has_extents_feature() const {
+        return (_sb.feature_incompat() & incompat_extents) != 0;
     }
 
     u32 volume::journal_inum() const {
