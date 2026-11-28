@@ -75,6 +75,97 @@ out:
     return result;
 }
 
+static int error_condition_not_exceptional(void) {
+    struct timeval immediate = {0, 0};
+    fd_set         read_set, except_set;
+
+    int result = -1;
+    int pipe_fds[2];
+    int ready;
+
+    if (pipe(pipe_fds) != 0)
+        return -1;
+
+    if (close(pipe_fds[0]) != 0)
+        goto out;
+
+    FD_ZERO(&read_set);
+    FD_ZERO(&except_set);
+    FD_SET(pipe_fds[1], &read_set);
+    FD_SET(pipe_fds[1], &except_set);
+
+    ready = select(pipe_fds[1] + 1, &read_set, NULL, &except_set, &immediate);
+
+    if (ready == 1 && FD_ISSET(pipe_fds[1], &read_set) &&
+        !FD_ISSET(pipe_fds[1], &except_set))
+        result = 0;
+
+out:
+    close(pipe_fds[1]);
+
+    return result;
+}
+
+static int hung_up_read_end_is_readable(void) {
+    struct timeval immediate = {0, 0};
+    fd_set         read_set, except_set;
+
+    int result = -1;
+    int pipe_fds[2];
+    int ready;
+
+    if (pipe(pipe_fds) != 0)
+        return -1;
+
+    FD_ZERO(&read_set);
+    FD_ZERO(&except_set);
+    FD_SET(pipe_fds[0], &read_set);
+    FD_SET(pipe_fds[0], &except_set);
+
+    if (close(pipe_fds[1]) != 0)
+        goto out;
+
+    ready = select(pipe_fds[0] + 1, &read_set, NULL, &except_set, &immediate);
+
+    if (ready == 1 && FD_ISSET(pipe_fds[0], &read_set) &&
+        !FD_ISSET(pipe_fds[0], &except_set))
+        result = 0;
+
+out:
+    close(pipe_fds[0]);
+
+    return result;
+}
+
+static int out_of_band_data_is_exceptional(void) {
+    struct timeval immediate = {0, 0};
+    fd_set         except_set;
+
+    int result = -1;
+    int pair[2];
+    int ready;
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0)
+        return -1;
+
+    if (send(pair[0], "!", 1, MSG_OOB) != 1)
+        goto out;
+
+    FD_ZERO(&except_set);
+    FD_SET(pair[1], &except_set);
+
+    ready = select(pair[1] + 1, NULL, NULL, &except_set, &immediate);
+
+    if (ready == 1 && FD_ISSET(pair[1], &except_set))
+        result = 0;
+
+out:
+    close(pair[0]);
+    close(pair[1]);
+
+    return result;
+}
+
 int main(void) {
     struct timeval zero = {0, 0};
 
@@ -91,6 +182,15 @@ int main(void) {
         if (closed_descriptor_fails(set_index) != 0)
             return 8;
     }
+
+    if (error_condition_not_exceptional() != 0)
+        return 9;
+
+    if (hung_up_read_end_is_readable() != 0)
+        return 10;
+
+    if (out_of_band_data_is_exceptional() != 0)
+        return 11;
 
     {
         struct pollfd fd;
