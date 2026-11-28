@@ -21,6 +21,7 @@ BYTES_PER_PIXEL = 4
 MAX_DIMENSION = 1 << 14
 MAX_PIXELS = 1 << 24
 MAX_KEYWORD_LENGTH = 79
+MAX_TEXT_LENGTH = 1 << 20
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,24 @@ def _keyword_payload(payload: bytes, chunk_type: bytes) -> bytes:
     return payload[keyword_end + 1 :]
 
 
+def _validate_zlib_stream(compressed: bytes, chunk_type: bytes) -> None:
+    decompressor = zlib.decompressobj()
+    try:
+        raw = decompressor.decompress(compressed, MAX_TEXT_LENGTH + 1)
+    except zlib.error as error:
+        raise ValueError(
+            f"invalid PNG {chunk_type!r} compression stream: {error}"
+        ) from None
+    if len(raw) > MAX_TEXT_LENGTH:
+        raise ValueError(
+            f"PNG {chunk_type!r} text exceeds the supported length {MAX_TEXT_LENGTH}"
+        )
+    if not decompressor.eof:
+        raise ValueError(f"truncated PNG {chunk_type!r} compression stream")
+    if decompressor.unused_data:
+        raise ValueError(f"trailing bytes after PNG {chunk_type!r} compression stream")
+
+
 def _validate_text_chunk(payload: bytes) -> None:
     _keyword_payload(payload, b"tEXt")
 
@@ -97,6 +116,7 @@ def _validate_compressed_text_chunk(payload: bytes) -> None:
     remainder = _keyword_payload(payload, b"zTXt")
     if not remainder or remainder[0] != 0:
         raise ValueError("invalid PNG zTXt chunk")
+    _validate_zlib_stream(remainder[1:], b"zTXt")
 
 
 def _validate_international_text_chunk(payload: bytes) -> None:
@@ -107,14 +127,18 @@ def _validate_international_text_chunk(payload: bytes) -> None:
     language_end = body.find(b"\x00")
     if language_end < 0:
         raise ValueError("invalid PNG iTXt chunk")
-    if body.find(b"\x00", language_end + 1) < 0:
+    text_start = body.find(b"\x00", language_end + 1)
+    if text_start < 0:
         raise ValueError("invalid PNG iTXt chunk")
+    if remainder[0] == 1:
+        _validate_zlib_stream(body[text_start + 1 :], b"iTXt")
 
 
 def _validate_icc_profile_chunk(payload: bytes) -> None:
     remainder = _keyword_payload(payload, b"iCCP")
     if len(remainder) < 2 or remainder[0] != 0:
         raise ValueError("invalid PNG iCCP chunk")
+    _validate_zlib_stream(remainder[1:], b"iCCP")
 
 
 AUXILIARY_CHUNK_VALIDATORS = {
