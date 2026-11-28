@@ -143,56 +143,61 @@ static void skip_input_space(struct scan_input* in) {
     scan_unget(in, c);
 }
 
-static int scanset_has(const char* set, int c) {
-    int invert = 0;
+enum { SCANSET_BYTES = 256 / 8 };
 
-    const char* p = set;
+struct scanset {
+    unsigned char bits[SCANSET_BYTES];
+    int           invert;
+};
 
-    if (*p == '^') {
-        invert = 1;
+static void scanset_init(struct scanset* set) {
+    memset(set->bits, 0, sizeof set->bits);
 
-        p++;
-    }
-
-    while (*p != '\0') {
-        if (p[1] == '-' && p[2] != '\0' && p[2] != ']') {
-            if (c >= (unsigned char) p[0] && c <= (unsigned char) p[2])
-                return !invert;
-
-            p += 3;
-        }
-        else {
-            if (c == (unsigned char) *p)
-                return !invert;
-
-            p++;
-        }
-    }
-
-    return invert;
+    set->invert = 0;
 }
 
-static const char* parse_scanset(const char* format, char* set, size_t cap) {
-    size_t n = 0;
+static void scanset_add(struct scanset* set, unsigned char c) {
+    set->bits[c / 8] |= (unsigned char) (1u << (c % 8));
+}
 
-    if (*format == '^' && n + 1 < cap)
-        set[n++] = *format++;
+static int scanset_has(const struct scanset* set, int c) {
+    unsigned char byte   = (unsigned char) c;
+    int           member = (set->bits[byte / 8] >> (byte % 8)) & 1u;
+
+    return set->invert ? !member : member;
+}
+
+static const char* parse_scanset(const char* format, struct scanset* set) {
+    scanset_init(set);
+
+    if (*format == '^') {
+        set->invert = 1;
+
+        format++;
+    }
 
     if (*format == ']') { /* first ] is literal in a scanset */
-        if (n + 1 < cap)
-            set[n++] = *format;
+        scanset_add(set, ']');
 
         format++;
     }
 
     while (*format != '\0' && *format != ']') {
-        if (n + 1 < cap)
-            set[n++] = *format;
+        if (format[1] == '-' && format[2] != '\0' && format[2] != ']') {
+            int c;
 
-        format++;
+            for (c = (unsigned char) format[0]; c <= (unsigned char) format[2]; c++) {
+                scanset_add(set, (unsigned char) c);
+            }
+
+            format += 3;
+        }
+        else {
+            scanset_add(set, (unsigned char) *format);
+
+            format++;
+        }
     }
-
-    set[n] = '\0';
 
     return *format == ']' ? format + 1 : format;
 }
@@ -498,17 +503,18 @@ static int scan_engine(struct scan_input* in, const char* format, va_list ap) {
                 }
             }
             else if (spec == 's' || spec == '[') {
-                char set[128];
+                struct scanset set;
 
                 size_t n = 0;
                 int    c;
 
                 if (spec == '[') {
-                    p = parse_scanset(p, set, sizeof set);
+                    p = parse_scanset(p, &set);
                 }
                 else {
-                    set[0] = '^';
-                    set[1] = '\0';
+                    scanset_init(&set);
+
+                    set.invert = 1;
                 }
 
                 if (spec == 's')
@@ -530,7 +536,7 @@ static int scan_engine(struct scan_input* in, const char* format, va_list ap) {
                             break;
 
                         if (spec == 's' ? isspace((unsigned char) c)
-                                        : !scanset_has(set, c)) {
+                                        : !scanset_has(&set, c)) {
                             scan_unget(in, c);
 
                             break;
@@ -560,7 +566,7 @@ static int scan_engine(struct scan_input* in, const char* format, va_list ap) {
                         c = scan_get(in);
 
                         if (c == EOF || (spec == 's' ? isspace((unsigned char) c)
-                                                     : !scanset_has(set, c))) {
+                                                     : !scanset_has(&set, c))) {
                             scan_unget(in, c);
 
                             break;
