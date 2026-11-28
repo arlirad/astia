@@ -18,7 +18,10 @@ kernel filesystem registry from `module_main.cpp`.
   ext3 journal replay still runs first. Bigalloc images are also accepted
   read-only: a dirty journal is replayed first, then the mount is declared
   read-only without journal attach or orphan processing. An extents
-  filesystem without bigalloc mounts read-write as before.
+  filesystem without bigalloc mounts read-write as before. `inline_data` images
+  are accepted read-only too: small files and directories stored in the inode
+  (`i_block` plus the inode-body `system.data` attribute) are readable, and
+  every write returns `-EROFS`.
 - Unloading calls `astia::ext4::unregister_filesystem()` (from a destructor),
   which refuses to unregister while any mount or in-flight registry operation
   still references the type.
@@ -123,7 +126,13 @@ table of 64 open inodes; opening another inode when it is full fails.
   `remove` keeps its linear scan because it needs the entry's block for the
   record merge. Root growth is implemented but no fixture forces it (that needs
   more than 123 interior nodes at 1 KiB blocks).
-- No inline data, xattrs, ACLs, or encryption.
+- No xattrs, ACLs, or encryption. Inline data (`INCOMPAT_INLINE_DATA`) is
+  read-only: a regular file keeps the first 60 bytes in `i_block` and the rest
+  in the inode-body `system.data` extended attribute, while an inline directory
+  keeps the parent inode in `i_block[0]` and its dirents in the following 56
+  bytes plus the `system.data` value. Inline files and directories are read
+  through those two regions; the mount is forced read-only after journal
+  replay, and inline write paths remain unsupported.
 - Extents are the writable layout. Legacy indirect-block inodes (12 direct
   pointers, single/double/triple indirect) are read through the same mapper and
   freed on unlink, orphan cleanup and truncate-to-zero; writing to an indirect
@@ -197,9 +206,14 @@ table of 64 open inodes; opening another inode when it is full fails.
   phase reads `plain.txt`. A bigalloc phase (`-b 4096 -O bigalloc -C 16384`)
   mounts read-only, reads the same 200 KiB patterned file and `plain.txt`,
   asserts the image is byte-identical after the mount, and runs `e2fsck -fn`
-  on both images. A final phase clears an ext4 inode's extents flag with
-  `debugfs`, mounts read-write, reads the file and unlinks it, then checks the
-  freed image with `e2fsck -fn` and `debugfs`.
+  on both images. An `inline_data` phase (`-O inline_data`) creates a 30-byte
+  inline file, a 100-byte inline file whose tail lives in `system.data`, a
+  200-byte file that spills to normal blocks, and the inline directories
+  `/inl` and `/dir`; `debugfs` checks the inline flag and value size, the tool
+  reads all three files and both nested files and enumerates `/inl`, and the
+  unchanged image passes `e2fsck -fn`. A final phase clears an ext4 inode's
+  extents flag with `debugfs`, mounts read-write, reads the file and unlinks
+  it, then checks the freed image with `e2fsck -fn` and `debugfs`.
 - `ext4_orphan_test` builds an unlinked `/victim` fixture, plants it on the old
   orphan list and in the orphan file, then mounts read-write through the same
   tool and checks with `e2fsck -fn` and `dumpe2fs` that exactly one inode was

@@ -189,6 +189,24 @@ namespace astia::ext4 {
             bool      _valid  = true;
         };
 
+        enum class region_scan { complete, stopped, invalid };
+
+        region_scan scan_region(const u8* data, u32 usable, bool filetype,
+                                directory::visit_fn fn, void* context) {
+            walker      scan(data, usable, filetype);
+            dirent_view entry{};
+
+            while (scan.next(entry)) {
+                if (entry.inode == 0)
+                    continue;
+
+                if (!fn(context, entry))
+                    return region_scan::stopped;
+            }
+
+            return scan.valid() ? region_scan::complete : region_scan::invalid;
+        }
+
         struct lookup_state {
             const char* name;
             u8          length;
@@ -196,7 +214,6 @@ namespace astia::ext4 {
             u8          type;
             bool        found;
         };
-
         bool lookup_visit(void* context, const dirent_view& entry) {
             auto& state = *static_cast<lookup_state*>(context);
 
@@ -1356,8 +1373,35 @@ namespace astia::ext4 {
         if (fn == nullptr || !dir.is_directory())
             return false;
 
-        if ((dir.flags() & inode_inline_data) != 0)
-            return false;
+        const bool filetype = v.has_filetype_feature();
+
+        if (dir.is_inline()) {
+            constexpr u32 inline_block_bytes = 56;
+
+            u32 offset = 0;
+            u32 size   = 0;
+
+            if (!dir.inline_system_data(offset, size))
+                return false;
+
+            const region_scan first =
+                scan_region(dir.block_area() + 4, inline_block_bytes, filetype,
+                            fn, context);
+
+            if (first == region_scan::stopped)
+                return true;
+
+            if (first == region_scan::invalid)
+                return false;
+
+            if (size == 0)
+                return true;
+
+            const region_scan second =
+                scan_region(dir.raw + offset, size, filetype, fn, context);
+
+            return second != region_scan::invalid;
+        }
 
         const u32 block_size = v.block_size();
         const u64 count =
@@ -1389,18 +1433,13 @@ namespace astia::ext4 {
             if (!verify_block(v, dir, block))
                 return false;
 
-            walker      scan(block, usable_bytes(v), v.has_filetype_feature());
-            dirent_view entry{};
+            const region_scan state =
+                scan_region(block, usable_bytes(v), filetype, fn, context);
 
-            while (scan.next(entry)) {
-                if (entry.inode == 0)
-                    continue;
+            if (state == region_scan::stopped)
+                return true;
 
-                if (!fn(context, entry))
-                    return true;
-            }
-
-            if (!scan.valid())
+            if (state == region_scan::invalid)
                 return false;
         }
 
@@ -1417,7 +1456,7 @@ namespace astia::ext4 {
         if (!measure_name(name, length))
             return false;
 
-        if (is_indexed(dir) &&
+        if (!dir.is_inline() && is_indexed(dir) &&
             find_indexed(v, dir, name, length, inode, type))
             return true;
 
@@ -1439,8 +1478,11 @@ namespace astia::ext4 {
         if (!dir.is_directory())
             return false;
 
-        if ((dir.flags() & inode_inline_data) != 0)
-            return false;
+        if (dir.is_inline()) {
+            inode = dir.inline_parent();
+
+            return inode != 0;
+        }
 
         u64 physical = 0;
 

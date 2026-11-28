@@ -142,6 +142,60 @@ else
     echo "bigalloc fixture could not be created; skipping bigalloc phase" >&2
 fi
 
+echo "== ext4: inline_data file and directory read =="
+inline_root=${work}/inline-root
+mkdir -p "$inline_root/inl" "$inline_root/dir"
+
+write_pattern "$inline_root/tiny.txt" 30
+write_pattern "$inline_root/small.txt" 100
+write_pattern "$inline_root/block.txt" 200
+
+printf 'inline nested payload\n' >"$inline_root/inl/nested.txt"
+printf 'dir nested payload\n' >"$inline_root/dir/nested.txt"
+
+inline=${work}/inline.img
+inline_out=${work}/inline-out.img
+
+E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 1024 -I 256 \
+    -O inline_data -d "$inline_root" "$inline" 16M
+e2fsck -fn "$inline"
+
+if ! dumpe2fs -h "$inline" 2>/dev/null |
+    sed -n 's/^Filesystem features: *//p' | grep -qw 'inline_data'; then
+    echo "inline_data fixture does not advertise the inline_data feature" >&2
+    exit 1
+fi
+
+tiny_stat=$(debugfs -R 'stat /tiny.txt' "$inline" 2>/dev/null)
+printf '%s\n' "$tiny_stat"
+
+if ! printf '%s\n' "$tiny_stat" | grep -q 'Flags: 0x10000000'; then
+    echo "/tiny.txt does not carry the inline-data flag" >&2
+    exit 1
+fi
+
+if ! debugfs -R 'stat /small.txt' "$inline" 2>/dev/null |
+    grep -q 'Size of inline data: 100'; then
+    echo "/small.txt is not stored inline with a system.data value" >&2
+    exit 1
+fi
+
+if debugfs -R 'stat /block.txt' "$inline" 2>/dev/null |
+    grep -q 'Flags: 0x10000000'; then
+    echo "/block.txt was expected to spill to normal blocks" >&2
+    exit 1
+fi
+
+run_tool inline-read "$inline" "$inline_out" "${work}/inline.log"
+
+e2fsck -fn "$inline"
+e2fsck -fn "$inline_out"
+
+if ! cmp -s "$inline" "$inline_out"; then
+    echo "inline_data image changed during a read-only mount" >&2
+    exit 1
+fi
+
 echo "== ext4: indirect-block inode free =="
 small_root=${work}/small-root
 mkdir -p "$small_root"

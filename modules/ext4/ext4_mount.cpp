@@ -313,6 +313,7 @@ namespace astia::ext4 {
         const bool has_extents = _volume.has_extents_feature();
         const bool has_filetype = _volume.has_filetype_feature();
         const bool has_bigalloc = _volume.has_bigalloc();
+        const bool has_inline   = _volume.has_inline_data();
         bool       journal_ready = false;
 
         if (has_journal) {
@@ -344,7 +345,8 @@ namespace astia::ext4 {
         }
 
         if (_volume.writable() && has_extents && has_filetype &&
-            !has_bigalloc && journal_ready && !_journal.requires_recovery() &&
+            !has_bigalloc && !has_inline && journal_ready &&
+            !_journal.requires_recovery() &&
             (_volume.feature_incompat() & incompat_recover) != 0) {
             _volume.sb().set_feature_incompat(_volume.feature_incompat() &
                                               ~incompat_recover);
@@ -367,6 +369,9 @@ namespace astia::ext4 {
         }
         else if (has_bigalloc) {
             logs::warning("bigalloc volume; mounting read-only");
+        }
+        else if (has_inline) {
+            logs::warning("inline_data volume; mounting read-only");
         }
         else if (_volume.writable()) {
             if (!has_journal) {
@@ -868,7 +873,7 @@ namespace astia::ext4 {
                 u8        type          = 0;
                 inode_record parent;
 
-                if ((current.flags() & inode_index) != 0) {
+                if ((current.flags() & inode_index) != 0 || current.is_inline()) {
                     if (!directory::parent_inode(_volume, current, parent_number))
                         return false;
                 }
@@ -932,6 +937,64 @@ namespace astia::ext4 {
             fs::file_permissions(static_cast<u16>(node.mode() & 07777)));
     }
 
+    long mount::read_inline(const inode_record& node, void* buffer, u32 count,
+                            u64 offset) const {
+        constexpr u32 inline_block_bytes = 60;
+
+        const u64 size = node.size();
+        const u32 in_block = size < inline_block_bytes
+                                 ? static_cast<u32>(size)
+                                 : inline_block_bytes;
+
+        u32       ea_offset = 0;
+        u32       ea_size   = 0;
+        const u8* ea_data   = nullptr;
+
+        if (size > in_block) {
+            if (!node.inline_system_data(ea_offset, ea_size))
+                return -EIO;
+
+            if (size - in_block > ea_size)
+                return -EIO;
+
+            ea_data = node.raw + ea_offset;
+        }
+
+        auto* output   = static_cast<u8*>(buffer);
+        u32   copied   = 0;
+        u64   position = offset;
+
+        while (copied < count) {
+            if (position < in_block) {
+                const u32 available = in_block - static_cast<u32>(position);
+                const u32 amount    = count - copied < available
+                                          ? count - copied
+                                          : available;
+
+                for (u32 i = 0; i < amount; ++i)
+                    output[copied + i] = node.block_area()[position + i];
+
+                copied += amount;
+                position += amount;
+
+                continue;
+            }
+
+            const u32 ea_position = static_cast<u32>(position - in_block);
+            const u32 available   = ea_size - ea_position;
+            const u32 amount =
+                count - copied < available ? count - copied : available;
+
+            for (u32 i = 0; i < amount; ++i)
+                output[copied + i] = ea_data[ea_position + i];
+
+            copied += amount;
+            position += amount;
+        }
+
+        return static_cast<long>(count);
+    }
+
     long mount::do_read_file(const inode_record& node, void* buffer, u32 length,
                              u64 offset) const {
         if (node.is_directory())
@@ -945,6 +1008,10 @@ namespace astia::ext4 {
 
         const u64 available = node.size() - offset;
         const u32 count = available < length ? static_cast<u32>(available) : length;
+
+        if (node.is_inline())
+            return read_inline(node, buffer, count, offset);
+
         const u32 block_size = _volume.block_size();
 
         if (block_size == 0 || block_size > 4096)
@@ -1114,6 +1181,10 @@ namespace astia::ext4 {
         const u64 available = node.size() - offset;
         const u32 count =
             available < length ? static_cast<u32>(available) : length;
+
+        if (node.is_inline())
+            co_return static_cast<i64>(read_inline(node, buffer, count, offset));
+
         const u32 block_size = _volume.block_size();
 
         if (block_size == 0 || block_size > 4096)

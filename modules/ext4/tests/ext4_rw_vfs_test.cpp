@@ -549,6 +549,106 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if (std::strcmp(mode, "inline-read") == 0) {
+        if (!initialize_runtime(false))
+            return 1;
+
+        if (!check(astia::fs::read_only_path("/tmp/ext4"),
+                   "inline_data mount is read-only"))
+            return 1;
+
+        struct inline_file {
+            const char* path;
+            u32         size;
+        };
+
+        const inline_file files[] = {
+            {"/tmp/ext4/tiny.txt", 30},
+            {"/tmp/ext4/small.txt", 100},
+            {"/tmp/ext4/block.txt", 200},
+        };
+
+        for (const inline_file& entry : files) {
+            auto handle = astia::fs::open(entry.path, ASTIA_AIO_O_RDONLY);
+            u8   content[200]{};
+
+            if (!check_handle(handle, "open inline file") ||
+                !check(handle.get() != nullptr &&
+                           handle->size() == static_cast<long>(entry.size),
+                       "inline file size") ||
+                !check(handle.get() != nullptr &&
+                           handle->read(content, sizeof content) ==
+                               static_cast<long>(entry.size),
+                       "read inline file") ||
+                !check(verify_payload_prefix(content, entry.size),
+                       "inline file content"))
+                return 1;
+        }
+
+        bool nested_seen = false;
+
+        for (u64 index = 0; index < 32; ++index) {
+            char                 name[256]{};
+            astia::fs::file_type entry_type{};
+            const long           rc = astia::fs::read_directory(
+                "/tmp/ext4/inl", index, name, sizeof name, &entry_type,
+                nullptr);
+
+            if (rc == 0)
+                break;
+
+            if (!check(rc > 0, "enumerate inline /inl"))
+                return 1;
+
+            if (std::strcmp(name, "nested.txt") == 0) {
+                nested_seen = true;
+
+                if (!check(entry_type == astia::fs::file_type::regular,
+                           "inline /inl/nested.txt type"))
+                    return 1;
+            }
+        }
+
+        if (!check(nested_seen, "inline /inl lists nested.txt"))
+            return 1;
+
+        if (!check(astia::fs::node_inode("/tmp/ext4/inl/..") == 2,
+                   "inline /inl parent is the root inode"))
+            return 1;
+
+        const char* nested_text   = "inline nested payload\n";
+        const char* dir_text      = "dir nested payload\n";
+        const char* nested_paths[] = {"/tmp/ext4/inl/nested.txt",
+                                      "/tmp/ext4/dir/nested.txt"};
+        const char* nested_texts[] = {nested_text, dir_text};
+
+        for (u32 i = 0; i < 2; ++i) {
+            auto nested =
+                astia::fs::open(nested_paths[i], ASTIA_AIO_O_RDONLY);
+            char content[64]{};
+
+            if (!check_handle(nested, "open inline nested file") ||
+                !check(nested.get() != nullptr &&
+                           nested->read(content, sizeof content) ==
+                               static_cast<long>(std::strlen(nested_texts[i])),
+                       "read inline nested file") ||
+                !check(std::strcmp(content, nested_texts[i]) == 0,
+                       "inline nested file content"))
+                return 1;
+        }
+
+        if (!check(astia::fs::remove_path("/tmp/ext4/tiny.txt", false) == -EROFS,
+                   "inline unlink is read-only") ||
+            !check(astia::fs::unmount_type("/tmp/ext4") == 0,
+                   "unmount inline_data image") ||
+            !check(fake_device.store(output), "store inline_data image"))
+            return 1;
+
+        std::printf("OK\n");
+
+        return 0;
+    }
+
     if (!initialize_runtime())
         return 1;
 

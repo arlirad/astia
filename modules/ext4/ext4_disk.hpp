@@ -302,6 +302,9 @@ namespace astia::ext4 {
         node_type type() const;
         bool      is_directory() const;
         bool      is_regular() const;
+        bool      is_inline() const;
+        bool inline_system_data(u32& offset, u32& size) const;
+        u32  inline_parent() const;
 
         u64 logical_block_at(u32 index) const;
         bool set_block_pointer(u32 index, u64 block);
@@ -418,6 +421,7 @@ namespace astia::ext4 {
 
         bool has_journal() const;
         bool has_bigalloc() const;
+        bool has_inline_data() const;
         u32  cluster_ratio() const;
         u32  journal_inum() const;
         const u8* journal_uuid() const;

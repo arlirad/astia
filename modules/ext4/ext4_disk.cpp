@@ -21,6 +21,9 @@ namespace astia::ext4 {
         constexpr u32 inode_crtime_offset       = 0x90;
         constexpr u32 inode_crtime_extra_offset = 0x94;
         constexpr u32 inode_extra_base          = 128;
+        constexpr u32 inode_xattr_magic         = 0xEA020000;
+        constexpr u32 inode_xattr_system_index  = 7;
+        constexpr u32 inode_xattr_header_size   = 16;
         constexpr u32 nanoseconds_per_second    = 1'000'000'000u;
 
         void copy_bytes(u8* destination, const u8* source, usz length) {
@@ -798,6 +801,74 @@ namespace astia::ext4 {
         return type() == node_type::regular;
     }
 
+    bool inode_record::is_inline() const {
+        return (flags() & inode_inline_data) != 0;
+    }
+
+    bool inode_record::inline_system_data(u32& offset, u32& size) const {
+        offset = 0;
+        size   = 0;
+
+        if (!is_inline() || inode_size < inode_extra_base)
+            return false;
+
+        const u32 header = inode_extra_base + extra_isize();
+        const u32 limit  = inode_size;
+
+        if (header > limit || limit - header < 4)
+            return false;
+
+        if (get32(header) != inode_xattr_magic)
+            return false;
+
+        const u32 first = header + 4;
+        u32       entry = first;
+
+        while (entry - first + inode_xattr_header_size <= limit - first) {
+            const u8  name_len   = raw[entry];
+            const u8  name_index = raw[entry + 1];
+            const u32 value_offs = get16(entry + 2);
+            const u32 value_inum = get32(entry + 4);
+            const u32 value_size = get32(entry + 8);
+
+            if (name_len == 0)
+                return false;
+
+            const u32 entry_size =
+                inode_xattr_header_size + ((name_len + 3u) & ~u32{3});
+
+            if (entry_size > limit - entry)
+                return false;
+
+            if (name_index == inode_xattr_system_index && name_len == 4 &&
+                raw[entry + inode_xattr_header_size] == 'd' &&
+                raw[entry + inode_xattr_header_size + 1] == 'a' &&
+                raw[entry + inode_xattr_header_size + 2] == 't' &&
+                raw[entry + inode_xattr_header_size + 3] == 'a') {
+                if (value_inum != 0)
+                    return false;
+
+                const u32 value_offset = first + value_offs;
+
+                if (value_offset > limit || value_size > limit - value_offset)
+                    return false;
+
+                offset = value_offset;
+                size   = value_size;
+
+                return true;
+            }
+
+            entry += entry_size;
+        }
+
+        return false;
+    }
+
+    u32 inode_record::inline_parent() const {
+        return get32(0x28);
+    }
+
     u64 inode_record::logical_block_at(u32 index) const {
         if (index >= 15)
             return 0;
@@ -1218,14 +1289,12 @@ namespace astia::ext4 {
 
         const u32 allowed_incompat =
             incompat_filetype | incompat_recover | incompat_extents | incompat_64bit |
-            incompat_csum_seed | incompat_largedir | incompat_flex_bg;
+            incompat_csum_seed | incompat_largedir | incompat_flex_bg |
+            incompat_inline_data;
         const u32 allowed_ro =
             ro_sparse_super | ro_large_file | ro_huge_file | ro_gdt_csum | ro_dir_nlink |
             ro_extra_isize | ro_quota | ro_bigalloc | ro_metadata_csum | ro_project |
             ro_verity | ro_orphan_present;
-
-        if ((incompat & incompat_inline_data) != 0)
-            return false;
 
         if ((incompat & ~allowed_incompat) != 0)
             return false;
@@ -1424,6 +1493,10 @@ namespace astia::ext4 {
 
     bool volume::has_bigalloc() const {
         return (_sb.feature_ro_compat() & ro_bigalloc) != 0;
+    }
+
+    bool volume::has_inline_data() const {
+        return (_sb.feature_incompat() & incompat_inline_data) != 0;
     }
 
     u32 volume::cluster_ratio() const {

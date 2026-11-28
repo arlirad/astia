@@ -66,6 +66,18 @@ device is writable; `s_log_cluster_size` must not be smaller than
 is still block-unit on disk (cluster-unit extents never landed in ext4), so the
 block mapper serves file, directory and journal reads unchanged; allocation,
 truncate and free refuse a bigalloc volume and every write returns `-EROFS`.
+
+Inline-data filesystems (`INCOMPAT_INLINE_DATA`) are accepted and mounted
+read-only after a dirty journal is replayed when the device is writable, with
+no checksum upgrade, journal attach or orphan cleanup. A regular file keeps the
+first 60 bytes of its contents in `i_block` and the remainder in the
+inode-body extended attribute `system.data`; a directory keeps its parent inode
+in `i_block[0]` and its entries in the following 56 bytes, with a second
+dirent region in `system.data`. The inode-body attribute header starts at
+`128 + i_extra_isize` (magic `0xEA020000`), the matching entry must be
+in-inode (`e_value_inum == 0`), and its offsets are relative to the first
+entry. Reads use only those regions and never the extent mapper; inline write
+paths are unsupported and all writes return `-EROFS`.
 Block sizes of 1, 2 and 4 KiB are accepted; inode sizes 128 through 512;
 descriptor sizes 32 or 64; revision level must be 1 and `first_data_block` must
 match the block size. With metadata_csum, checksum type 1 (CRC32C) is required.
@@ -154,11 +166,12 @@ present; quota files are ordinary inodes that the allocator never touches, and
 Project ids are therefore carried through create, chmod/chown, rename and
 truncate unchanged; new inodes start with project id 0.
 
-Everything else is refused at open: inline data, encryption, external journal
-devices, unknown feature bits, and the read-only flag. Bigalloc is accepted but
-mounts read-only. A filesystem without `extents` (ext2/ext3) is accepted
-read-only; `filetype` is required. The mount additionally rejects images with
-blocks beyond the source device, or with a non-directory root.
+Everything else is refused at open: encryption, external journal devices,
+unknown feature bits, and the read-only flag. Bigalloc is accepted but mounts
+read-only, and inline data is accepted but mounts read-only. A filesystem
+without `extents` (ext2/ext3) is accepted read-only; `filetype` is required.
+The mount additionally rejects images with blocks beyond the source device, or
+with a non-directory root.
 
 HTree directories are searched and mutated through the index, and enumerated
 linearly. Inserting a name computes the superblock's directory hash (legacy,
@@ -234,8 +247,12 @@ is full fails.
 - `ext4_legacy_test` mounts `mke2fs -t ext3`/`-t ext2` images (1 KiB blocks,
   128-byte inodes) read-only through the RW tool in `legacy-read` mode, verifies
   a 200 KiB indirect-block file against its byte pattern, and checks that
-  mutations return `-EROFS`; a third phase crafts an indirect ext4 inode with
-  `debugfs` and verifies that `legacy-unlink` frees it and leaves a clean image.
+  mutations return `-EROFS`; an `inline_data` phase reads a 30-byte inline
+  file, a 100-byte file spanning `i_block` and `system.data`, a 200-byte file
+  in normal blocks, and inline directories `/inl` and `/dir`, while `debugfs`
+  checks the inline flag and `e2fsck -fn` checks the unchanged image; a third
+  phase crafts an indirect ext4 inode with `debugfs` and verifies that
+  `legacy-unlink` frees it and leaves a clean image.
 - `ext4_orphan_test` plants an unlinked file on the old orphan list and in the
   orphan file, mounts read-write through the RW tool, and checks with
   `e2fsck -fn`, `dumpe2fs` and `debugfs` that the inode was freed exactly once
@@ -257,7 +274,8 @@ that a real VFS replay recovers the committed file contents.
 - HTree enumeration remains a linear scan; lookup and insertion use the index,
   with lookup falling back to the linear scan. Root growth is implemented but
   not exercised by a fixture.
-- xattrs, ACLs, encryption, and inline data.
+- xattrs, ACLs, encryption, and inline-data writes (inline files and
+  directories are read-only).
 - Legacy indirect-block inodes remain limited to 32-bit block pointers, so
   they cannot address blocks above 2^32; extents inodes have no such limit.
 - External journal devices.
