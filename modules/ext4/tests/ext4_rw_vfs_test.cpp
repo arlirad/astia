@@ -632,7 +632,7 @@ int main(int argc, char** argv) {
 
         bool known_seen = false;
 
-        for (u64 index = 0; index < 512; ++index) {
+        for (u64 index = 0; index < 2048; ++index) {
             char                 entry_name[256]{};
             astia::fs::file_type entry_type{};
             const long           rc = astia::fs::read_directory(
@@ -671,7 +671,7 @@ int main(int argc, char** argv) {
 
         known = {};
 
-        const char* added_text   = "added through one-time deindex\n";
+        const char* added_text   = "added to indexed directory\n";
         const u32   added_length = static_cast<u32>(std::strlen(added_text));
 
         auto added = astia::fs::open("/tmp/ext4/other/big/added.txt",
@@ -686,7 +686,7 @@ int main(int argc, char** argv) {
 
         added = {};
 
-        const char* second_text   = "second insertion on linear directory\n";
+        const char* second_text   = "second indexed insertion\n";
         const u32   second_length = static_cast<u32>(std::strlen(second_text));
 
         auto second = astia::fs::open("/tmp/ext4/other/big/added2.txt",
@@ -700,6 +700,51 @@ int main(int argc, char** argv) {
             return 1;
 
         second = {};
+
+        constexpr u32 created_count = 200;
+
+        for (u32 i = 0; i < created_count; ++i) {
+            char path[64];
+            char text[64];
+
+            std::snprintf(path, sizeof path, "/tmp/ext4/other/big/new-%03u.txt",
+                          static_cast<unsigned>(i));
+            std::snprintf(text, sizeof text, "indexed payload %03u\n",
+                          static_cast<unsigned>(i));
+
+            auto created =
+                astia::fs::open(path, ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY);
+
+            if (!check_handle(created, "create indexed payload file") ||
+                !check(created.get() != nullptr &&
+                           created->write(text,
+                                          static_cast<u32>(std::strlen(text))) ==
+                               static_cast<long>(std::strlen(text)),
+                       "write indexed payload file"))
+                return 1;
+        }
+
+        for (u32 i = 0; i < created_count; ++i) {
+            char path[64];
+            char text[64];
+            char read_text[64]{};
+
+            std::snprintf(path, sizeof path, "/tmp/ext4/other/big/new-%03u.txt",
+                          static_cast<unsigned>(i));
+            std::snprintf(text, sizeof text, "indexed payload %03u\n",
+                          static_cast<unsigned>(i));
+
+            auto created = astia::fs::open(path, ASTIA_AIO_O_RDONLY);
+
+            if (!check_handle(created, "reopen indexed payload file") ||
+                !check(created.get() != nullptr &&
+                           created->read(read_text, sizeof read_text) ==
+                               static_cast<long>(std::strlen(text)),
+                       "read indexed payload file") ||
+                !check(std::strcmp(read_text, text) == 0,
+                       "indexed payload file content"))
+                return 1;
+        }
 
         auto verify_added = astia::fs::open("/tmp/ext4/other/big/added.txt",
                                             ASTIA_AIO_O_RDONLY);

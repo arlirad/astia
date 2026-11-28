@@ -7,179 +7,263 @@ work=${2:-${EXT4_INDEXED_DIR:-${TMPDIR:-/tmp}/astia-ext4-indexed}}
 rm -rf "${work}"
 mkdir -p "${work}"
 
-root=$(mktemp -d)
-trap 'rm -rf "$root"' EXIT
+main_root=$(mktemp -d)
+deep_root=$(mktemp -d)
+trap 'rm -rf "$main_root" "$deep_root"' EXIT
 
-mkdir -p "$root/big"
-
-awk 'BEGIN {
-    for (i = 0; i < 120; i++) {
-        n = 100 + (i % 101)
-        s = sprintf("file-%03d-", i)
-
-        while (length(s) < n)
-            s = s "abcdefghijklmnopqrstuvwxyz"
-
-        print substr(s, 1, n)
-    }
-}' >"${work}/names.txt"
-
-while IFS= read -r name; do
-    printf 'content %s\n' "$name" >"$root/big/$name"
-done <"${work}/names.txt"
-
-printf 'indexed fixture known payload\n' >"$root/big/known.txt"
-
-image=${work}/indexed.img
-output=${work}/indexed-out.img
-
-E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 1024 \
-    -d "$root" "$image" 16M
-e2fsck -fn "$image"
-
-status=0
-e2fsck -fD -y "$image" >"${work}/index.log" 2>&1 || status=$?
-cat "${work}/index.log"
-
-if [ "$status" -gt 1 ]; then
-    echo "e2fsck -fD exited ${status} while indexing the fixture" >&2
-    exit 1
-fi
-
-flags=$(debugfs -R 'stat /big' "$image" 2>/dev/null |
-    sed -n 's/.*Flags: *\(0x[0-9a-fA-F]*\).*/\1/p' | head -n 1)
-
-if [ -z "$flags" ]; then
-    echo "could not read the /big inode flags from the fixture" >&2
-    exit 1
-fi
-
-echo "fixture /big Flags: $flags"
-
-if [ $((flags & 0x81000)) -ne $((0x81000)) ]; then
-    echo "fixture /big is not HTree-indexed (Flags: $flags)" >&2
-    exit 1
-fi
-
-debugfs -R 'htree /big' "$image" >"${work}/htree.log" 2>&1 || {
-    echo "debugfs htree /big failed on the fixture" >&2
-    cat "${work}/htree.log" >&2
+fail() {
+    echo "$*" >&2
     exit 1
 }
 
-cat "${work}/htree.log"
+make_names() {
+    count=$1
+    file=$2
 
-if ! grep -q 'Root node dump' "${work}/htree.log" ||
-    grep -q 'Not a hash-indexed directory' "${work}/htree.log"; then
-    echo "fixture /big did not become a hash-indexed directory" >&2
-    exit 1
-fi
+    awk -v count="$count" 'BEGIN {
+        for (i = 0; i < count; i++) {
+            n = 100 + (i % 101)
+            s = sprintf("file-%03d-", i)
+
+            while (length(s) < n)
+                s = s "abcdefghijklmnopqrstuvwxyz"
+
+            print substr(s, 1, n)
+        }
+    }' >"${file}"
+}
+
+populate() {
+    rootdir=$1
+    names=$2
+
+    mkdir -p "$rootdir/big"
+
+    while IFS= read -r name; do
+        : >"$rootdir/big/$name"
+    done <"${names}"
+
+    printf 'indexed fixture known payload\n' >"$rootdir/big/known.txt"
+}
+
+make_names 120 "${work}/names.txt"
+make_names 700 "${work}/deep-names.txt"
+
+populate "$main_root" "${work}/names.txt"
+populate "$deep_root" "${work}/deep-names.txt"
+
+main_image=${work}/indexed.img
+main_output=${work}/indexed-out.img
+deep_image=${work}/deep.img
+deep_output=${work}/deep-out.img
+
+E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 1024 \
+    -d "$main_root" "$main_image" 16M
+e2fsck -fn "$main_image"
+
+E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 1024 \
+    -d "$deep_root" "$deep_image" 16M
+e2fsck -fn "$deep_image"
+
+index_fixture() {
+    image=$1
+    log=$2
+    status=0
+
+    e2fsck -fD -y "$image" >"$log" 2>&1 || status=$?
+    cat "$log"
+
+    if [ "$status" -gt 1 ]; then
+        fail "e2fsck -fD exited ${status} while indexing ${image}"
+    fi
+}
+
+index_fixture "$main_image" "${work}/index.log"
+index_fixture "$deep_image" "${work}/deep-index.log"
+
+read_flags() {
+    debugfs -R "stat $2" "$1" 2>/dev/null |
+        sed -n 's/.*Flags: *\(0x[0-9a-fA-F]*\).*/\1/p' | head -n 1
+}
+
+dump_htree() {
+    debugfs -R "htree $2" "$1" >"$3" 2>&1 || {
+        echo "debugfs htree $2 failed on $1" >&2
+        cat "$3" >&2
+        exit 1
+    }
+
+    cat "$3"
+
+    if ! grep -q 'Root node dump' "$3" ||
+        grep -q 'Not a hash-indexed directory' "$3"; then
+        fail "$1:$2 is not a hash-indexed directory"
+    fi
+}
+
+htree_field() {
+    field=$1
+    file=$2
+
+    sed -n "s/.*${field} *: *\([0-9][0-9]*\).*/\1/p" "$file" | head -n 1
+}
+
+check_fixture() {
+    image=$1
+    path=$2
+    log=$3
+    minimum_depth=$4
+    minimum_count=$5
+    flags=$(read_flags "$image" "$path")
+
+    if [ -z "$flags" ]; then
+        fail "could not read $path Flags from ${image}"
+    fi
+
+    if [ $((flags & 0x81000)) -ne $((0x81000)) ]; then
+        fail "${image}:$path is not HTree-indexed (Flags: $flags)"
+    fi
+
+    dump_htree "$image" "$path" "$log"
+
+    count=$(htree_field 'Number of entries (count)' "$log")
+    depth=$(htree_field 'Indirect levels' "$log")
+
+    if [ -z "$count" ] || [ "$count" -lt "$minimum_count" ]; then
+        fail "${image}:$path has an implausible index count ${count}"
+    fi
+
+    if [ -z "$depth" ] || [ "$depth" -lt "$minimum_depth" ]; then
+        fail "${image}:$path has an implausible index depth ${depth}"
+    fi
+}
+
+check_fixture "$main_image" /big "${work}/main-htree.log" 0 2
+check_fixture "$deep_image" /big "${work}/deep-htree.log" 1 1
 
 launcher=${EXT4_INDEXED_VFS_LAUNCHER:-}
 if [ -z "$launcher" ] && command -v setarch >/dev/null 2>&1; then
     launcher='setarch -R'
 fi
 
-if [ -n "$launcher" ]; then
-    $launcher "$tool" "$image" "$output" indexed >"${work}/tool.log" 2>&1
-else
-    "$tool" "$image" "$output" indexed >"${work}/tool.log" 2>&1
-fi
+run_tool() {
+    image=$1
+    output=$2
+    log=$3
 
-cat "${work}/tool.log"
-
-if ! grep -qx 'OK' "${work}/tool.log"; then
-    echo "ext4 indexed-directory VFS tool did not report OK" >&2
-    exit 1
-fi
-
-status=0
-e2fsck -fn "$output" >"${work}/fsck.log" 2>&1 || status=$?
-cat "${work}/fsck.log"
-
-echo "e2fsck -fn ${output} exited ${status}"
-
-if [ "$status" -ne 0 ]; then
-    echo "e2fsck -fn rejected the converted directory" >&2
-    exit 1
-fi
-
-if ! grep -q 'Pass 5: Checking group summary information' "${work}/fsck.log"; then
-    echo "e2fsck did not complete directory checking (no pass 5)" >&2
-    exit 1
-fi
-
-if ! debugfs -R 'stat /other/big' "$output" 2>/dev/null | grep -q '^Inode:'; then
-    echo "renamed directory /other/big is missing from the output" >&2
-    exit 1
-fi
-
-if debugfs -R 'stat /big' "$output" 2>/dev/null | grep -q '^Inode:'; then
-    echo "old path /big still exists in the output" >&2
-    exit 1
-fi
-
-listing=$(debugfs -R 'ls -l /other/big' "$output" 2>/dev/null)
-printf '%s\n' "$listing"
-
-for name in added.txt added2.txt known.txt; do
-    if ! printf '%s\n' "$listing" | grep -Fq "$name"; then
-        echo "expected entry ${name} missing from renamed /other/big" >&2
-        exit 1
+    if [ -n "$launcher" ]; then
+        $launcher "$tool" "$image" "$output" indexed >"$log" 2>&1
+    else
+        "$tool" "$image" "$output" indexed >"$log" 2>&1
     fi
-done
 
-missing=0
-while IFS= read -r name; do
-    printf '%s\n' "$listing" | grep -Fq "$name" || missing=$((missing + 1))
-done <"${work}/names.txt"
+    cat "$log"
 
-if [ "$missing" -ne 0 ]; then
-    echo "${missing} original entries missing from renamed /other/big" >&2
-    exit 1
-fi
+    if ! grep -qx 'OK' "$log"; then
+        fail "ext4 indexed-directory VFS tool did not report OK for ${image}"
+    fi
+}
 
-added=$(debugfs -R 'cat /other/big/added.txt' "$output" 2>/dev/null || true)
-printf '%s\n' "$added"
+run_tool "$main_image" "$main_output" "${work}/main-tool.log"
+run_tool "$deep_image" "$deep_output" "${work}/deep-tool.log"
 
-if [ "$added" != 'added through one-time deindex' ]; then
-    echo "/other/big/added.txt content mismatch after conversion" >&2
-    exit 1
-fi
+expected_names() {
+    names=$1
+    file=$2
 
-second=$(debugfs -R 'cat /other/big/added2.txt' "$output" 2>/dev/null || true)
-printf '%s\n' "$second"
+    {
+        printf '.\n..\n'
+        cat "$names"
+        printf 'added.txt\nadded2.txt\nknown.txt\n'
 
-if [ "$second" != 'second insertion on linear directory' ]; then
-    echo "/other/big/added2.txt content mismatch after conversion" >&2
-    exit 1
-fi
+        i=0
+        while [ "$i" -lt 200 ]; do
+            printf 'new-%03d.txt\n' "$i"
+            i=$((i + 1))
+        done
+    } | LC_ALL=C sort >"$file"
+}
 
-known=$(debugfs -R 'cat /other/big/known.txt' "$output" 2>/dev/null || true)
+verify_output() {
+    image=$1
+    names=$2
+    label=$3
+    minimum_depth=$4
+    minimum_count=$5
+    status=0
 
-if [ "$known" != 'indexed fixture known payload' ]; then
-    echo "/other/big/known.txt content mismatch after conversion" >&2
-    exit 1
-fi
+    e2fsck -fn "$image" >"${work}/${label}-fsck.log" 2>&1 || status=$?
+    cat "${work}/${label}-fsck.log"
 
-after_flags=$(debugfs -R 'stat /other/big' "$output" 2>/dev/null |
-    sed -n 's/.*Flags: *\(0x[0-9a-fA-F]*\).*/\1/p' | head -n 1)
+    echo "e2fsck -fn ${image} exited ${status}"
 
-if [ -z "$after_flags" ]; then
-    echo "could not read the /other/big inode flags from the output" >&2
-    exit 1
-fi
+    if [ "$status" -ne 0 ]; then
+        fail "e2fsck -fn rejected ${label}"
+    fi
 
-echo "converted /other/big Flags: $after_flags"
+    if ! grep -q 'Pass 5: Checking group summary information' \
+        "${work}/${label}-fsck.log"; then
+        fail "e2fsck did not complete directory checking (no pass 5) for ${label}"
+    fi
 
-if [ $((after_flags & 0x1000)) -ne 0 ]; then
-    echo "converted /other/big still carries the index flag (Flags: $after_flags)" >&2
-    exit 1
-fi
+    check_fixture "$image" /other/big "${work}/${label}-htree.log" \
+        "$minimum_depth" "$minimum_count"
 
-if [ $((after_flags & 0x80000)) -eq 0 ]; then
-    echo "converted /other/big lost the extents flag (Flags: $after_flags)" >&2
-    exit 1
-fi
+    if ! debugfs -R 'stat /other/big' "$image" 2>/dev/null | grep -q '^Inode:'; then
+        fail "renamed directory /other/big is missing from ${label}"
+    fi
 
-printf 'ext4 indexed directory conversion test passed\n'
+    if debugfs -R 'stat /big' "$image" 2>/dev/null | grep -q '^Inode:'; then
+        fail "old path /big still exists in ${label}"
+    fi
+
+    debugfs -R 'ls -l /other/big' "$image" 2>/dev/null |
+        awk '$1 != 0 && NF { print $NF }' | LC_ALL=C sort >"${work}/${label}-actual-names.txt"
+
+    expected_names "$names" "${work}/${label}-expected-names.txt"
+
+    if ! cmp -s "${work}/${label}-actual-names.txt" \
+        "${work}/${label}-expected-names.txt"; then
+        echo "--- actual names ---"
+        cat "${work}/${label}-actual-names.txt"
+        echo "--- expected names ---"
+        cat "${work}/${label}-expected-names.txt"
+        fail "${label} directory listing does not match the expected entries"
+    fi
+
+    added=$(debugfs -R 'cat /other/big/added.txt' "$image" 2>/dev/null || true)
+
+    if [ "$added" != 'added to indexed directory' ]; then
+        fail "${label} /other/big/added.txt content mismatch"
+    fi
+
+    second=$(debugfs -R 'cat /other/big/added2.txt' "$image" 2>/dev/null || true)
+
+    if [ "$second" != 'second indexed insertion' ]; then
+        fail "${label} /other/big/added2.txt content mismatch"
+    fi
+
+    known=$(debugfs -R 'cat /other/big/known.txt' "$image" 2>/dev/null || true)
+
+    if [ "$known" != 'indexed fixture known payload' ]; then
+        fail "${label} /other/big/known.txt content mismatch"
+    fi
+
+    i=0
+    while [ "$i" -lt 200 ]; do
+        path=$(printf '/other/big/new-%03d.txt' "$i")
+        expected=$(printf 'indexed payload %03d' "$i")
+        actual=$(debugfs -R "cat $path" "$image" 2>/dev/null || true)
+
+        if [ "$actual" != "$expected" ]; then
+            fail "${label} ${path} content mismatch"
+        fi
+
+        i=$((i + 1))
+    done
+}
+
+verify_output "$main_output" "${work}/names.txt" main 0 22
+verify_output "$deep_output" "${work}/deep-names.txt" deep 1 2
+
+printf 'ext4 indexed directory insertion test passed\n'

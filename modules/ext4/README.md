@@ -80,9 +80,16 @@ opening another inode when it is full fails.
 
 ## Limits
 
-- No HTree insertion: the first mutation of an existing indexed directory
-  converts it to a linear directory, preserving every entry, and continues with
-  the linear path. The hash index is not rebuilt; `e2fsck -D` can re-index it.
+- HTree insertion supports hash versions 0 through 5 (legacy, half-MD4 and TEA,
+  signed and unsigned). Creating an entry in an indexed directory probes the
+  index, splits the selected leaf when it is full, splits interior nodes when
+  they fill, and grows the root when its entries are exhausted; every rewritten
+  `dx_root`/`dx_node` gets a fresh `dx_tail` checksum and leaf blocks keep the
+  normal dirent tail. SipHash (version 6) requires the fscrypt directory key and
+  is refused with `-EOPNOTSUPP` instead of writing an index whose hashes differ
+  from `e2fsck`'s. `find` and `iterate` still scan directory blocks linearly;
+  only insertion uses the index. Root growth is implemented but no fixture
+  forces it (that needs more than 123 interior nodes at 1 KiB blocks).
 - No inline data, xattrs, ACLs, or encryption.
 - Extent trees only (the extents feature is required); no indirect-block files.
 - Stock `mke2fs` layouts mount read-write: `flex_bg` allocation, 64-byte group
@@ -121,8 +128,11 @@ opening another inode when it is full fails.
   tool and checks with `e2fsck -fn` and `dumpe2fs` that exactly one inode was
   freed and `orphan_present` is cleared.
 - `ext4_indexed_test` builds an `e2fsck -D` HTree-indexed `/big` directory,
-  inserts two files through the same tool in `indexed` mode, and checks with
-  `e2fsck -fn` and `debugfs` that every entry survived the one-time conversion
-  and that the index flag is cleared.
+  renames it into `/other`, and inserts 200 files through the same tool in
+  `indexed` mode. A second 1 KiB fixture with 700 long names starts at
+  `Indirect levels: 1`. The script checks with `e2fsck -fn` (pass 5),
+  `debugfs htree`/`stat` that the index flag is still set, the reported count
+  and depth are plausible, every original and new name is listed, every new
+  file's content matches, and the rename across parents survived.
 - `ext4_qemu_module_load` boots `astiakrn_module_runtime` with `ext4.km` in
   `mod/` and checks the serial log.

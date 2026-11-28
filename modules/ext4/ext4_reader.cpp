@@ -366,8 +366,8 @@ namespace astia::ext4 {
 
             limit          = get16(block + 8);
             count          = get16(block + 0xA);
-            first_child    = get32(block + 0xE);
-            entries_offset = 0x12;
+            first_child    = get32(block + 0xC);
+            entries_offset = 0x10;
         }
 
         const u32 count_offset = root ? 0x20 : 8;

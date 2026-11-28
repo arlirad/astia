@@ -1305,6 +1305,7 @@ astia_add_arena_test(astia_ext4_vfs_test
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_space.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_extent.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_dir.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_hash.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_journal.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/module_main.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
@@ -1335,6 +1336,7 @@ add_executable(astia_ext4_rw_vfs_test
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_space.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_extent.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_dir.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_hash.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_journal.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_reader.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp

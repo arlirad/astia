@@ -259,7 +259,7 @@ namespace {
         image.put16(node + 4, 1024);
         image.put16(node + 8, 100);
         image.put16(node + 0xA, 1);
-        image.put32(node + 0xE, 2);
+        image.put32(node + 0xC, 2);
 
         const u64 leaf = 7 * 1024;
 
