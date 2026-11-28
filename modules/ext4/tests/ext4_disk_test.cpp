@@ -1,4 +1,5 @@
 #include "ext4_disk.hpp"
+#include "ext4_indirect.hpp"
 #include "ext4_space.hpp"
 
 #include <cstdio>
@@ -24,9 +25,17 @@ namespace {
     using astia::ext4::load32;
 
     struct host_device {
-        std::FILE* file = nullptr;
-        u64        size = 0;
+        std::FILE* file              = nullptr;
+        u64        size              = 0;
+        u32        successful_writes = 0;
+        u32        fail_after        = 0;
+        bool       fail_writes       = false;
     };
+
+    void arm_write_failures(host_device& device, u32 remaining) {
+        device.fail_writes = true;
+        device.fail_after  = device.successful_writes + remaining;
+    }
 
     bool host_read(host_device& device, u64 offset, void* buffer, usz length) {
         if (device.file == nullptr || offset > device.size ||
@@ -75,9 +84,15 @@ namespace {
                                               astia::core::cltoken) {
         auto& device = *static_cast<host_device*>(context);
 
-        co_return host_write(device, offset, buffer, length)
-                      ? static_cast<astia::i64>(length)
-                      : static_cast<astia::i64>(-EIO);
+        if (device.fail_writes && device.successful_writes >= device.fail_after)
+            co_return static_cast<astia::i64>(-EIO);
+
+        if (!host_write(device, offset, buffer, length))
+            co_return static_cast<astia::i64>(-EIO);
+
+        ++device.successful_writes;
+
+        co_return static_cast<astia::i64>(length);
     }
 
     struct parking_context {
@@ -567,6 +582,93 @@ namespace {
 
         return 0;
     }
+
+    int run_fail_mode(astia::ext4::volume& volume, host_device& device) {
+        u8 block[4096];
+
+        if (!check(volume.block_size() <= sizeof block, "block fits fail buffer") ||
+            !check(volume.read_block(0, block), "read block before failure"))
+            return 1;
+
+        block[0] = static_cast<u8>(block[0] ^ 0xFF);
+
+        if (!check(volume.write_block(0, block), "one successful write"))
+            return 1;
+
+        arm_write_failures(device, 0);
+
+        if (!check(!volume.write_block(0, block), "injected write fails") ||
+            !check(volume.failed(), "volume failed after device write failure"))
+            return 1;
+
+        if (!check(volume.read_block(0, block), "read still succeeds after failure"))
+            return 1;
+
+        const u8 data[512]{};
+
+        if (!check(!volume.write_block(0, block),
+                   "write_block refused after failure") ||
+            !check(!volume.write_bytes(0, data, sizeof data),
+                   "write_bytes refused after failure") ||
+            !check(!volume.write_data_block(0, block),
+                   "write_data_block refused after failure") ||
+            !check(!volume.write_home_block(0, block),
+                   "write_home_block refused after failure") ||
+            !check(!volume.sync(), "sync refused after failure") ||
+            !check(!volume.commit(), "commit refused after failure"))
+            return 1;
+
+        std::fprintf(stderr, "fail-stop: %u device writes observed\n",
+                     device.successful_writes);
+
+        return 0;
+    }
+
+    int run_indirect_mode(astia::ext4::volume& volume, host_device& device) {
+        using astia::ext4::inode_record;
+        using astia::ext4::space;
+
+        inode_record root;
+        u32          file_inode = 0;
+
+        if (!check(volume.read_inode(2, root), "read root inode for indirect mode") ||
+            !check(find_entry(volume, root, "data.bin", file_inode),
+                   "find /data.bin") ||
+            !check(file_inode != 0, "locate /data.bin inode"))
+            return 1;
+
+        inode_record node;
+
+        if (!check(volume.read_inode(file_inode, node), "read /data.bin inode") ||
+            !check(node.is_regular(), "/data.bin is a regular file") ||
+            !check((node.flags() & astia::ext4::inode_extents) == 0,
+                   "/data.bin uses indirect block pointers"))
+            return 1;
+
+        space allocator(volume);
+        u64   physical = 0;
+
+        if (!check(astia::ext4::indirect::map_or_alloc(volume, allocator, node, 12,
+                                                       physical),
+                   "allocate the first single-indirect block") ||
+            !check(physical != 0, "indirect data block allocated"))
+            return 1;
+
+        arm_write_failures(device, 3);
+
+        u64 second = 0;
+
+        if (!check(!astia::ext4::indirect::map_or_alloc(volume, allocator, node, 13,
+                                                        second),
+                   "indirect allocation fails after injection") ||
+            !check(volume.failed(), "volume failed during indirect allocation"))
+            return 1;
+
+        std::fprintf(stderr, "indirect fail-stop: %u device writes observed\n",
+                     device.successful_writes);
+
+        return 0;
+    }
 } // namespace
 
 int main(int argc, char** argv) {
@@ -611,31 +713,47 @@ int main(int argc, char** argv) {
     if (!check(volume.open(io, true), "open volume for writing"))
         return 1;
 
-    if (!check(volume.writable(), "volume is writable") ||
-        !check(volume.block_size() == 1024, "block size is 1024") ||
-        !check(volume.metadata_csum(), "metadata checksums enabled") ||
-        !check(volume.inode_size() == 256, "inode size is 256"))
-        return 1;
+    const bool ext4_fixture =
+        mode == nullptr || std::strcmp(mode, "space") == 0 ||
+        std::strcmp(mode, "fail") == 0;
 
-    if (!check(astia::ext4::group_inode_count(0, 496, 992) == 496,
-               "full inode group count") ||
-        !check(astia::ext4::group_inode_count(1, 496, 992) == 496,
-               "second full inode group count") ||
-        !check(astia::ext4::group_inode_count(2, 496, 1000) == 8,
-               "partial inode group count") ||
-        !check(astia::ext4::group_inode_count(2, 496, 992) == 0,
-               "zero-length inode group count") ||
-        !check(astia::ext4::group_inode_count(4, 496, 992) == 0,
-               "group beyond the inode count"))
-        return 1;
+    if (ext4_fixture) {
+        if (!check(volume.writable(), "volume is writable") ||
+            !check(volume.block_size() == 1024, "block size is 1024") ||
+            !check(volume.metadata_csum(), "metadata checksums enabled") ||
+            !check(volume.inode_size() == 256, "inode size is 256"))
+            return 1;
+
+        if (!check(astia::ext4::group_inode_count(0, 496, 992) == 496,
+                   "full inode group count") ||
+            !check(astia::ext4::group_inode_count(1, 496, 992) == 496,
+                   "second full inode group count") ||
+            !check(astia::ext4::group_inode_count(2, 496, 1000) == 8,
+                   "partial inode group count") ||
+            !check(astia::ext4::group_inode_count(2, 496, 992) == 0,
+                   "zero-length inode group count") ||
+            !check(astia::ext4::group_inode_count(4, 496, 992) == 0,
+                   "group beyond the inode count"))
+            return 1;
+    }
 
     if (mode != nullptr) {
-        const bool space_mode = std::strcmp(mode, "space") == 0;
+        int result = 2;
 
-        if (!check(space_mode, "known disk test mode"))
+        if (std::strcmp(mode, "space") == 0)
+            result = run_space_mode(volume);
+        else if (std::strcmp(mode, "fail") == 0)
+            result = run_fail_mode(volume, device);
+        else if (std::strcmp(mode, "indirect") == 0)
+            result = run_indirect_mode(volume, device);
+
+        if (result == 2) {
+            (void) check(false, "known disk test mode");
+
             return 2;
+        }
 
-        if (run_space_mode(volume) != 0)
+        if (result != 0)
             return 1;
 
         std::fclose(device.file);

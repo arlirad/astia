@@ -255,7 +255,14 @@ is full fails.
   the kernel test harness and the module's standalone host harness.
 - `astia_ext4_real_test` reads a checked `mkfs.ext4` image
   (`ext4-metadata-csum.img`) through the parser.
-- `ext4_disk_test` runs the volume layer against an `mke2fs` fixture.
+- `ext4_disk_test` runs the volume layer against an `mke2fs` fixture. Its
+  `fail` failure-injection phase performs one successful write, fails the next
+  device write, and asserts the fail-stop contract: `volume::failed()` is set,
+  reads continue, and every later `write_block`, `write_bytes`,
+  `write_data_block`, `write_home_block`, `sync` and `commit` returns false. A
+  second phase fails a pointer-block write during an indirect allocation on a
+  small ext2 fixture. Both images are disposable copies and are not checked
+  with `e2fsck`; the contract under test is fail-stop, not repair.
 - `ext4_extent_test` exercises extent mapping, growth, splitting and truncation
   against a real image.
 - `ext4_dir_test` exercises directory iteration, insertion, removal and

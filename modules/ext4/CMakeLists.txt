@@ -144,6 +144,7 @@ add_custom_command(
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_disk.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_space.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_indirect.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
                 ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
                 -o ${ASTIA_EXT4_DISK_UNIT}
@@ -151,6 +152,7 @@ add_custom_command(
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_disk.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ext4_space.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_indirect.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
                 ${ASTIA_EXT4_LOCAL_HEADERS}
                 ${ASTIA_EXT4_ABI_HEADERS}

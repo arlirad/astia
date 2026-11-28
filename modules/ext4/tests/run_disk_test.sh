@@ -31,6 +31,17 @@ fi
 
 e2fsck -fn "$out/work.img"
 
+fail_image="$out/fail.img"
+cp "$image" "$fail_image"
+
+fail_result=$("$tool" "$fail_image" fail)
+printf '%s\n' "$fail_result"
+
+if [ "$fail_result" != "OK" ]; then
+    echo "ext4_disk fail-stop fixture tool did not report OK" >&2
+    exit 1
+fi
+
 space_image="$out/space.img"
 
 # A deliberately tiny inode table keeps the allocate-every-inode phase small.
@@ -51,3 +62,21 @@ if [ "$space_result" != "OK" ]; then
 fi
 
 e2fsck -fn "$space_image"
+
+indirect_root="$root/indirect"
+mkdir -p "$indirect_root"
+dd if=/dev/zero of="$indirect_root/data.bin" bs=1024 count=12 2>/dev/null
+
+indirect_image="$out/indirect.img"
+
+E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext2 -b 1024 -I 256 \
+    -d "$indirect_root" "$indirect_image" 16M
+e2fsck -fn "$indirect_image"
+
+indirect_result=$("$tool" "$indirect_image" indirect)
+printf '%s\n' "$indirect_result"
+
+if [ "$indirect_result" != "OK" ]; then
+    echo "ext4_disk indirect fixture tool did not report OK" >&2
+    exit 1
+fi

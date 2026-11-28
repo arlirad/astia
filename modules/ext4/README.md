@@ -80,7 +80,10 @@ and refuses every later `write_block`/`write_bytes`/`write_home_block`,
 keeps the transaction staged, so the operation aborts or a later mount replays
 it; an ext2 image has no journal rollback, so an interrupted update is left for
 `e2fsck`, exactly as ext2 itself does, and the mount stops writing immediately
-to bound the damage.
+to bound the damage. `ext4_disk_test` pins this contract with a device write
+injector: after one successful write it fails the next device write and checks
+that `volume::failed()` is set, reads still succeed, and every write, commit
+and sync entry point returns false.
 
 Before a read-write mount is usable, `initialize()` processes the old-style
 orphan list (`s_last_orphan`, which overloads `i_dtime` as the next inode
@@ -213,6 +216,15 @@ table of 64 open inodes; opening another inode when it is full fails.
 ## Tests
 
 - `ext4_unit` builds `tests/ext4_test.cpp` against the reader on the host.
+- `ext4_disk_test` runs the volume and allocator layers against `mke2fs`
+  fixtures and injects device write failures through `tests/run_disk_test.sh`.
+  Its `fail` phase performs one successful write, fails the next device write,
+  and asserts the fail-stop contract: `volume::failed()` is set, a read still
+  succeeds, and `write_block`, `write_bytes`, `write_data_block`,
+  `write_home_block`, `sync` and `commit` all return false. Its `indirect`
+  phase fails a pointer-block write during a legacy indirect allocation on a
+  small ext2 fixture. The failed images are disposable copies and are not
+  passed to `e2fsck`; the asserted contract is fail-stop, not repair.
 - `astia_ext4_real_test` reads a checked mkfs.ext4 image on the host.
 - `astia_ext4_vfs_test` registers this module with the kernel VFS and exercises
   mount, lookup, readdir, symlink, and journal/read-only handling.
