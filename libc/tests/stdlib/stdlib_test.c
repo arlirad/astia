@@ -2,6 +2,7 @@
 #include <float.h>
 #include <limits.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +17,14 @@ static int fails;
             fails++;                                               \
         }                                                          \
     } while (0)
+
+static double double_from_bits(uint64_t bits) {
+    double value;
+
+    memcpy(&value, &bits, sizeof value);
+
+    return value;
+}
 
 /* ---------------------------------------------------------------- parsing */
 
@@ -202,7 +211,57 @@ static void test_strtod(void) {
         CHECK(errno == ERANGE);
     }
 
-    /* strtof/strtold share the corrected helper */
+    /* representable subnormals survive instead of collapsing to zero */
+    errno = 0;
+
+    {
+        double value = strtod("1e-320", NULL);
+
+        CHECK(value == double_from_bits(UINT64_C(0x7e8)));
+        CHECK(errno == 0);
+    }
+
+    errno = 0;
+
+    {
+        double value = strtod("1e-310", NULL);
+
+        CHECK(value == double_from_bits(UINT64_C(0x12688b70e62b)));
+        CHECK(errno == 0);
+    }
+
+    errno = 0;
+
+    {
+        double value = strtod("4.9406564584124654e-324", NULL);
+
+        CHECK(value == DBL_TRUE_MIN);
+        CHECK(errno == 0);
+    }
+
+    errno = 0;
+
+    CHECK(strtod("0x1p-1074", NULL) == DBL_TRUE_MIN);
+    CHECK(errno == 0);
+
+    CHECK(strtod("-0x1p-1074", NULL) == -DBL_TRUE_MIN);
+    CHECK(strtod("0x1.8p-1074", NULL) == double_from_bits(UINT64_C(0x2)));
+    CHECK(strtod("0x1.1p-1074", NULL) == DBL_TRUE_MIN);
+    CHECK(strtod("0x0.fffffffffffffp-1022", NULL) ==
+          double_from_bits(UINT64_C(0x000fffffffffffff)));
+    CHECK(strtod("0x1p-1022", NULL) == DBL_MIN);
+    CHECK(strtod("0x1.fffffffffffffp-1023", NULL) == DBL_MIN);
+
+    errno = 0;
+
+    {
+        double value = strtod("0x1p-1075", NULL);
+
+        CHECK(value == 0.0);
+        CHECK(errno == ERANGE);
+    }
+
+    /* strtof/strtold share the corrected conversion */
     CHECK(strtof("0x1.8", &end) == 1.5f && *end == '\0');
     CHECK(strtold("0x1.8", &end) == 1.5L && *end == '\0');
 }
