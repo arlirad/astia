@@ -175,32 +175,29 @@ namespace astia::ext4 {
             return true;
         }
 
-        bool has_backup_super(const volume& v, u32 group) {
-            if ((v.feature_compat() & compat_sparse_super2) != 0) {
-                return group == 0 || group == v.sb().backup_bgs(0) ||
-                       group == v.sb().backup_bgs(1);
-            }
+        bool uses_meta_descriptor_layout(const volume& v, u32 group) {
+            if (!v.has_meta_bg())
+                return false;
 
-            if ((v.feature_ro_compat() & ro_sparse_super) == 0)
-                return true;
+            const u32 per_block = v.block_size() / v.desc_size();
 
-            if (group <= 1)
-                return true;
+            return per_block != 0 && group / per_block >= v.first_meta_bg();
+        }
 
-            static constexpr u32 bases[3] = {3, 5, 7};
+        bool hosts_meta_descriptor_block(const volume& v, u32 group) {
+            if (!v.has_meta_bg())
+                return false;
 
-            for (u32 index = 0; index < 3; ++index) {
-                const u32 base = bases[index];
-                u64       value = base;
+            const u32 per_block = v.block_size() / v.desc_size();
 
-                while (value < group && value <= group / base)
-                    value *= base;
+            if (per_block == 0 || group / per_block < v.first_meta_bg())
+                return false;
 
-                if (value == group)
-                    return true;
-            }
+            const u64 first =
+                static_cast<u64>(group / per_block) * per_block;
+            const u64 last = first + per_block - 1;
 
-            return false;
+            return group == first || group == first + 1 || group == last;
         }
 
         void mark_group_block(u8* bitmap, u64 base, u64 span, u64 block) {
@@ -236,7 +233,19 @@ namespace astia::ext4 {
                     return true;
             }
 
-            if (has_backup_super(v, group)) {
+            if (uses_meta_descriptor_layout(v, group)) {
+                if (v.has_backup_super(group) && block == base)
+                    return true;
+
+                if (hosts_meta_descriptor_block(v, group)) {
+                    const u64 descriptor =
+                        base + (v.has_backup_super(group) ? 1u : 0u);
+
+                    if (block == descriptor)
+                        return true;
+                }
+            }
+            else if (v.has_backup_super(group)) {
                 const u64 gdt_bytes =
                     static_cast<u64>(v.group_count()) * v.desc_size();
                 const u64 gdt_blocks =
@@ -336,7 +345,18 @@ namespace astia::ext4 {
             for (u64 index = 0; index < table_blocks; ++index)
                 mark_group_block(bitmap, base, span, inode_table + index);
 
-            if (has_backup_super(v, group)) {
+            if (uses_meta_descriptor_layout(v, group)) {
+                if (v.has_backup_super(group))
+                    mark_group_block(bitmap, base, span, base);
+
+                if (hosts_meta_descriptor_block(v, group)) {
+                    const u64 descriptor =
+                        base + (v.has_backup_super(group) ? 1u : 0u);
+
+                    mark_group_block(bitmap, base, span, descriptor);
+                }
+            }
+            else if (v.has_backup_super(group)) {
                 const u64 gdt_bytes = static_cast<u64>(v.group_count()) *
                                       v.desc_size();
                 const u64 gdt_blocks =

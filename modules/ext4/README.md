@@ -184,6 +184,19 @@ table of 64 open inodes; opening another inode when it is full fails.
   accounting and verity verification are not performed (the mount logs once
   when either feature is present on a read-write mount), while `i_projid` is
   read and written back as part of the raw inode record.
+- `INCOMPAT_META_BG` images mount read-write. For descriptor block index
+  `i = group / (block_size / desc_size)`, the meta layout stores the block at
+  the first block of group `i * desc_per_block` when `i >= s_first_meta_bg`,
+  plus one block when that group carries a backup superblock; earlier indices
+  keep the contiguous table at `s_first_data_block + 1 + i`. The descriptor
+  copy within the block is at `(group % desc_per_block) * desc_size`. Meta
+  groups keep descriptor copies in their first, second and last block groups,
+  and lazy `BLOCK_UNINIT` initialisation reserves those copy blocks together
+  with the backup superblock; `free_block` refuses them as metadata.
+  `s_first_meta_bg` is validated against the descriptor block count, and every
+  descriptor block is bounds-checked against the block count and device size
+  at open. `mke2fs` only creates meta_bg layouts when `resize_inode` is
+  disabled (`-O meta_bg,^resize_inode`).
 - Block numbers, byte offsets, group counts and descriptor offsets are 64-bit.
   Volumes larger than 16 TiB and block numbers above 2^32 are supported; only
   legacy indirect-block inodes stay limited to 32-bit pointers. Groups marked
@@ -221,6 +234,15 @@ table of 64 open inodes; opening another inode when it is full fails.
   feature survives on the output, and checks mounted writes, `i_projid`
   preservation and, for quota, that the only pre-reconcile fsck finding is the
   expected quota-usage drift.
+- `ext4_meta_bg_test` mounts 16 MiB (1 KiB blocks) and 64 MiB (4 KiB blocks)
+  `mke2fs -O meta_bg,^resize_inode` images through the RW tool in `normal`
+  mode. It asserts `dumpe2fs -h` reports `meta_bg` and a clean state, checks
+  `e2fsck -fn` on the fixture and output, and reads `/result/persisted.txt`
+  with `debugfs`. A sparse 1 TiB `-b 4096 -O meta_bg,^resize_inode` phase
+  mounts through the sparse-image tool, writes and rereads
+  `/bigdir/large.txt`, and checks the 8192-byte `debugfs` content and
+  `e2fsck -fn` output; the image falls back to `${TMPDIR:-/tmp}` when the build
+  filesystem cannot hold it.
 - `ext4_big_test` creates a sparse 17 TiB `mke2fs` image, verifies with
   `dumpe2fs` that it has more than 2^32 blocks and the `64bit` feature,
   allocates/writes/frees blocks above 2^32 in the last group and in a

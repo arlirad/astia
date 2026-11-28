@@ -31,6 +31,7 @@ namespace astia::ext4 {
     inline constexpr u32 incompat_filetype       = 0x0002;
     inline constexpr u32 incompat_recover        = 0x0004;
     inline constexpr u32 incompat_journal_device = 0x0008;
+    inline constexpr u32 incompat_meta_bg        = 0x0010;
     inline constexpr u32 incompat_extents        = 0x0040;
     inline constexpr u32 incompat_64bit          = 0x0080;
     inline constexpr u32 incompat_flex_bg        = 0x0200;
@@ -428,6 +429,9 @@ namespace astia::ext4 {
         bool has_journal() const;
         bool has_bigalloc() const;
         bool has_inline_data() const;
+        bool has_meta_bg() const;
+        u32  first_meta_bg() const;
+        bool has_backup_super(u32 group) const;
         u32  cluster_ratio() const;
         u32  journal_inum() const;
         const u8* journal_uuid() const;
@@ -513,7 +517,8 @@ namespace astia::ext4 {
                                                   core::cltoken token);
         bool write_superblock_impl(bool direct);
         bool valid_sector_size(u32 size) const;
-        u64  descriptor_offset(u32 group) const;
+        u64  descriptor_block(u32 group) const;
+        u32  descriptor_offset(u32 group) const;
 
         device_io    _io{};
         superblock   _sb{};

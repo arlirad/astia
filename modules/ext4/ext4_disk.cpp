@@ -53,6 +53,34 @@ namespace astia::ext4 {
         bool is_power_of_two(u32 value) {
             return value != 0 && (value & (value - 1)) == 0;
         }
+
+        bool has_backup_superblock(const superblock& sb, u32 group) {
+            if ((sb.feature_compat() & compat_sparse_super2) != 0) {
+                return group == 0 || group == sb.backup_bgs(0) ||
+                       group == sb.backup_bgs(1);
+            }
+
+            if ((sb.feature_ro_compat() & ro_sparse_super) == 0)
+                return true;
+
+            if (group <= 1)
+                return true;
+
+            static constexpr u32 bases[3] = {3, 5, 7};
+
+            for (u32 index = 0; index < 3; ++index) {
+                const u32 base = bases[index];
+                u64       value = base;
+
+                while (value < group && value <= group / base)
+                    value *= base;
+
+                if (value == group)
+                    return true;
+            }
+
+            return false;
+        }
     } // namespace
 
     u32 crc32c(u32 seed, const void* data, usz length) {
@@ -1290,7 +1318,7 @@ namespace astia::ext4 {
         const u32 allowed_incompat =
             incompat_filetype | incompat_recover | incompat_extents | incompat_64bit |
             incompat_csum_seed | incompat_largedir | incompat_flex_bg |
-            incompat_inline_data;
+            incompat_inline_data | incompat_meta_bg;
         const u32 allowed_ro =
             ro_sparse_super | ro_large_file | ro_huge_file | ro_gdt_csum | ro_dir_nlink |
             ro_extra_isize | ro_quota | ro_bigalloc | ro_metadata_csum | ro_project |
@@ -1401,14 +1429,45 @@ namespace astia::ext4 {
 
         const u64 descriptor_base =
             block_size_value == 1024 ? 2048u : block_size_value;
-        u64 last_descriptor = 0;
-        u64 group_offset    = 0;
+        const u32 descriptor_per_block = block_size_value / descriptor_size;
 
-        if (mul_overflow(groups - 1, descriptor_size, group_offset) ||
-            add_overflow(descriptor_base, group_offset, last_descriptor) ||
-            add_overflow(last_descriptor, descriptor_size, last_descriptor) ||
-            last_descriptor > _io.size)
+        if (descriptor_per_block == 0)
             return false;
+
+        const u64 descriptor_blocks =
+            (groups + descriptor_per_block - 1) / descriptor_per_block;
+
+        if (descriptor_blocks == 0)
+            return false;
+
+        if ((incompat & incompat_meta_bg) != 0) {
+            if (_sb.first_meta_bg() > descriptor_blocks)
+                return false;
+
+            for (u64 index = 0; index < descriptor_blocks; ++index) {
+                const u64 group =
+                    index * static_cast<u64>(descriptor_per_block);
+                const u64 block = descriptor_block(static_cast<u32>(group));
+                u64       end   = 0;
+
+                if (block >= blocks ||
+                    mul_overflow(block, static_cast<u64>(block_size_value),
+                                 end) ||
+                    add_overflow(end, block_size_value, end) ||
+                    end > _io.size)
+                    return false;
+            }
+        }
+        else {
+            u64 last_descriptor = 0;
+            u64 group_offset    = 0;
+
+            if (mul_overflow(groups - 1, descriptor_size, group_offset) ||
+                add_overflow(descriptor_base, group_offset, last_descriptor) ||
+                add_overflow(last_descriptor, descriptor_size, last_descriptor) ||
+                last_descriptor > _io.size)
+                return false;
+        }
 
         _group_count = static_cast<u32>(groups);
 
@@ -1498,6 +1557,18 @@ namespace astia::ext4 {
 
     bool volume::has_inline_data() const {
         return (_sb.feature_incompat() & incompat_inline_data) != 0;
+    }
+
+    bool volume::has_meta_bg() const {
+        return (_sb.feature_incompat() & incompat_meta_bg) != 0;
+    }
+
+    u32 volume::first_meta_bg() const {
+        return _sb.first_meta_bg();
+    }
+
+    bool volume::has_backup_super(u32 group) const {
+        return has_backup_superblock(_sb, group);
     }
 
     u32 volume::cluster_ratio() const {
@@ -1916,25 +1987,42 @@ namespace astia::ext4 {
         return _hooks.abort(_hooks.context, *this);
     }
 
-    u64 volume::descriptor_offset(u32 group) const {
-        const u64 base = block_size() == 1024 ? 2048 : block_size();
+    u64 volume::descriptor_block(u32 group) const {
+        const u32 per_block = block_size() / desc_size();
+        const u32 index     = group / per_block;
 
-        return base + static_cast<u64>(group) * desc_size();
+        if (has_meta_bg() && index >= first_meta_bg()) {
+            const u64 meta_group =
+                static_cast<u64>(index) * per_block;
+            const u64 base =
+                static_cast<u64>(first_data_block()) +
+                meta_group * blocks_per_group();
+
+            return base +
+                   (has_backup_super(static_cast<u32>(meta_group)) ? 1u : 0u);
+        }
+
+        return static_cast<u64>(first_data_block()) + 1 + index;
+    }
+
+    u32 volume::descriptor_offset(u32 group) const {
+        const u32 per_block = block_size() / desc_size();
+
+        return (group % per_block) * desc_size();
     }
 
     bool volume::read_group(u32 group, group_descriptor& result) {
         if (group >= _group_count)
             return false;
 
-        const u64 offset = descriptor_offset(group);
-        const u64 block  = offset / block_size();
-        const u32 within = static_cast<u32>(offset % block_size());
+        const u64 block  = descriptor_block(group);
+        const u32 within = descriptor_offset(group);
         const u32 size   = desc_size();
         u8        bytes[4096];
         u8        raw[64]{};
 
         if (size > sizeof raw || within + size > block_size() ||
-            !read_block(block, bytes))
+            block >= _sb.blocks_count() || !read_block(block, bytes))
             return false;
 
         for (u32 i = 0; i < size; ++i)
@@ -1954,10 +2042,17 @@ namespace astia::ext4 {
         if (!_writable || group >= _group_count || desc_size() > sizeof value.raw)
             return false;
 
-        if ((_sb.feature_ro_compat() & (ro_gdt_csum | ro_metadata_csum)) != 0)
-            value.compute_checksum(group, _checksum_seed, desc_size());
+        const u64 block  = descriptor_block(group);
+        const u32 within = descriptor_offset(group);
+        const u32 size   = desc_size();
 
-        return write_bytes(descriptor_offset(group), value.raw, desc_size());
+        if (block >= _sb.blocks_count() || within + size > block_size())
+            return false;
+
+        if ((_sb.feature_ro_compat() & (ro_gdt_csum | ro_metadata_csum)) != 0)
+            value.compute_checksum(group, _checksum_seed, size);
+
+        return write_bytes(block * block_size() + within, value.raw, size);
     }
 
     bool volume::read_inode(u32 number, inode_record& result, bool verify) {

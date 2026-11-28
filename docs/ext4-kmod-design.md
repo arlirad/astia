@@ -97,6 +97,22 @@ dirent region in `system.data`. The inode-body attribute header starts at
 in-inode (`e_value_inum == 0`), and its offsets are relative to the first
 entry. Reads use only those regions and never the extent mapper; inline write
 paths are unsupported and all writes return `-EROFS`.
+
+Meta-block-group filesystems (`INCOMPAT_META_BG`) are fully writable. The
+descriptor block for index `i = group / (block_size / desc_size)` is the normal
+contiguous block (`s_first_data_block + 1 + i`) while
+`i < s_first_meta_bg`, and otherwise the first block of group
+`i * desc_per_block` plus one when that group has a backup superblock, matching
+Linux `descriptor_loc` and e2fsprogs `ext2fs_descriptor_block_loc2`. The
+descriptor copy inside the block is at `(group % desc_per_block) *
+desc_size`. Meta groups keep copies in their first, second and last block
+groups, so a rebuilt `BLOCK_UNINIT` bitmap marks the backup superblock and the
+descriptor copy, and `free_block` refuses both. `s_first_meta_bg` is rejected
+when it exceeds the descriptor block count, and all descriptor blocks are
+bounds-checked against `s_blocks_count` and the device size before the volume
+opens. `mke2fs` enables the layout only with `resize_inode` disabled
+(`-O meta_bg,^resize_inode`).
+
 Block sizes of 1, 2 and 4 KiB are accepted; inode sizes 128 through 512;
 descriptor sizes 32 or 64; revision level must be 1 and `first_data_block` must
 match the block size. With metadata_csum, checksum type 1 (CRC32C) is required.
@@ -262,6 +278,14 @@ is full fails.
   with `-O quota`, `-O project` and `-O verity`, verifies the feature bits and
   mounted writes, checks that `i_projid` survives, and accepts the quota-usage
   drift that fsck reports until the quota files are reconciled.
+- `ext4_meta_bg_test` mounts 16 MiB (1 KiB blocks) and 64 MiB (4 KiB blocks)
+  `mke2fs -O meta_bg,^resize_inode` fixtures through the RW tool, asserts the
+  `meta_bg` feature survives, and checks `e2fsck -fn` and `debugfs`
+  `/result/persisted.txt` on the fixture and output. A sparse 1 TiB phase uses
+  the sparse-image tool to write and reread `/bigdir/large.txt`, then checks
+  the 8192-byte `debugfs` dump and `e2fsck -fn`; it falls back to
+  `${TMPDIR:-/tmp}/astia-ext4-meta-bg` when the build filesystem cannot hold
+  the image.
 - `ext4_big_test` builds a sparse 17 TiB image (`mke2fs -b 4096`), asserts
   that its block count exceeds 2^32 and that `64bit` is present, allocates,
   writes and frees a block in the last group and in a `BLOCK_UNINIT` group
@@ -315,5 +339,6 @@ that a real VFS replay recovers the committed file contents.
   `e2fsck` after an interrupted update.
 - External journal devices.
 - Quota.
-- fsck-time-only fields such as MMP.
+- fsck-time-only fields such as MMP; `INCOMPAT_MMP` images are rejected as an
+  unsupported feature.
 - Parallel journal transactions; the journal commits one transaction at a time.
