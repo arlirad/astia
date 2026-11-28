@@ -105,7 +105,7 @@ namespace astia::ext4 {
             const u16   limit = sb.max_mnt_count();
             u16         count = static_cast<u16>(sb.mnt_count() + 1u);
 
-            if (count == 0 || (limit != 0xFFFF && count > limit))
+            if (limit != 0 && count > limit)
                 count = 1;
 
             sb.set_mnt_count(count);

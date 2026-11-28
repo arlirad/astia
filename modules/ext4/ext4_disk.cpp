@@ -1000,15 +1000,20 @@ namespace astia::ext4 {
         if (seconds_offset >= inode_extra_base && !time_extra_fits(seconds_offset))
             return result;
 
-        result.seconds = static_cast<u64>(
-            static_cast<i64>(static_cast<i32>(get32(seconds_offset))));
+        i64 seconds = static_cast<i32>(get32(seconds_offset));
 
-        if (!time_extra_fits(extra_offset))
+        if (!time_extra_fits(extra_offset)) {
+            result.seconds = static_cast<u64>(seconds);
+
             return result;
+        }
 
         const u32 extra = get32(extra_offset);
 
-        result.seconds += static_cast<u64>(extra & 3) << 32;
+        if ((extra & 3) != 0)
+            seconds += static_cast<i64>(extra & 3) << 32;
+
+        result.seconds     = static_cast<u64>(seconds);
         result.nanoseconds = extra >> 2;
 
         return result;
@@ -1022,7 +1027,9 @@ namespace astia::ext4 {
         if (seconds_offset >= inode_extra_base && !time_extra_fits(seconds_offset))
             return false;
 
-        set32(seconds_offset, static_cast<u32>(seconds));
+        const u32 low = static_cast<u32>(seconds);
+
+        set32(seconds_offset, low);
 
         if (!time_extra_fits(extra_offset))
             return false;
@@ -1030,8 +1037,13 @@ namespace astia::ext4 {
         if (nanoseconds >= nanoseconds_per_second)
             nanoseconds = nanoseconds_per_second - 1;
 
-        set32(extra_offset, static_cast<u32>(nanoseconds << 2) |
-                                static_cast<u32>((seconds >> 32) & 3));
+        const i64 base = static_cast<i64>(
+            static_cast<i32>(static_cast<u32>(seconds)));
+        const u32 epoch =
+            static_cast<u32>(
+                ((static_cast<i64>(seconds) - base) >> 32) & 3);
+
+        set32(extra_offset, static_cast<u32>(nanoseconds << 2) | epoch);
 
         return true;
     }

@@ -133,4 +133,63 @@ run_pass() {
 run_pass sync 0
 run_pass parking 1
 
+run_mount_count() {
+    fixture=${work}/mount-count.img
+    first=${work}/mount-count-1.img
+    second=${work}/mount-count-2.img
+
+    E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 1024 -I 256 \
+        -O '^has_journal,^64bit,^flex_bg,^orphan_file,^metadata_csum_seed' \
+        -d "$root" "$fixture" 16M
+    tune2fs -c 0 "$fixture" >/dev/null
+    debugfs -w -R 'ssv max_mnt_count 0' "$fixture" >/dev/null 2>&1
+    e2fsck -fn "$fixture"
+
+    if [ -n "$launcher" ]; then
+        "$launcher" -R "$tool" "$fixture" "$first" mount-count \
+            >"${work}/tool-mount-count-1.log" 2>&1
+    else
+        "$tool" "$fixture" "$first" mount-count \
+            >"${work}/tool-mount-count-1.log" 2>&1
+    fi
+    cat "${work}/tool-mount-count-1.log"
+    grep -qx 'OK' "${work}/tool-mount-count-1.log"
+    e2fsck -fn "$first"
+
+    header=$(dumpe2fs -h "$first" 2>/dev/null)
+    printf '%s\n' "$header"
+    count=$(printf '%s\n' "$header" |
+        sed -n 's/^Mount count: *//p' | head -n 1)
+    max=$(printf '%s\n' "$header" |
+        sed -n 's/^Maximum mount count: *//p' | head -n 1)
+
+    if [ "$count" != "1" ] || [ "$max" != "0" ]; then
+        echo "first mount count ${count:-missing} (max ${max:-missing})" >&2
+        exit 1
+    fi
+
+    if [ -n "$launcher" ]; then
+        "$launcher" -R "$tool" "$first" "$second" mount-count \
+            >"${work}/tool-mount-count-2.log" 2>&1
+    else
+        "$tool" "$first" "$second" mount-count \
+            >"${work}/tool-mount-count-2.log" 2>&1
+    fi
+    cat "${work}/tool-mount-count-2.log"
+    grep -qx 'OK' "${work}/tool-mount-count-2.log"
+    e2fsck -fn "$second"
+
+    header=$(dumpe2fs -h "$second" 2>/dev/null)
+    printf '%s\n' "$header"
+    count=$(printf '%s\n' "$header" |
+        sed -n 's/^Mount count: *//p' | head -n 1)
+
+    if [ "$count" != "2" ]; then
+        echo "second mount count ${count:-missing}" >&2
+        exit 1
+    fi
+}
+
+run_mount_count
+
 printf 'ext4 read-write VFS test passed\n'

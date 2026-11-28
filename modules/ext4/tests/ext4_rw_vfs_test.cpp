@@ -29,6 +29,8 @@ namespace {
     using astia::u64;
     using astia::u8;
     using astia::usz;
+    using astia::i32;
+    using astia::i64;
 
     constexpr u32 sector_size    = 512;
     constexpr u32 payload_size   = 100000;
@@ -50,6 +52,15 @@ namespace {
             std::printf("FAIL: %s\n", description);
 
         return condition;
+    }
+
+    u64 ext4_round_trip_seconds(u64 seconds) {
+        const i64 base =
+            static_cast<i64>(static_cast<i32>(static_cast<u32>(seconds)));
+        const u64 epoch =
+            (static_cast<u64>(static_cast<i64>(seconds) - base) >> 32) & 3u;
+
+        return static_cast<u64>(base) + (epoch << 32);
     }
 
     template <typename T>
@@ -522,6 +533,17 @@ int main(int argc, char** argv) {
 
     if (!initialize_runtime())
         return 1;
+
+    if (std::strcmp(mode, "mount-count") == 0) {
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
+                   "unmount mount-count ext4") ||
+            !check(fake_device.store(output), "store mount-count image"))
+            return 1;
+
+        std::printf("OK\n");
+
+        return 0;
+    }
 
     if (std::strcmp(mode, "legacy-unlink") == 0) {
         auto legacy = astia::fs::open("/tmp/ext4/legacy.bin", ASTIA_AIO_O_RDONLY);
@@ -1294,6 +1316,57 @@ int main(int argc, char** argv) {
         return 1;
 
     times_handle = {};
+
+    struct time_case {
+        u64 seconds;
+        u32 nanoseconds;
+    };
+
+    const time_case time_cases[] = {
+        {static_cast<u64>(static_cast<i64>(-1)), 111111111},
+        {static_cast<u64>(static_cast<i64>(-2208988800)), 222222222},
+        {2147483648ull, 333333333},
+        {2208988800ull, 444444444},
+        {8589934592ull, 555555555},
+    };
+
+    for (const time_case& value : time_cases) {
+        astia::fs::file_timestamps edge = times;
+
+        edge.atime_sec  = value.seconds;
+        edge.atime_nsec = value.nanoseconds;
+        edge.mtime_sec  = value.seconds;
+        edge.mtime_nsec = value.nanoseconds + 1;
+        edge.ctime_sec  = value.seconds;
+        edge.ctime_nsec = value.nanoseconds + 2;
+
+        const u64 expected = ext4_round_trip_seconds(value.seconds);
+
+        if (!check(astia::fs::touch_path("/tmp/ext4/times", edge, true) == 0,
+                   "touch edge times"))
+            return 1;
+
+        const astia::fs::file_timestamps edge_recorded =
+            astia::fs::node_timestamps("/tmp/ext4/times");
+
+        if (!check(edge_recorded.atime_sec == expected &&
+                       edge_recorded.atime_nsec == edge.atime_nsec &&
+                       edge_recorded.mtime_sec == expected &&
+                       edge_recorded.mtime_nsec == edge.mtime_nsec &&
+                       edge_recorded.ctime_sec == expected &&
+                       edge_recorded.ctime_nsec == edge.ctime_nsec,
+                   "edge times round-trip seconds and nanoseconds"))
+            return 1;
+
+        std::printf("EDGE %llu -> %llu nsec %u OK\n",
+                    static_cast<unsigned long long>(value.seconds),
+                    static_cast<unsigned long long>(expected),
+                    static_cast<unsigned>(value.nanoseconds));
+    }
+
+    if (!check(astia::fs::touch_path("/tmp/ext4/times", times, true) == 0,
+               "restore times"))
+        return 1;
 
     if (!check(astia::fs::unmount_type("/tmp/ext4") == 0, "unmount ext4 again"))
         return 1;

@@ -9,7 +9,9 @@ mkdir -p "${work}"
 
 main_root=$(mktemp -d)
 deep_root=$(mktemp -d)
-trap 'rm -rf "$main_root" "$deep_root"' EXIT
+tea_root=$(mktemp -d)
+unsigned_root=$(mktemp -d)
+trap 'rm -rf "$main_root" "$deep_root" "$tea_root" "$unsigned_root"' EXIT
 
 fail() {
     echo "$*" >&2
@@ -51,11 +53,20 @@ make_names 700 "${work}/deep-names.txt"
 
 populate "$main_root" "${work}/names.txt"
 populate "$deep_root" "${work}/deep-names.txt"
+populate "$tea_root" "${work}/names.txt"
+populate "$unsigned_root" "${work}/names.txt"
+
+printf '\\xc3\\xa9-unsigned\n' >"${work}/unsigned-extra.txt"
+: >"$unsigned_root/big/$(printf '\303\251-unsigned')"
 
 main_image=${work}/indexed.img
 main_output=${work}/indexed-out.img
 deep_image=${work}/deep.img
 deep_output=${work}/deep-out.img
+tea_image=${work}/tea.img
+tea_output=${work}/tea-out.img
+unsigned_image=${work}/unsigned.img
+unsigned_output=${work}/unsigned-out.img
 
 E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 1024 \
     -d "$main_root" "$main_image" 16M
@@ -64,6 +75,17 @@ e2fsck -fn "$main_image"
 E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 1024 \
     -d "$deep_root" "$deep_image" 16M
 e2fsck -fn "$deep_image"
+
+E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 1024 \
+    -d "$tea_root" "$tea_image" 16M
+tune2fs -E hash_alg=tea "$tea_image" >/dev/null
+e2fsck -fn "$tea_image"
+
+E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 1024 \
+    -d "$unsigned_root" "$unsigned_image" 16M
+tune2fs -E hash_alg=tea "$unsigned_image" >/dev/null
+debugfs -w -R 'ssv flags 2' "$unsigned_image" >/dev/null 2>&1
+e2fsck -fn "$unsigned_image"
 
 index_fixture() {
     image=$1
@@ -80,6 +102,8 @@ index_fixture() {
 
 index_fixture "$main_image" "${work}/index.log"
 index_fixture "$deep_image" "${work}/deep-index.log"
+index_fixture "$tea_image" "${work}/tea-index.log"
+index_fixture "$unsigned_image" "${work}/unsigned-index.log"
 
 read_flags() {
     debugfs -R "stat $2" "$1" 2>/dev/null |
@@ -114,6 +138,7 @@ check_fixture() {
     log=$3
     minimum_depth=$4
     minimum_count=$5
+    expected_version=$6
     flags=$(read_flags "$image" "$path")
 
     if [ -z "$flags" ]; then
@@ -128,6 +153,7 @@ check_fixture() {
 
     count=$(htree_field 'Number of entries (count)' "$log")
     depth=$(htree_field 'Indirect levels' "$log")
+    version=$(htree_field 'Hash Version' "$log")
 
     if [ -z "$count" ] || [ "$count" -lt "$minimum_count" ]; then
         fail "${image}:$path has an implausible index count ${count}"
@@ -136,10 +162,16 @@ check_fixture() {
     if [ -z "$depth" ] || [ "$depth" -lt "$minimum_depth" ]; then
         fail "${image}:$path has an implausible index depth ${depth}"
     fi
+
+    if [ "$version" != "$expected_version" ]; then
+        fail "${image}:$path hash version ${version:-missing}, expected ${expected_version}"
+    fi
 }
 
-check_fixture "$main_image" /big "${work}/main-htree.log" 0 2
-check_fixture "$deep_image" /big "${work}/deep-htree.log" 1 1
+check_fixture "$main_image" /big "${work}/main-htree.log" 0 2 1
+check_fixture "$deep_image" /big "${work}/deep-htree.log" 1 1 1
+check_fixture "$tea_image" /big "${work}/tea-htree.log" 0 2 2
+check_fixture "$unsigned_image" /big "${work}/unsigned-htree.log" 0 2 2
 
 launcher=${EXT4_INDEXED_VFS_LAUNCHER:-}
 if [ -z "$launcher" ] && command -v setarch >/dev/null 2>&1; then
@@ -166,15 +198,22 @@ run_tool() {
 
 run_tool "$main_image" "$main_output" "${work}/main-tool.log"
 run_tool "$deep_image" "$deep_output" "${work}/deep-tool.log"
+run_tool "$tea_image" "$tea_output" "${work}/tea-tool.log"
+run_tool "$unsigned_image" "$unsigned_output" "${work}/unsigned-tool.log"
 
 expected_names() {
     names=$1
     file=$2
+    extra=$3
 
     {
         printf '.\n..\n'
         cat "$names"
         printf 'added.txt\nadded2.txt\nknown.txt\n'
+
+        if [ -n "$extra" ]; then
+            cat "$extra"
+        fi
 
         i=0
         while [ "$i" -lt 200 ]; do
@@ -190,6 +229,8 @@ verify_output() {
     label=$3
     minimum_depth=$4
     minimum_count=$5
+    extra=$6
+    expected_version=$7
     status=0
 
     e2fsck -fn "$image" >"${work}/${label}-fsck.log" 2>&1 || status=$?
@@ -207,7 +248,7 @@ verify_output() {
     fi
 
     check_fixture "$image" /other/big "${work}/${label}-htree.log" \
-        "$minimum_depth" "$minimum_count"
+        "$minimum_depth" "$minimum_count" "$expected_version"
 
     if ! debugfs -R 'stat /other/big' "$image" 2>/dev/null | grep -q '^Inode:'; then
         fail "renamed directory /other/big is missing from ${label}"
@@ -220,7 +261,7 @@ verify_output() {
     debugfs -R 'ls -l /other/big' "$image" 2>/dev/null |
         awk '$1 != 0 && NF { print $NF }' | LC_ALL=C sort >"${work}/${label}-actual-names.txt"
 
-    expected_names "$names" "${work}/${label}-expected-names.txt"
+    expected_names "$names" "${work}/${label}-expected-names.txt" "$extra"
 
     if ! cmp -s "${work}/${label}-actual-names.txt" \
         "${work}/${label}-expected-names.txt"; then
@@ -263,7 +304,10 @@ verify_output() {
     done
 }
 
-verify_output "$main_output" "${work}/names.txt" main 0 22
-verify_output "$deep_output" "${work}/deep-names.txt" deep 1 2
+verify_output "$main_output" "${work}/names.txt" main 0 22 "" 1
+verify_output "$deep_output" "${work}/deep-names.txt" deep 1 2 "" 1
+verify_output "$tea_output" "${work}/names.txt" tea 0 22 "" 2
+verify_output "$unsigned_output" "${work}/names.txt" unsigned 0 22 \
+    "${work}/unsigned-extra.txt" 2
 
 printf 'ext4 indexed directory insertion test passed\n'

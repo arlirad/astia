@@ -223,12 +223,21 @@ namespace astia::ext4 {
         }
     } // namespace
 
-    bool directory_hash_supported(const volume& v) {
-        return v.sb().def_hash_version() <= 5;
+    bool directory_hash_supported(u8 version) {
+        return version <= 5;
     }
 
-    u32 directory_hash(const volume& v, const char* name, u32 length) {
-        const u8 version = v.sb().def_hash_version();
+    u8 effective_hash_version(u8 stored_version, u32 flags) {
+        if (stored_version <= 2 &&
+            (flags & superblock_flag_unsigned_hash) != 0)
+            return static_cast<u8>(stored_version + 3);
+
+        return stored_version;
+    }
+
+    u32 directory_hash(const volume& v, const char* name, u32 length,
+                       u8 stored_version, u32 flags) {
+        const u8 version = effective_hash_version(stored_version, flags);
 
         if (name == nullptr || length == 0 || length > 255 || version > 5)
             return 0;

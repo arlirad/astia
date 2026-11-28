@@ -224,7 +224,9 @@ namespace astia::ext4 {
             u32  usable;
             u32  root_limit;
             u32  node_limit;
+            u8   root_hash_version;
             u8   hash_version;
+            u32  hash_flags;
             bool csum;
         };
 
@@ -255,7 +257,7 @@ namespace astia::ext4 {
             g.block_size   = v.block_size();
             g.usable       = usable_bytes(v);
             g.csum         = v.metadata_csum();
-            g.hash_version = v.sb().def_hash_version();
+            g.hash_flags   = v.sb().flags();
 
             const u32 tail = g.csum ? dx_tail_size : 0;
 
@@ -268,7 +270,7 @@ namespace astia::ext4 {
         }
 
         u32 max_index_depth(const volume& v) {
-            return (v.feature_incompat() & incompat_largedir) != 0 ? 2 : 1;
+            return (v.feature_incompat() & incompat_largedir) != 0 ? 3 : 2;
         }
 
         u32 dx_key(const u8* block, u32 count_offset, u32 index) {
@@ -446,7 +448,7 @@ namespace astia::ext4 {
         }
 
         bool read_dx_root(volume& v, const inode_record& dir,
-                          const dx_geometry& g, u8* block,
+                          dx_geometry& g, u8* block,
                           dx_root_header& header) {
             if (g.block_size < 0x40 || !read_index_block(v, dir, 0, block))
                 return false;
@@ -459,9 +461,15 @@ namespace astia::ext4 {
                 return false;
 
             if (load32(block + dx_root_info_offset) != 0 ||
-                block[dx_root_info_offset + 4] != g.hash_version ||
                 block[dx_root_info_offset + 5] != dx_header_size ||
                 block[dx_root_info_offset + 7] != 0)
+                return false;
+
+            g.root_hash_version = block[dx_root_info_offset + 4];
+            g.hash_version =
+                effective_hash_version(g.root_hash_version, g.hash_flags);
+
+            if (g.root_hash_version > 6)
                 return false;
 
             header.depth = block[dx_root_info_offset + 6];
@@ -524,7 +532,7 @@ namespace astia::ext4 {
                               : 0xFFFFFFFEu;
         }
 
-        long dx_probe(volume& v, const inode_record& dir, const dx_geometry& g,
+        long dx_probe(volume& v, const inode_record& dir, dx_geometry& g,
                       const char* name, u8 length, dx_frame* frames,
                       u8& depth, u32& leaf, u32& hash) {
             if (dir.size() == 0 || dir.size() % g.block_size != 0)
@@ -536,7 +544,11 @@ namespace astia::ext4 {
             if (!read_dx_root(v, dir, g, block, header))
                 return -EIO;
 
-            hash = directory_hash(v, name, length);
+            if (!directory_hash_supported(g.hash_version))
+                return -EOPNOTSUPP;
+
+            hash = directory_hash(v, name, length, g.root_hash_version,
+                                  g.hash_flags);
 
             fill_frame(block, dx_root_count_offset, header.count,
                        header.limit, hash, 0, frames[0]);
@@ -603,7 +615,7 @@ namespace astia::ext4 {
                 if (entry.inode != 0) {
                     const u32 hash = directory_hash(
                         v, reinterpret_cast<const char*>(entry.name),
-                        entry.name_len);
+                        entry.name_len, g.root_hash_version, g.hash_flags);
 
                     if (hash < lower || hash > upper)
                         return -EIO;
@@ -705,7 +717,7 @@ namespace astia::ext4 {
 
                 hashes[count]  = directory_hash(
                     v, reinterpret_cast<const char*>(entry.name),
-                    entry.name_len);
+                    entry.name_len, g.root_hash_version, g.hash_flags);
                 offsets[count] = static_cast<u16>(entry.offset);
                 ++count;
             }
@@ -1033,8 +1045,14 @@ namespace astia::ext4 {
             finish_dx_tail(v, dir, fresh, dx_node_count_offset, g.node_limit,
                            fresh_count);
 
-            if (!write_index_block(v, dir, frame.logical, node) ||
-                !v.write_block(new_physical, fresh))
+            if (!v.write_block(new_physical, fresh)) {
+                (void) extent::truncate(v, alloc, dir,
+                                        dir.size() - g.block_size);
+
+                return -EIO;
+            }
+
+            if (!write_index_block(v, dir, frame.logical, node))
                 return -EIO;
 
             up.key   = separator;
@@ -1078,23 +1096,23 @@ namespace astia::ext4 {
 
         long add_indexed(volume& v, space& alloc, inode_record& dir,
                          const char* name, u8 length, u32 inode, u8 type) {
-            if (!directory_hash_supported(v)) {
-#if !defined(ASTIA_HOST_TEST)
-                logs::error("directory hash version %u is unsupported",
-                            static_cast<unsigned>(v.sb().def_hash_version()));
-#endif
-
-                return -EOPNOTSUPP;
-            }
-
-            const dx_geometry g = make_dx_geometry(v);
-            dx_frame          frames[dx_max_frames]{};
-            u8                depth = 0;
-            u32               leaf  = 0;
-            u32               hash  = 0;
+            dx_geometry g = make_dx_geometry(v);
+            dx_frame    frames[dx_max_frames]{};
+            u8          depth = 0;
+            u32         leaf  = 0;
+            u32         hash  = 0;
 
             const long probe =
                 dx_probe(v, dir, g, name, length, frames, depth, leaf, hash);
+
+            if (probe == -EOPNOTSUPP) {
+#if !defined(ASTIA_HOST_TEST)
+                logs::error("directory hash version %u is unsupported",
+                            static_cast<unsigned>(g.hash_version));
+#endif
+
+                return probe;
+            }
 
             if (probe < 0)
                 return probe;
