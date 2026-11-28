@@ -3,6 +3,7 @@
 #include <float.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <math.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -796,16 +797,18 @@ double strtod(const char* nptr, char** endptr) {
     long double value = parse_floating(nptr, endptr, &negative, &nonzero);
     double      result;
 
-    if (value > (long double) DBL_MAX) {
-        errno = ERANGE;
-        value = (long double) DBL_MAX;
+    if (value > (long double) DBL_MAX && nonzero) {
+        errno  = ERANGE;
+        result = HUGE_VAL;
     }
-    else if (floating_underflow(value, nonzero, (long double) DBL_MIN)) {
-        errno = ERANGE;
-        value = 0.0L;
-    }
+    else {
+        if (floating_underflow(value, nonzero, (long double) DBL_MIN)) {
+            errno = ERANGE;
+            value = 0.0L;
+        }
 
-    result = (double) value;
+        result = (double) value;
+    }
 
     return negative ? -result : result;
 }
