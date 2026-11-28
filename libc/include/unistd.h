@@ -30,7 +30,11 @@ char*         ttyname(int fd);
 int           ttyname_r(int fd, char* buffer, size_t buffer_size);
 char*         getlogin(void);
 int           getlogin_r(char* name, unsigned long name_size);
-int           gethostname(char* name, size_t namelen);
+/* Copy the node name into `name` as a NUL-terminated string.  Returns 0
+ * when the complete name fits.  An undersized buffer still receives a
+ * truncated, NUL-terminated name, but returns -1 with errno =
+ * ENAMETOOLONG.  A NULL `name` or zero `namelen` is rejected with EINVAL. */
+int gethostname(char* name, size_t namelen);
 
 /* Create a process from the executable at `path` with the given
  * NULL-terminated argv/envp (a null vector means empty).  Returns the
