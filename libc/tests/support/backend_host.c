@@ -257,7 +257,8 @@ long __astia_fio_stat(const char* path, void* out, uint32_t length) {
                        hs.mtime_nsec,
                        hs.ctime,
                        hs.ctime_nsec,
-                       {0, 0, 0, 0}};
+                       (uint64_t) hs.rdev,
+                       {0, 0, 0}};
 
     return 0;
 }
@@ -287,7 +288,8 @@ long __astia_host_fio_statat(int dirfd, const char* path, void* out, uint32_t le
                        hs.mtime_nsec,
                        hs.ctime,
                        hs.ctime_nsec,
-                       {0, 0, 0, 0}};
+                       (uint64_t) hs.rdev,
+                       {0, 0, 0}};
 
     return 0;
 }
@@ -321,7 +323,8 @@ long __astia_fio_lstat(const char* path, void* out, uint32_t length) {
                        hs.mtime_nsec,
                        hs.ctime,
                        hs.ctime_nsec,
-                       {0, 0, 0, 0}};
+                       (uint64_t) hs.rdev,
+                       {0, 0, 0}};
 
     return 0;
 }
@@ -350,7 +353,8 @@ long __astia_fio_fstat(int fd, void* out, uint32_t length) {
                        hs.mtime_nsec,
                        hs.ctime,
                        hs.ctime_nsec,
-                       {0, 0, 0, 0}};
+                       (uint64_t) hs.rdev,
+                       {0, 0, 0}};
 
     return 0;
 }

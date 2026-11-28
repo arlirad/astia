@@ -146,6 +146,16 @@ int main(void) {
     CHECK(st.st_blksize == 512);
 
     {
+        struct stat zero;
+
+        poison_stat(&zero);
+        CHECK(stat("/dev/zero", &zero) == 0 && S_ISCHR(zero.st_mode));
+        CHECK(st.st_dev != 0 && zero.st_dev != 0);
+        CHECK(st.st_rdev != 0 && zero.st_rdev != 0);
+        CHECK(st.st_rdev != zero.st_rdev);
+    }
+
+    {
         char target[16] = {0};
 
         CHECK(readlink(link, target, sizeof target) == 4 && strcmp(target, "file") == 0);
@@ -177,13 +187,18 @@ int main(void) {
         struct utimbuf  converted         = {6000, 7000};
 
         CHECK(utimensat(AT_FDCWD, file, explicit_times, 0) == 0);
-        CHECK(stat(file, &st) == 0 && st.st_atime == 1000 && st.st_mtime == 2000);
+        CHECK(stat(file, &st) == 0);
+        CHECK(st.st_atim.tv_sec == 1000 && st.st_atim.tv_nsec == 111);
+        CHECK(st.st_mtim.tv_sec == 2000 && st.st_mtim.tv_nsec == 222);
+        CHECK(st.st_atime == st.st_atim.tv_sec && st.st_mtime == st.st_mtim.tv_sec &&
+              st.st_ctime == st.st_ctim.tv_sec);
 
         CHECK(utimensat(AT_FDCWD, file, omit_both, 0) == 0);
         CHECK(stat(file, &st) == 0 && st.st_atime == 1000 && st.st_mtime == 2000);
 
         CHECK(utimensat(AT_FDCWD, file, omit_atime, 0) == 0);
         CHECK(stat(file, &st) == 0 && st.st_atime == 1000 && st.st_mtime == 3000);
+        CHECK(st.st_mtim.tv_nsec == 333);
 
         CHECK(utimensat(AT_FDCWD, file, now_times, 0) == 0);
         CHECK(stat(file, &st) == 0 && st.st_atime > 1000 && st.st_mtime > 1000);
@@ -211,10 +226,11 @@ int main(void) {
     }
 
     {
-        struct timespec link_times[2] = {{8000, 0}, {9000, 0}};
+        struct timespec link_times[2] = {{8000, 444}, {9000, 555}};
 
         CHECK(utimensat(AT_FDCWD, link, link_times, AT_SYMLINK_NOFOLLOW) == 0);
         CHECK(lstat(link, &st) == 0 && st.st_atime == 8000 && st.st_mtime == 9000);
+        CHECK(st.st_atim.tv_nsec == 444 && st.st_mtim.tv_nsec == 555);
         CHECK(stat(file, &st) == 0 && st.st_mtime == 7000);
     }
 

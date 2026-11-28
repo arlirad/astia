@@ -20,19 +20,22 @@ static int finish(const astia_stat* value, struct stat* result) {
 
     *result = (struct stat){0};
 
-    result->st_dev     = value->dev;
-    result->st_ino     = value->ino;
+    result->st_dev     = (unsigned long) value->dev;
+    result->st_ino     = (unsigned long) value->ino;
     result->st_mode    = (mode_t) value->mode;
-    result->st_nlink   = value->nlink;
+    result->st_nlink   = (unsigned long) value->nlink;
     result->st_uid     = value->uid;
     result->st_gid     = value->gid;
-    result->st_rdev    = 0;
+    result->st_rdev    = (unsigned long) value->rdev;
     result->st_size    = (off_t) value->size;
     result->st_blksize = 512;
     result->st_blocks  = (long) value->blocks;
-    result->st_atime   = (time_t) value->atime_sec;
-    result->st_mtime   = (time_t) value->mtime_sec;
-    result->st_ctime   = (time_t) value->ctime_sec;
+    result->st_atim =
+        (struct timespec){(time_t) value->atime_sec, (long) value->atime_nsec};
+    result->st_mtim =
+        (struct timespec){(time_t) value->mtime_sec, (long) value->mtime_nsec};
+    result->st_ctim =
+        (struct timespec){(time_t) value->ctime_sec, (long) value->ctime_nsec};
 
     return 0;
 }
