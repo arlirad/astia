@@ -28,6 +28,10 @@ namespace astia::ext4 {
         constexpr u8  dx_max_frames        = 4;
         constexpr u32 dx_max_map_entries   = 512;
 
+#if defined(ASTIA_EXT4_TEST_HOOKS)
+        u64 indexed_lookup_hits = 0;
+#endif
+
         u32 round_up4(u32 value) {
             return (value + 3) & ~u32{3};
         }
@@ -675,6 +679,10 @@ namespace astia::ext4 {
             inode = state.inode;
             type  = state.type;
 
+#if defined(ASTIA_EXT4_TEST_HOOKS)
+            ++indexed_lookup_hits;
+#endif
+
             return true;
         }
 
@@ -1138,12 +1146,8 @@ namespace astia::ext4 {
             finish_dx_tail(v, dir, fresh, dx_node_count_offset, g.node_limit,
                            fresh_count);
 
-            if (!v.write_block(new_physical, fresh)) {
-                (void) extent::truncate(v, alloc, dir,
-                                        dir.size() - g.block_size);
-
+            if (!v.write_block(new_physical, fresh))
                 return -EIO;
-            }
 
             if (!write_index_block(v, dir, frame.logical, node))
                 return -EIO;
@@ -1154,35 +1158,95 @@ namespace astia::ext4 {
             return 0;
         }
 
+        bool discard_split_blocks(volume& v, space& alloc, inode_record& dir,
+                                  u64 original_size) {
+            if (dir.size() <= original_size)
+                return true;
+
+            if (!extent::truncate(v, alloc, dir, original_size)) {
+                v.mark_failed();
+
+                return false;
+            }
+
+            return true;
+        }
+
         long insert_dx_key(volume& v, space& alloc, inode_record& dir,
                            const dx_geometry& g, const dx_frame* frames,
-                           u8 depth, dx_split split) {
+                           u8 depth, dx_split split, u64 original_size) {
+            bool may_reclaim = true;
+
             for (i32 level = depth; level >= 0; --level) {
                 const dx_frame& frame = frames[level];
 
                 if (frame.count < frame.limit) {
-                    return insert_index_entry(v, dir, frame, level == 0,
-                                              frame.index + 1, split);
+                    const long rc = insert_index_entry(
+                        v, dir, frame, level == 0, frame.index + 1, split);
+
+                    if (rc < 0) {
+                        if (may_reclaim)
+                            (void) discard_split_blocks(v, alloc, dir,
+                                                        original_size);
+
+                        v.mark_failed();
+
+                        return rc;
+                    }
+
+                    return 0;
                 }
 
                 if (level == 0) {
-                    if (depth >= max_index_depth(v))
-                        return -ENOSPC;
+                    if (depth >= max_index_depth(v)) {
+                        if (may_reclaim)
+                            (void) discard_split_blocks(v, alloc, dir,
+                                                        original_size);
 
-                    return grow_root(v, alloc, dir, g, frame, depth,
-                                     frame.index + 1, split);
+                        v.mark_failed();
+
+                        return -ENOSPC;
+                    }
+
+                    const long rc = grow_root(v, alloc, dir, g, frame, depth,
+                                              frame.index + 1, split);
+
+                    if (rc < 0) {
+                        if (may_reclaim)
+                            (void) discard_split_blocks(v, alloc, dir,
+                                                        original_size);
+
+                        v.mark_failed();
+
+                        return rc;
+                    }
+
+                    return 0;
                 }
 
                 dx_split up{};
 
-                const long rc =
-                    split_dx_node(v, alloc, dir, g, frame, split, up);
+                const long rc = split_dx_node(v, alloc, dir, g, frame, split,
+                                              up);
 
-                if (rc < 0)
+                if (rc < 0) {
+                    if (may_reclaim)
+                        (void) discard_split_blocks(v, alloc, dir,
+                                                    original_size);
+
+                    v.mark_failed();
+
                     return rc;
+                }
 
-                split = up;
+                may_reclaim = false;
+                split       = up;
             }
+
+            if (may_reclaim)
+                (void) discard_split_blocks(v, alloc, dir, original_size);
+
+            v.mark_failed();
 
             return -EIO;
         }
@@ -1219,13 +1283,22 @@ namespace astia::ext4 {
 
             dx_split split{};
 
+            const u64 original_size = dir.size();
+
             const long rc = split_dx_leaf(v, alloc, dir, g, leaf, hash, name,
                                           length, inode, type, split);
 
-            if (rc < 0)
-                return rc;
+            if (rc < 0) {
+                if (dir.size() > original_size) {
+                    (void) discard_split_blocks(v, alloc, dir, original_size);
+                    v.mark_failed();
+                }
 
-            return insert_dx_key(v, alloc, dir, g, frames, depth, split);
+                return rc;
+            }
+
+            return insert_dx_key(v, alloc, dir, g, frames, depth, split,
+                                 original_size);
         }
 
         long add_linear(volume& v, space& alloc, inode_record& dir,
@@ -1813,4 +1886,14 @@ namespace astia::ext4 {
 
         return 0;
     }
+
+#if defined(ASTIA_EXT4_TEST_HOOKS)
+    u64 directory_test_indexed_hits() {
+        return indexed_lookup_hits;
+    }
+
+    void directory_test_reset_indexed_hits() {
+        indexed_lookup_hits = 0;
+    }
+#endif
 } // namespace astia::ext4

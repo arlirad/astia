@@ -33,4 +33,9 @@ namespace astia::ext4 {
         static void finish_block(volume& v, const inode_record& dir, u8* block);
         static bool set_parent(volume& v, inode_record& dir, u32 parent);
     };
+
+#if defined(ASTIA_EXT4_TEST_HOOKS)
+    u64  directory_test_indexed_hits();
+    void directory_test_reset_indexed_hits();
+#endif
 } // namespace astia::ext4

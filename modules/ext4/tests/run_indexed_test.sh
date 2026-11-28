@@ -237,6 +237,20 @@ run_tool() {
     if ! grep -qx 'OK' "$log"; then
         fail "ext4 indexed-directory VFS tool did not report OK for ${image}"
     fi
+
+    if [ "$mode" = indexed ] && [ -n "$samples" ]; then
+        hits=$(sed -n 's/^INDEXED_HITS *//p' "$log" | tail -n 1)
+
+        case "$hits" in
+        '' | *[!0-9]*)
+            fail "ext4 indexed-directory VFS tool reported no INDEXED_HITS for ${image}"
+            ;;
+        esac
+
+        if [ "$hits" -eq 0 ]; then
+            fail "ext4 indexed-directory lookups never used the HTree for ${image}"
+        fi
+    fi
 }
 
 sample_names "$main_image" "${work}/main-samples.txt"

@@ -399,6 +399,12 @@ namespace astia::ext4 {
             return _failed;
         }
 
+        /// Fail-stop the mount after an unrecoverable write-path failure.
+        /// Reads stay available; every later write and sync is refused.
+        void mark_failed() {
+            _failed = true;
+        }
+
         bool dirty() const {
             return _dirty;
         }

@@ -1358,7 +1358,8 @@ target_include_directories(astia_ext4_rw_vfs_test PRIVATE
         ${CMAKE_SOURCE_DIR}/modules/ext4)
 target_compile_options(astia_ext4_rw_vfs_test PRIVATE
         -fno-threadsafe-statics -fno-rtti -fno-pie)
-target_compile_definitions(astia_ext4_rw_vfs_test PRIVATE ASTIA_HOST_TEST=1)
+target_compile_definitions(astia_ext4_rw_vfs_test PRIVATE ASTIA_HOST_TEST=1
+        ASTIA_EXT4_TEST_HOOKS=1)
 target_link_options(astia_ext4_rw_vfs_test PRIVATE
         "-Wl,-no-pie"
         "-Wl,--defsym=__kernel_start=0x08000000"

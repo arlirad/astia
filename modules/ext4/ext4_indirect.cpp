@@ -136,9 +136,13 @@ namespace astia::ext4 {
             }
 
             u8 data[sector_size_max]{};
+            u8 original[sector_size_max]{};
 
             if (!v.read_block(block, data))
                 return false;
+
+            for (u32 i = 0; i < v.block_size(); ++i)
+                original[i] = data[i];
 
             bool retained = false;
             bool changed  = false;
@@ -150,23 +154,12 @@ namespace astia::ext4 {
                 if (child == 0)
                     continue;
 
-                if (!representable(child))
+                if (!representable(child) || child >= v.blocks_count())
                     return false;
 
                 const u64 child_base = base + index * span;
 
                 if (child_base >= keep) {
-                    if (level == 1) {
-                        if (!alloc.free_block(child))
-                            return false;
-
-                        freed += sectors_per_block;
-                    }
-                    else if (!free_tree(v, alloc, child, level - 1, freed,
-                                        sectors_per_block)) {
-                        return false;
-                    }
-
                     store32(entry, 0);
                     changed = true;
 
@@ -194,18 +187,39 @@ namespace astia::ext4 {
                 }
             }
 
-            if (!retained) {
-                if (!alloc.free_block(block))
+            if (changed) {
+                if (!v.write_block(block, data)) {
+                    v.mark_failed();
+
                     return false;
+                }
 
-                freed += sectors_per_block;
-                empty = true;
+                for (u32 index = 0; index < pointers; ++index) {
+                    const u64 child = load32(original + index * 4);
 
-                return true;
+                    if (child == 0 || load32(data + index * 4) != 0)
+                        continue;
+
+                    if (level == 1) {
+                        if (!alloc.free_block(child)) {
+                            v.mark_failed();
+
+                            return false;
+                        }
+
+                        freed += sectors_per_block;
+                    }
+                    else if (!free_tree(v, alloc, child, level - 1, freed,
+                                        sectors_per_block)) {
+                        v.mark_failed();
+
+                        return false;
+                    }
+                }
             }
 
-            if (changed && !v.write_block(block, data))
-                return false;
+            if (!retained)
+                empty = true;
 
             return true;
         }
@@ -431,6 +445,9 @@ namespace astia::ext4 {
             }
         }
 
+        bool published_data = false;
+        bool published[max_levels]{};
+
         if (ok) {
             for (i32 depth = static_cast<i32>(level) - 1; depth >= 0; --depth) {
                 if (!dirty[depth])
@@ -441,30 +458,55 @@ namespace astia::ext4 {
 
                     break;
                 }
+
+                if (depth == static_cast<i32>(level) - 1) {
+                    if (data_block != 0)
+                        published_data = true;
+                }
+                else {
+                    published[depth + 1] = true;
+                }
             }
         }
 
         if (!ok) {
-            const auto release = [&](u64 block) {
+            const u64 count = node.blocks();
+            u64       rollback = 0;
+            bool      leaked   = false;
+
+            const auto release = [&](u64 block, bool is_published) {
                 if (block == 0)
                     return;
 
-                (void) alloc.free_block(block);
+                if (is_published) {
+                    leaked = true;
 
-                const u64 count = node.blocks();
+                    return;
+                }
 
-                node.set_blocks(count > sectors ? count - sectors : 0);
+                if (!alloc.free_block(block)) {
+                    leaked = true;
+
+                    return;
+                }
+
+                rollback += sectors;
             };
 
-            release(data_block);
+            release(data_block, published_data);
 
             for (u32 depth = 0; depth < level; ++depth) {
                 if (fresh[depth])
-                    release(numbers[depth]);
+                    release(numbers[depth], published[depth]);
             }
 
-            if (fresh[0])
+            node.set_blocks(count > rollback ? count - rollback : 0);
+
+            if (fresh[0] && !published[0])
                 store32(area + (direct_blocks + level - 1) * 4, 0);
+
+            if (leaked)
+                v.mark_failed();
 
             physical = 0;
 
@@ -496,6 +538,13 @@ namespace astia::ext4 {
         u8*       area = node.block_area();
         u64       freed = 0;
 
+        u64 direct_drop[direct_blocks]{};
+        u32 direct_drop_count = 0;
+        u64 root_drop[max_levels]{};
+        u32 root_drop_level[max_levels]{};
+        u32 root_drop_count = 0;
+        bool inode_changed = false;
+
         if (node.blocks() != 0) {
             for (u32 index = 0; index < direct_blocks; ++index) {
                 const u64 block = load32(area + index * 4);
@@ -503,11 +552,16 @@ namespace astia::ext4 {
                 if (block == 0 || static_cast<u64>(index) < keep)
                     continue;
 
-                if (!alloc.free_block(block))
+                if (!representable(block) || block >= v.blocks_count()) {
+                    v.mark_failed();
+
                     return false;
+                }
 
                 store32(area + index * 4, 0);
-                freed += sectors;
+                inode_changed = true;
+
+                direct_drop[direct_drop_count++] = block;
             }
 
             u64 base = direct_blocks;
@@ -518,21 +572,29 @@ namespace astia::ext4 {
                     load32(area + (direct_blocks + level - 1) * 4);
 
                 if (block != 0) {
+                    if (!representable(block) || block >= v.blocks_count()) {
+                        v.mark_failed();
+
+                        return false;
+                    }
+
                     bool empty = false;
 
                     if (keep <= base) {
-                        if (!free_tree(v, alloc, block, level, freed, sectors))
-                            return false;
-
-                        empty = true;
+                        store32(area + (direct_blocks + level - 1) * 4, 0);
+                        inode_changed = true;
+                        empty         = true;
                     }
                     else if (!prune_node(v, alloc, block, level, base, keep,
                                          freed, sectors, empty)) {
                         return false;
                     }
 
-                    if (empty)
-                        store32(area + (direct_blocks + level - 1) * 4, 0);
+                    if (empty) {
+                        root_drop[root_drop_count]       = block;
+                        root_drop_level[root_drop_count] = level;
+                        ++root_drop_count;
+                    }
                 }
 
                 base += span;
@@ -542,10 +604,34 @@ namespace astia::ext4 {
                 else
                     span *= pointers;
             }
-
-            node.set_blocks(node.blocks() > freed ? node.blocks() - freed : 0);
         }
 
+        if (inode_changed && !v.write_inode(node)) {
+            v.mark_failed();
+
+            return false;
+        }
+
+        for (u32 index = 0; index < direct_drop_count; ++index) {
+            if (!alloc.free_block(direct_drop[index])) {
+                v.mark_failed();
+
+                return false;
+            }
+
+            freed += sectors;
+        }
+
+        for (u32 index = 0; index < root_drop_count; ++index) {
+            if (!free_tree(v, alloc, root_drop[index], root_drop_level[index],
+                           freed, sectors)) {
+                v.mark_failed();
+
+                return false;
+            }
+        }
+
+        node.set_blocks(node.blocks() > freed ? node.blocks() - freed : 0);
         node.set_size(new_size);
 
         return true;

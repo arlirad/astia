@@ -1191,6 +1191,10 @@ int main(int argc, char** argv) {
             if (!check(samples != nullptr, "open indexed sample list"))
                 return 1;
 
+#if defined(ASTIA_EXT4_TEST_HOOKS)
+            astia::ext4::directory_test_reset_indexed_hits();
+#endif
+
             char sample[256];
 
             while (std::fgets(sample, sizeof sample, samples) != nullptr) {
@@ -1226,6 +1230,17 @@ int main(int argc, char** argv) {
 
             if (!check(sample_count >= 2, "indexed samples span leaves"))
                 return 1;
+
+#if defined(ASTIA_EXT4_TEST_HOOKS)
+            const u64 indexed_hits = astia::ext4::directory_test_indexed_hits();
+
+            std::printf("INDEXED_HITS %llu\n",
+                        static_cast<unsigned long long>(indexed_hits));
+
+            if (!check(indexed_hits > 0,
+                       "indexed samples used the HTree lookup"))
+                return 1;
+#endif
         }
 
         auto missing = astia::fs::open("/tmp/ext4/other/big/does-not-exist",

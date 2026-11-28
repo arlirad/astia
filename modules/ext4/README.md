@@ -74,6 +74,14 @@ through `volume::write_block`; it is writable but has the weaker crash
 semantics of ext2 (no ordered transaction to replay, so an interrupted
 metadata update can require `e2fsck`).
 
+Device write failures are fail-stop. `volume` records a failed source write
+and refuses every later `write_block`/`write_bytes`/`write_home_block`,
+`commit()` and `sync()` with `-EIO` while reads continue. A journaled volume
+keeps the transaction staged, so the operation aborts or a later mount replays
+it; an ext2 image has no journal rollback, so an interrupted update is left for
+`e2fsck`, exactly as ext2 itself does, and the mount stops writing immediately
+to bound the damage.
+
 Before a read-write mount is usable, `initialize()` processes the old-style
 orphan list (`s_last_orphan`, which overloads `i_dtime` as the next inode
 number) and, when `RO_COMPAT_ORPHAN_PRESENT` is set, the orphan file
@@ -129,7 +137,13 @@ table of 64 open inodes; opening another inode when it is full fails.
   the index being perfect. Enumeration (`iterate`) remains a linear scan, and
   `remove` keeps its linear scan because it needs the entry's block for the
   record merge. Root growth is implemented but no fixture forces it (that needs
-  more than 123 interior nodes at 1 KiB blocks).
+  more than 123 interior nodes at 1 KiB blocks). A split writes the new
+  leaf/node, then the parent index; a failure before the parent update frees
+  the newly allocated block and fails stop, while a failure after a parent
+  update never frees and also fails stop. A non-journaled image can therefore
+  be left with duplicate or partially split entries for `e2fsck`; the mount
+  never silently continues after a mid-split write failure. Journaled volumes
+  stage the sequence and apply it atomically.
 - No xattrs, ACLs, or encryption. Inline data (`INCOMPAT_INLINE_DATA`) is
   read-only: a regular file keeps the first 60 bytes in `i_block` and the rest
   in the inode-body `system.data` extended attribute, while an inline directory
@@ -145,10 +159,17 @@ table of 64 open inodes; opening another inode when it is full fails.
   Indirect allocation is limited to 32-bit block pointers, so such inodes
   cannot address blocks above 2^32. Images without the extents feature
   (ext2/ext3) mount read-write when `filetype` is present; ext3 uses its
-  journal, ext2 uses direct metadata writes.
+  journal, ext2 uses direct metadata writes. Allocation tracks whether a new
+  block's pointer reached a pointer block or the inode before a later write
+  failed: before publication the block is freed and `i_blocks` is rolled
+  back, after publication the mount fails stop and the block is left
+  allocated for `e2fsck`. Truncate clears and writes the parent pointer (or
+  the inode) before freeing children, so a failed parent write can never
+  leave a reachable pointer to a freed block.
 - Bigalloc images mount read-only. `RO_COMPAT_BIGALLOC` is accepted and the
   cluster geometry is validated: `s_log_cluster_size` is at least
-  `s_log_block_size` with a ratio of at most 2^16, and
+  `s_log_block_size` with a ratio of at most 2^16,
+  `s_blocks_per_group` is an exact multiple of that ratio, and
   `s_clusters_per_group == s_blocks_per_group / ratio`. `cluster_ratio()`
   exposes that ratio. The on-disk extent tree remains in block units (the
   cluster-unit extent proposal never landed in ext4 or e2fsprogs), so reads

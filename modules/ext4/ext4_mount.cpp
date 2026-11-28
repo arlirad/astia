@@ -1097,6 +1097,7 @@ namespace astia::ext4 {
 
             if (!extent::map_or_alloc(_volume, _space, node, logical, physical)) {
                 error = -ENOSPC;
+                (void) reload_inode(node);
 
                 break;
             }
@@ -1104,6 +1105,7 @@ namespace astia::ext4 {
             if (within == 0 && amount == block_size) {
                 if (!_volume.write_data_block(physical, input)) {
                     error = -EIO;
+                    (void) reload_inode(node);
 
                     break;
                 }
@@ -1112,6 +1114,7 @@ namespace astia::ext4 {
                 if (present) {
                     if (!_volume.read_block(physical, scratch)) {
                         error = -EIO;
+                        (void) reload_inode(node);
 
                         break;
                     }
@@ -1128,6 +1131,7 @@ namespace astia::ext4 {
 
                 if (!_volume.write_data_block(physical, scratch)) {
                     error = -EIO;
+                    (void) reload_inode(node);
 
                     break;
                 }
@@ -1149,8 +1153,11 @@ namespace astia::ext4 {
 
         stamp_now(node, false, true, true);
 
-        if (!_volume.write_inode(node))
+        if (!_volume.write_inode(node)) {
+            (void) reload_inode(node);
+
             return -EIO;
+        }
 
         return static_cast<long>(written);
     }
@@ -1352,18 +1359,23 @@ namespace astia::ext4 {
         // Short writes are not returned for this path; callers see an error.
         if (error != 0) {
             (void) _volume.abort_transaction();
+            (void) refresh_inode(node);
 
             co_return static_cast<i64>(error);
         }
 
         if (canceled && written == 0) {
             (void) _volume.abort_transaction();
+            (void) refresh_inode(node);
 
             co_return static_cast<i64>(-ECANCELED);
         }
 
-        if (written == 0)
+        if (written == 0) {
+            (void) refresh_inode(node);
+
             co_return static_cast<i64>(-EIO);
+        }
 
         bool persisted = true;
 
@@ -1387,8 +1399,11 @@ namespace astia::ext4 {
             }
         }
 
-        if (!persisted)
+        if (!persisted) {
+            (void) refresh_inode(node);
+
             co_return static_cast<i64>(-EIO);
+        }
 
         co_return static_cast<i64>(written);
     }
@@ -1412,14 +1427,20 @@ namespace astia::ext4 {
         if (node.is_inline())
             return -EOPNOTSUPP;
 
-        if (!extent::truncate(_volume, _space, node, size))
+        if (!extent::truncate(_volume, _space, node, size)) {
+            (void) reload_inode(node);
+
             return -EIO;
+        }
 
         node.set_size(size);
         stamp_now(node, false, true, true);
 
-        if (!_volume.write_inode(node))
+        if (!_volume.write_inode(node)) {
+            (void) reload_inode(node);
+
             return -EIO;
+        }
 
         return 0;
     }
@@ -1429,6 +1450,13 @@ namespace astia::ext4 {
             return false;
 
         core::spinlock_guard guard(_lock);
+
+        return reload_inode(node);
+    }
+
+    bool mount::reload_inode(inode_record& node) {
+        if (node.number == 0)
+            return false;
 
         return _volume.read_inode(node.number, node);
     }
@@ -1553,13 +1581,23 @@ namespace astia::ext4 {
                            u64 offset) {
         core::spinlock_guard guard(_lock);
 
-        return finish(do_write_file(node, buffer, length, offset));
+        const long result = finish(do_write_file(node, buffer, length, offset));
+
+        if (result < 0)
+            (void) reload_inode(node);
+
+        return result;
     }
 
     long mount::truncate_file(inode_record& node, u64 size) {
         core::spinlock_guard guard(_lock);
 
-        return finish(do_truncate_file(node, size));
+        const long result = finish(do_truncate_file(node, size));
+
+        if (result < 0)
+            (void) reload_inode(node);
+
+        return result;
     }
 
     long mount::do_chmod_node(inode_record& node,

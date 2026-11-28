@@ -62,13 +62,25 @@ indirect trees) are fully writable too: allocation grows a direct pointer or a
 single/double/triple tree by allocating zeroed pointer blocks and data blocks
 from the group bitmaps, and truncate frees data blocks at and beyond the new
 size, reclaims pointer blocks whose entries all become zero, and decrements
-`i_blocks` for every freed block. A filesystem without the extents feature
+`i_blocks` for every freed block. An allocation records whether the new
+block's pointer has been written to a pointer block or the inode before a
+later write fails: an unpublished block is freed and `i_blocks` rolled back,
+while a published block is never freed and the mount fails stop for `e2fsck`.
+Truncate clears and writes the parent pointer (or the inode itself) before it
+frees any child, so a failed parent write cannot leave a reachable pointer to
+a freed block. A filesystem without the extents feature
 (ext2/ext3) mounts read-write when `filetype` is present; ext3 replays and
 attaches its journal, ext2 has no journal and writes metadata directly with the
-weaker crash semantics that implies. Bigalloc filesystems accept
+weaker crash semantics that implies. A device write failure is fail-stop: the
+volume records it and refuses all later writes, commits and syncs with `-EIO`
+while reads continue. A journaled transaction is then aborted or replayed on
+the next mount; an ext2 image has no rollback path, so an interrupted update is
+left for `e2fsck`, exactly as ext2 itself leaves it, and the mount stops
+writing immediately to bound the damage. Bigalloc filesystems accept
 `RO_COMPAT_BIGALLOC` and mount read-only after the journal is replayed when the
 device is writable; `s_log_cluster_size` must not be smaller than
-`s_log_block_size`, the cluster ratio must not exceed 2^16, and
+`s_log_block_size`, the cluster ratio must not exceed 2^16,
+`s_blocks_per_group` must be an exact multiple of that ratio, and
 `s_clusters_per_group` must equal `s_blocks_per_group / ratio`. The extent tree
 is still block-unit on disk (cluster-unit extents never landed in ext4), so the
 block mapper serves file, directory and journal reads unchanged; allocation,
@@ -188,9 +200,15 @@ binary search, and inserts into the selected leaf. A full leaf is split by
 hash, the upper half moved to a freshly allocated block, and
 `{first_hash_of_new_block, new_block}` inserted in the parent; a full interior
 node splits the same way and propagates upward, and a full root grows one level
-by moving its entries into a new `dx_node`. Each rewritten index block gets a
-recomputed 8-byte `dx_tail` checksum over the inode number, generation, the
-used entries, and the zeroed tail; leaf blocks keep the 12-byte dirent tail.
+by moving its entries into a new `dx_node`. A split writes the new leaf/node,
+then updates the parent index. A failure before the parent update frees the
+new block through the allocator and fails stop; a failure after it never frees
+and also fails stop, so a non-journaled image may hold duplicate or partially
+split entries for fsck and is never silently reused. Journaled volumes stage
+the sequence and apply it atomically. Each rewritten
+index block gets a recomputed 8-byte `dx_tail` checksum over the inode number,
+generation, the used entries, and the zeroed tail; leaf blocks keep the 12-byte
+dirent tail.
 Unsupported hash versions (SipHash, which needs the fscrypt directory key) and
 unsatisfiable structural invariants return a negative errno so the transaction
 aborts instead of writing a partially updated tree. Name lookup reuses that

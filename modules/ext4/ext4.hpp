@@ -177,6 +177,7 @@ namespace astia::ext4 {
         long do_chown_node(inode_record& node, uid_t uid, gid_t gid);
         long do_touch_node(inode_record& node, const fs::file_timestamps& times);
         bool refresh_inode(inode_record& node);
+        bool reload_inode(inode_record& node);
         u64  inode_size(u32 number) const;
 
         static constexpr u32 open_reference_capacity = 64;

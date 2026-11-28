@@ -1334,6 +1334,7 @@ namespace astia::ext4 {
             const u32 clusters_per_group = _sb.clusters_per_group();
 
             if (clusters_per_group == 0 ||
+                _sb.blocks_per_group() % ratio != 0 ||
                 clusters_per_group != _sb.blocks_per_group() / ratio)
                 return false;
         }
@@ -1768,8 +1769,11 @@ namespace astia::ext4 {
                                                  static_cast<u32>(amount), position,
                                                  token);
 
-                if (!result || result.value != static_cast<i64>(amount))
+                if (!result || result.value != static_cast<i64>(amount)) {
+                    _failed = true;
+
                     co_return false;
+                }
             }
             else {
                 u64 sector_end = 0;
@@ -1780,16 +1784,22 @@ namespace astia::ext4 {
                 u8 scratch[4096];
 
                 if (!co_await read_sector_async(aligned, _io.sector_size, scratch,
-                                                token))
+                                                token)) {
+                    _failed = true;
+
                     co_return false;
+                }
 
                 copy_bytes(scratch + within, input, amount);
 
                 auto result = co_await _io.write(_io.context, scratch,
                                                  _io.sector_size, aligned, token);
 
-                if (!result || result.value != static_cast<i64>(_io.sector_size))
+                if (!result || result.value != static_cast<i64>(_io.sector_size)) {
+                    _failed = true;
+
                     co_return false;
+                }
             }
 
             input += amount;
@@ -1845,8 +1855,11 @@ namespace astia::ext4 {
         if (mul_overflow(block, block_size(), offset))
             return false;
 
-        if (!write_direct_bytes(offset, input, block_size()))
+        if (!write_direct_bytes(offset, input, block_size())) {
+            _failed = true;
+
             return false;
+        }
 
         count_written_block();
 
