@@ -34,6 +34,16 @@ def png_bytes(width, height, idat=b"", extra_chunks=(), interlace=0):
     return PNG_SIGNATURE + b"".join(chunks)
 
 
+def ihdr_payload(width=1, height=1, color_type=6, interlace=0):
+    return struct.pack(">IIBBBBB", width, height, 8, color_type, 0, 0, interlace)
+
+
+def assemble_png(chunks):
+    return PNG_SIGNATURE + b"".join(
+        pack_chunk(chunk_type, payload) for chunk_type, payload in chunks
+    )
+
+
 class PngDecodeLimitTest(unittest.TestCase):
     def test_small_valid_png_decodes(self):
         rows = (bytes(range(12)), bytes(range(12, 24)))
@@ -201,6 +211,129 @@ class PngDecodeLimitTest(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "non-interlaced"):
             decode_rgba(data)
+
+
+class PngChunkOrderTest(unittest.TestCase):
+    def test_nonconsecutive_idat_chunks_are_rejected(self):
+        compressed = zlib.compress(b"\x00" * 5)
+        data = assemble_png(
+            [
+                (b"IHDR", ihdr_payload()),
+                (b"IDAT", compressed[:3]),
+                (b"tEXt", b"Comment\x00hello"),
+                (b"IDAT", compressed[3:]),
+                (b"IEND", b""),
+            ]
+        )
+
+        with self.assertRaisesRegex(ValueError, "nonconsecutive PNG IDAT"):
+            read_png_info(data)
+        with self.assertRaisesRegex(ValueError, "nonconsecutive PNG IDAT"):
+            decode_rgba(data)
+
+    def test_consecutive_idat_chunks_are_accepted(self):
+        compressed = zlib.compress(b"\x00" * 5)
+        data = assemble_png(
+            [
+                (b"IHDR", ihdr_payload()),
+                (b"IDAT", compressed[:3]),
+                (b"IDAT", compressed[3:]),
+                (b"IEND", b""),
+            ]
+        )
+
+        self.assertEqual(decode_rgba(data), b"\x00\x00\x00\x00")
+
+    def test_ihdr_must_be_the_first_chunk(self):
+        data = assemble_png(
+            [
+                (b"tEXt", b"Comment\x00hello"),
+                (b"IHDR", ihdr_payload()),
+                (b"IDAT", zlib.compress(b"\x00" * 5)),
+                (b"IEND", b""),
+            ]
+        )
+
+        with self.assertRaisesRegex(ValueError, "start with a valid IHDR"):
+            read_png_info(data)
+
+    def test_duplicate_ihdr_chunk_is_rejected(self):
+        data = assemble_png(
+            [
+                (b"IHDR", ihdr_payload()),
+                (b"IHDR", ihdr_payload()),
+                (b"IDAT", zlib.compress(b"\x00" * 5)),
+                (b"IEND", b""),
+            ]
+        )
+
+        with self.assertRaisesRegex(ValueError, "duplicate PNG IHDR"):
+            read_png_info(data)
+
+    def test_missing_iend_chunk_is_rejected(self):
+        data = assemble_png(
+            [
+                (b"IHDR", ihdr_payload()),
+                (b"IDAT", zlib.compress(b"\x00" * 5)),
+            ]
+        )
+
+        with self.assertRaisesRegex(ValueError, "no IEND"):
+            read_png_info(data)
+        with self.assertRaisesRegex(ValueError, "no IEND"):
+            decode_rgba(data)
+
+    def test_chunk_after_iend_is_rejected(self):
+        data = assemble_png(
+            [
+                (b"IHDR", ihdr_payload()),
+                (b"IDAT", zlib.compress(b"\x00" * 5)),
+                (b"IEND", b""),
+                (b"tEXt", b"Comment\x00hello"),
+            ]
+        )
+
+        with self.assertRaisesRegex(ValueError, "after IEND"):
+            read_png_info(data)
+        with self.assertRaisesRegex(ValueError, "after IEND"):
+            decode_rgba(data)
+
+    def test_plte_after_idat_is_rejected(self):
+        data = assemble_png(
+            [
+                (b"IHDR", ihdr_payload(color_type=2)),
+                (b"IDAT", zlib.compress(b"\x00" * 5)),
+                (b"PLTE", b"\x00\x00\x00"),
+                (b"IEND", b""),
+            ]
+        )
+
+        with self.assertRaisesRegex(ValueError, "PLTE chunk must precede IDAT"):
+            read_png_info(data)
+
+    def test_indexed_image_requires_plte(self):
+        data = assemble_png(
+            [
+                (b"IHDR", ihdr_payload(color_type=3)),
+                (b"IDAT", zlib.compress(b"\x00" * 2)),
+                (b"IEND", b""),
+            ]
+        )
+
+        with self.assertRaisesRegex(ValueError, "no PLTE"):
+            read_png_info(data)
+
+    def test_indexed_image_with_plte_is_accepted(self):
+        data = assemble_png(
+            [
+                (b"IHDR", ihdr_payload(color_type=3)),
+                (b"PLTE", b"\x00\x00\x00"),
+                (b"IDAT", zlib.compress(b"\x00" * 2)),
+                (b"IEND", b""),
+            ]
+        )
+
+        self.assertEqual(read_png_info(data).color_type, 3)
 
 
 if __name__ == "__main__":

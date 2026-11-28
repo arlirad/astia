@@ -15,6 +15,7 @@ HEIGHT = 1024
 DPI = 96
 PIXELS_PER_METER = round(DPI / 0.0254)
 BIT_DEPTH = 8
+COLOR_TYPE_INDEXED = 3
 COLOR_TYPE_RGBA = 6
 INTERLACE_NONE = 0
 BYTES_PER_PIXEL = 4
@@ -152,9 +153,11 @@ AUXILIARY_CHUNK_VALIDATORS = {
 def read_png_info(data: bytes) -> PngInfo:
     width = height = bit_depth = color_type = interlace = None
     density = None
-    last_chunk = None
-    chunks = iter_chunks(data)
-    for index, (chunk_type, payload) in enumerate(chunks):
+    saw_plte = False
+    saw_iend = False
+    idat_started = False
+    idat_finished = False
+    for index, (chunk_type, payload) in enumerate(iter_chunks(data)):
         if index == 0:
             if chunk_type != b"IHDR" or len(payload) != 13:
                 raise ValueError("PNG must start with a valid IHDR chunk")
@@ -169,22 +172,39 @@ def read_png_info(data: bytes) -> PngInfo:
             ) = struct.unpack(">IIBBBBB", payload)
             if compression != 0 or filter_method != 0:
                 raise ValueError("unsupported PNG compression or filter method")
-        elif chunk_type == b"IHDR":
+            continue
+        if saw_iend:
+            raise ValueError("PNG chunk after IEND")
+        if chunk_type == b"IDAT":
+            if idat_finished:
+                raise ValueError("nonconsecutive PNG IDAT chunk")
+            idat_started = True
+            continue
+        if idat_started:
+            idat_finished = True
+        if chunk_type == b"IHDR":
             raise ValueError("duplicate PNG IHDR chunk")
+        elif chunk_type == b"PLTE":
+            if idat_started:
+                raise ValueError("PNG PLTE chunk must precede IDAT")
+            saw_plte = True
         elif chunk_type == b"pHYs":
             if len(payload) != 9:
                 raise ValueError("invalid PNG pHYs chunk")
             density = struct.unpack(">IIB", payload)
         elif chunk_type in AUXILIARY_CHUNK_VALIDATORS:
             AUXILIARY_CHUNK_VALIDATORS[chunk_type](payload)
-        elif chunk_type == b"IEND" and payload:
-            raise ValueError("invalid PNG IEND chunk")
-        last_chunk = chunk_type
+        elif chunk_type == b"IEND":
+            if payload:
+                raise ValueError("invalid PNG IEND chunk")
+            saw_iend = True
     if width is None or height is None:
         raise ValueError("PNG has no IHDR chunk")
     _validate_dimensions(width, height)
-    if last_chunk != b"IEND":
+    if not saw_iend:
         raise ValueError("PNG has no IEND chunk")
+    if color_type == COLOR_TYPE_INDEXED and not saw_plte:
+        raise ValueError("PNG indexed image has no PLTE chunk")
     return PngInfo(
         width=width,
         height=height,
