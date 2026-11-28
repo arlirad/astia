@@ -15,7 +15,7 @@ return `2`, while an I/O or operation failure returns `1`.
 
 | Command | Synopsis | Behavior |
 | --- | --- | --- |
-| `cat` | `cat [FILE]...` | Copy files to standard output. `-` means standard input. |
+| `cat` | `cat [FILE]...` | Copy files to standard output. With no operands, read standard input. `-` always means standard input; `--` ends option parsing, after which every other operand names a file verbatim. |
 | `cut` | `cut -f LIST [-d DELIM] [FILE]...` | Print selected delimiter-separated fields. `LIST` supports individual fields and ranges from 1 through 64. |
 | `echo` | `echo [-n] [ARG]...` | Print arguments separated by spaces; `-n` omits the final newline. |
 | `grep` | `grep [-i] [-n] [-v] PATTERN [FILE]...` | Match a POSIX basic regular expression. `-i` ignores case, `-n` prefixes line numbers, and `-v` selects non-matching lines. Exit `0` means a match, `1` no match, and `2` an error. |
