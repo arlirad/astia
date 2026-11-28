@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static int fails;
 
@@ -435,7 +436,71 @@ static void test_environment(void) {
     CHECK(putenv(assignment) == 0);
     CHECK(strcmp(getenv("ASTIA_TEST_PUTENV"), "three") == 0);
     CHECK(unsetenv("ASTIA_TEST_ENV") == 0 && getenv("ASTIA_TEST_ENV") == NULL);
+    CHECK(unsetenv("ASTIA_TEST_PUTENV") == 0);
     CHECK(setenv("bad=name", "x", 1) == -1);
+}
+
+/* The allocator arena is 1 MiB: without releasing the previous vector these
+ * rounds fail with ENOMEM long before the count is reached. */
+static void test_environment_repeated_updates(void) {
+    enum { ROUNDS = 20000 };
+
+    char name[32];
+
+    size_t round;
+
+    for (round = 0; round < ROUNDS; ++round) {
+        (void) snprintf(name, sizeof name, "ASTIA_TEST_GROWTH_%zu", round);
+
+        if (setenv(name, "grow", 1) != 0 || unsetenv(name) != 0)
+            break;
+    }
+
+    CHECK(round == ROUNDS);
+
+    for (round = 0; round < ROUNDS; ++round) {
+        if (unsetenv("ASTIA_TEST_ABSENT") != 0)
+            break;
+    }
+
+    CHECK(round == ROUNDS);
+}
+
+static void test_environment_putenv_ownership(void) {
+    static char assignment[] = "ASTIA_TEST_PUTENV_OWNER=caller";
+
+    char* value = strchr(assignment, '=') + 1;
+
+    CHECK(putenv(assignment) == 0);
+    CHECK(getenv("ASTIA_TEST_PUTENV_OWNER") == value);
+
+    CHECK(setenv("ASTIA_TEST_PUTENV_OWNER", "library", 1) == 0);
+    CHECK(strcmp(getenv("ASTIA_TEST_PUTENV_OWNER"), "library") == 0);
+    CHECK(strcmp(assignment, "ASTIA_TEST_PUTENV_OWNER=caller") == 0);
+
+    CHECK(putenv(assignment) == 0);
+    CHECK(getenv("ASTIA_TEST_PUTENV_OWNER") == value);
+    CHECK(unsetenv("ASTIA_TEST_PUTENV_OWNER") == 0);
+    CHECK(getenv("ASTIA_TEST_PUTENV_OWNER") == NULL);
+    CHECK(strcmp(assignment, "ASTIA_TEST_PUTENV_OWNER=caller") == 0);
+}
+
+static void test_environment_environ_valid(void) {
+    char** item;
+
+    CHECK(setenv("ASTIA_TEST_VALID_A", "1", 1) == 0);
+    CHECK(setenv("ASTIA_TEST_VALID_B", "2", 1) == 0);
+    CHECK(unsetenv("ASTIA_TEST_VALID_A") == 0);
+    CHECK(getenv("ASTIA_TEST_VALID_A") == NULL);
+    CHECK(strcmp(getenv("ASTIA_TEST_VALID_B"), "2") == 0);
+
+    CHECK(environ != NULL);
+
+    for (item = environ; *item != NULL; ++item) {
+        CHECK(strchr(*item, '=') != NULL);
+    }
+
+    CHECK(unsetenv("ASTIA_TEST_VALID_B") == 0);
 }
 
 int main(void) {
@@ -448,6 +513,9 @@ int main(void) {
     test_qsort_bsearch();
     test_rand();
     test_environment();
+    test_environment_repeated_updates();
+    test_environment_putenv_ownership();
+    test_environment_environ_valid();
 
     if (fails)
         printf("stdlib_test: %d failure(s)\n", fails);
