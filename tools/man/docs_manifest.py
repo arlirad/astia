@@ -27,6 +27,50 @@ CATEGORY = re.compile(r"^[a-z0-9]+(?:[/-][a-z0-9]+)*$")
 LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 HEADING = re.compile(r"^\s*(#{1,6})\s+(.+?)\s*#*\s*$", re.M)
 FENCE = re.compile(r"```c\n(.*?)\n```", re.S)
+FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+INLINE_CODE = re.compile(r"(`+)((?:(?!\r?\n[ \t]*\r?\n).)+?)\1", re.S)
+
+
+def _blank(text: str) -> str:
+    return "".join("\n" if character == "\n" else " " for character in text)
+
+
+def _blank_fences(markdown: str) -> str:
+    lines: list[str] = []
+    fence: tuple[str, int] | None = None
+    for line in markdown.splitlines(keepends=True):
+        opening = FENCE_OPEN.match(line.rstrip("\r\n"))
+        if fence is None:
+            if opening and not (opening.group(1).startswith("`") and "`" in opening.group(2)):
+                fence = (opening.group(1)[0], len(opening.group(1)))
+            lines.append(_blank(line) if fence is not None else line)
+            continue
+        lines.append(_blank(line))
+        if (
+            opening
+            and opening.group(1)[0] == fence[0]
+            and len(opening.group(1)) >= fence[1]
+            and not opening.group(2).strip()
+        ):
+            fence = None
+    _require(fence is None, "unterminated fenced code block")
+    return "".join(lines)
+
+
+def _blank_multiline_code_spans(markdown: str) -> str:
+    blanked = markdown
+    for match in INLINE_CODE.finditer(markdown):
+        if "\n" not in match.group(0):
+            continue
+        start = markdown.find("\n", match.start()) + 1
+        end = markdown.find("\n", match.end())
+        end = len(markdown) if end == -1 else end
+        blanked = blanked[:start] + _blank(markdown[start:end]) + blanked[end:]
+    return blanked
+
+
+def _visible_markdown(markdown: str) -> str:
+    return _blank_multiline_code_spans(_blank_fences(markdown))
 
 
 class DocsValidationError(ValueError):
@@ -65,16 +109,19 @@ def _read(path: Path) -> str:
 
 
 def _h1(markdown: str, label: str) -> str:
-    match = re.match(r"^#[ \t]+(.+?)[ \t]*$", markdown, re.M)
+    match = re.match(r"^#[ \t]+(.+?)[ \t]*$", _visible_markdown(markdown), re.M)
     _require(match is not None, f"{label} has no level-one heading")
     return match.group(1)
 
 
 def _section(markdown: str, heading: str) -> str | None:
+    visible = _visible_markdown(markdown)
     match = re.search(
-        rf"^## {re.escape(heading)}\s*$\n(.*?)(?=^## |\Z)", markdown, re.M | re.S
+        rf"^## {re.escape(heading)}[ \t]*$\n(.*?)(?=^## |\Z)", visible, re.M | re.S
     )
-    return match.group(1).strip() if match else None
+    if match is None:
+        return None
+    return markdown[match.start(1):match.end(1)].strip()
 
 
 def _plain(text: str) -> str:
@@ -84,7 +131,7 @@ def _plain(text: str) -> str:
 def _heading_slugs(markdown: str) -> list[str]:
     return [
         re.sub(r"[^a-z0-9]+", "-", _plain(match.group(2)).lower()).strip("-")
-        for match in HEADING.finditer(markdown)
+        for match in HEADING.finditer(_visible_markdown(markdown))
     ]
 
 
