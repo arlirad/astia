@@ -57,10 +57,17 @@ Files and directories on an extents filesystem are extent-mapped; extent
 allocation is the only writable layout. Legacy indirect-block inodes (12 direct
 pointers plus single, double and triple indirect trees) are read and freed, but
 writes to them return `-EOPNOTSUPP`. A filesystem without the extents feature
-(ext2/ext3) is accepted and mounted read-only. Block sizes of 1, 2 and 4 KiB are
-accepted; inode sizes 128 through 512; descriptor sizes 32 or 64; revision
-level must be 1 and `first_data_block` must match the block size. With
-metadata_csum, checksum type 1 (CRC32C) is required.
+(ext2/ext3) is accepted and mounted read-only. Bigalloc filesystems accept
+`RO_COMPAT_BIGALLOC` and mount read-only after the journal is replayed when the
+device is writable; `s_log_cluster_size` must not be smaller than
+`s_log_block_size`, the cluster ratio must not exceed 2^16, and
+`s_clusters_per_group` must equal `s_blocks_per_group / ratio`. The extent tree
+is still block-unit on disk (cluster-unit extents never landed in ext4), so the
+block mapper serves file, directory and journal reads unchanged; allocation,
+truncate and free refuse a bigalloc volume and every write returns `-EROFS`.
+Block sizes of 1, 2 and 4 KiB are accepted; inode sizes 128 through 512;
+descriptor sizes 32 or 64; revision level must be 1 and `first_data_block` must
+match the block size. With metadata_csum, checksum type 1 (CRC32C) is required.
 
 The metadata_csum path verifies and writes the superblock checksum, group
 descriptor checksums, block and inode bitmap checksums, inode checksums, extent
@@ -146,11 +153,11 @@ present; quota files are ordinary inodes that the allocator never touches, and
 Project ids are therefore carried through create, chmod/chown, rename and
 truncate unchanged; new inodes start with project id 0.
 
-Everything else is refused at open: inline data, bigalloc, encryption,
-external journal devices, unknown feature bits, and the read-only flag. A
-filesystem without `extents` (ext2/ext3) is accepted read-only; `filetype` is
-required. The mount additionally rejects images with blocks beyond the source
-device, or with a non-directory root.
+Everything else is refused at open: inline data, encryption, external journal
+devices, unknown feature bits, and the read-only flag. Bigalloc is accepted but
+mounts read-only. A filesystem without `extents` (ext2/ext3) is accepted
+read-only; `filetype` is required. The mount additionally rejects images with
+blocks beyond the source device, or with a non-directory root.
 
 HTree directories are read, enumerated, searched and mutated through the
 index. Inserting a name computes the superblock's directory hash (legacy,
@@ -247,7 +254,6 @@ that a real VFS replay recovers the committed file contents.
 - HTree lookup and enumeration remain linear scans; only insertion uses the
   index. Root growth is implemented but not exercised by a fixture.
 - xattrs, ACLs, encryption, and inline data.
-- bigalloc.
 - Legacy indirect-block inodes remain limited to 32-bit block pointers, so
   they cannot address blocks above 2^32; extents inodes have no such limit.
 - External journal devices.

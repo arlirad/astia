@@ -15,8 +15,10 @@ kernel filesystem registry from `module_main.cpp`.
   opens it read-write, retrying read-only, and rejects images whose feature set
   is unsupported or whose block count exceeds the device. Images without the
   extents feature (ext2/ext3 layouts) are accepted and mounted read-only;
-  ext3 journal replay still runs first. An extents filesystem mounts read-write
-  as before.
+  ext3 journal replay still runs first. Bigalloc images are also accepted
+  read-only: a dirty journal is replayed first, then the mount is declared
+  read-only without journal attach or orphan processing. An extents
+  filesystem without bigalloc mounts read-write as before.
 - Unloading calls `astia::ext4::unregister_filesystem()` (from a destructor),
   which refuses to unregister while any mount or in-flight registry operation
   still references the type.
@@ -120,6 +122,15 @@ table of 64 open inodes; opening another inode when it is full fails.
   freed on unlink, orphan cleanup and truncate-to-zero; writing to an indirect
   inode is unsupported and returns `-EOPNOTSUPP`. Images without the extents
   feature (ext2/ext3) mount read-only.
+- Bigalloc images mount read-only. `RO_COMPAT_BIGALLOC` is accepted and the
+  cluster geometry is validated: `s_log_cluster_size` is at least
+  `s_log_block_size` with a ratio of at most 2^16, and
+  `s_clusters_per_group == s_blocks_per_group / ratio`. `cluster_ratio()`
+  exposes that ratio. The on-disk extent tree remains in block units (the
+  cluster-unit extent proposal never landed in ext4 or e2fsprogs), so reads
+  reuse the existing block mapper, including directory and journal inodes;
+  cluster allocation, truncate and free are refused and writes return
+  `-EROFS`.
 - Stock `mke2fs` layouts mount read-write: `flex_bg` allocation, 64-byte group
   descriptors with the `64bit` feature, and `metadata_csum_seed` are supported.
   `RO_COMPAT_ORPHAN_PRESENT` is accepted and its pending orphans are cleaned up
@@ -175,10 +186,13 @@ table of 64 open inodes; opening another inode when it is full fails.
 - `ext4_legacy_test` mounts `mke2fs -t ext3` and `-t ext2` images (1 KiB blocks,
   128-byte inodes) through the same tool in `legacy-read` mode, reads a 200 KiB
   indirect-block file and compares it byte for byte, and asserts the mount is
-  read-only (`remove_path`/`make_directory` return `-EROFS`). A third phase
-  clears an ext4 inode's extents flag with `debugfs`, mounts read-write, reads
-  the file and unlinks it, then checks the freed image with `e2fsck -fn` and
-  `debugfs`.
+  read-only (`remove_path`/`make_directory` return `-EROFS`). A filetype-less
+  phase reads `plain.txt`. A bigalloc phase (`-b 4096 -O bigalloc -C 16384`)
+  mounts read-only, reads the same 200 KiB patterned file and `plain.txt`,
+  asserts the image is byte-identical after the mount, and runs `e2fsck -fn`
+  on both images. A final phase clears an ext4 inode's extents flag with
+  `debugfs`, mounts read-write, reads the file and unlinks it, then checks the
+  freed image with `e2fsck -fn` and `debugfs`.
 - `ext4_orphan_test` builds an unlinked `/victim` fixture, plants it on the old
   orphan list and in the orphan file, then mounts read-write through the same
   tool and checks with `e2fsck -fn` and `dumpe2fs` that exactly one inode was

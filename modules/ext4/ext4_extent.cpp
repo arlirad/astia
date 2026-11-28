@@ -1036,6 +1036,9 @@ namespace astia::ext4 {
 
     bool extent::map_or_alloc(volume& v, space& alloc, inode_record& node,
                               u32 logical, u64& physical) {
+        if (v.has_bigalloc())
+            return false;
+
         if (!v.writable())
             return false;
 
@@ -1096,6 +1099,9 @@ namespace astia::ext4 {
 
     bool extent::truncate(volume& v, space& alloc, inode_record& node,
                           u64 new_size) {
+        if (v.has_bigalloc())
+            return false;
+
         if (!v.writable())
             return false;
 
@@ -1153,6 +1159,9 @@ namespace astia::ext4 {
     }
 
     bool extent::free_all(volume& v, space& alloc, inode_record& node) {
+        if (v.has_bigalloc())
+            return false;
+
         if ((node.flags() & inode_inline_data) != 0)
             return false;
 

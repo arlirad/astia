@@ -44,6 +44,7 @@ namespace astia::ext4 {
     inline constexpr u32 ro_dir_nlink            = 0x0020;
     inline constexpr u32 ro_extra_isize          = 0x0040;
     inline constexpr u32 ro_quota                = 0x0100;
+    inline constexpr u32 ro_bigalloc             = 0x0200;
     inline constexpr u32 ro_metadata_csum        = 0x0400;
     inline constexpr u32 ro_readonly             = 0x1000;
     inline constexpr u32 ro_project              = 0x2000;
@@ -145,6 +146,8 @@ namespace astia::ext4 {
         void set_first_data_block(u32 value);
         u32 log_block_size() const;
         void set_log_block_size(u32 value);
+        u32 log_cluster_size() const;
+        void set_log_cluster_size(u32 value);
         u32 blocks_per_group() const;
         void set_blocks_per_group(u32 value);
         u32 clusters_per_group() const;
@@ -414,6 +417,8 @@ namespace astia::ext4 {
         bool metadata_csum() const;
 
         bool has_journal() const;
+        bool has_bigalloc() const;
+        u32  cluster_ratio() const;
         u32  journal_inum() const;
         const u8* journal_uuid() const;
         bool journal_clean() const;

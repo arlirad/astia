@@ -312,6 +312,7 @@ namespace astia::ext4 {
         const bool has_journal = _volume.has_journal();
         const bool has_extents = _volume.has_extents_feature();
         const bool has_filetype = _volume.has_filetype_feature();
+        const bool has_bigalloc = _volume.has_bigalloc();
         bool       journal_ready = false;
 
         if (has_journal) {
@@ -343,7 +344,7 @@ namespace astia::ext4 {
         }
 
         if (_volume.writable() && has_extents && has_filetype &&
-            journal_ready && !_journal.requires_recovery() &&
+            !has_bigalloc && journal_ready && !_journal.requires_recovery() &&
             (_volume.feature_incompat() & incompat_recover) != 0) {
             _volume.sb().set_feature_incompat(_volume.feature_incompat() &
                                               ~incompat_recover);
@@ -363,6 +364,9 @@ namespace astia::ext4 {
         }
         else if (!has_filetype) {
             logs::warning("dirent filetype feature missing; mounting read-only");
+        }
+        else if (has_bigalloc) {
+            logs::warning("bigalloc volume; mounting read-only");
         }
         else if (_volume.writable()) {
             if (!has_journal) {

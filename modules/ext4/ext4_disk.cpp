@@ -174,6 +174,14 @@ namespace astia::ext4 {
         set32(0x18, value);
     }
 
+    u32 superblock::log_cluster_size() const {
+        return get32(0x1C);
+    }
+
+    void superblock::set_log_cluster_size(u32 value) {
+        set32(0x1C, value);
+    }
+
     u32 superblock::blocks_per_group() const {
         return get32(0x20);
     }
@@ -1213,8 +1221,8 @@ namespace astia::ext4 {
             incompat_csum_seed | incompat_largedir | incompat_flex_bg;
         const u32 allowed_ro =
             ro_sparse_super | ro_large_file | ro_huge_file | ro_gdt_csum | ro_dir_nlink |
-            ro_extra_isize | ro_quota | ro_metadata_csum | ro_project | ro_verity |
-            ro_orphan_present;
+            ro_extra_isize | ro_quota | ro_bigalloc | ro_metadata_csum | ro_project |
+            ro_verity | ro_orphan_present;
 
         if ((incompat & incompat_inline_data) != 0)
             return false;
@@ -1242,6 +1250,24 @@ namespace astia::ext4 {
         if (block_size_value != 1024 && block_size_value != 2048 &&
             block_size_value != 4096)
             return false;
+
+        if ((ro & ro_bigalloc) != 0) {
+            if ((incompat & incompat_extents) == 0)
+                return false;
+
+            const u32 log_cluster_size = _sb.log_cluster_size();
+
+            if (log_cluster_size < log_block_size ||
+                log_cluster_size - log_block_size > 16)
+                return false;
+
+            const u32 ratio = 1u << (log_cluster_size - log_block_size);
+            const u32 clusters_per_group = _sb.clusters_per_group();
+
+            if (clusters_per_group == 0 ||
+                clusters_per_group != _sb.blocks_per_group() / ratio)
+                return false;
+        }
 
         const u32 inode_size_value = _sb.inode_size();
 
@@ -1394,6 +1420,21 @@ namespace astia::ext4 {
 
     bool volume::has_journal() const {
         return (_sb.feature_compat() & compat_has_journal) != 0;
+    }
+
+    bool volume::has_bigalloc() const {
+        return (_sb.feature_ro_compat() & ro_bigalloc) != 0;
+    }
+
+    u32 volume::cluster_ratio() const {
+        const u32 log_block_size_value   = _sb.log_block_size();
+        const u32 log_cluster_size_value = _sb.log_cluster_size();
+
+        if (log_cluster_size_value < log_block_size_value ||
+            log_cluster_size_value - log_block_size_value > 16)
+            return 1;
+
+        return 1u << (log_cluster_size_value - log_block_size_value);
     }
 
     bool volume::has_extents_feature() const {

@@ -114,6 +114,34 @@ if [ "$plain" != 'filetype-less ext2 payload' ]; then
     exit 1
 fi
 
+echo "== ext4: bigalloc cluster read =="
+bigalloc=${work}/legacy-bigalloc.img
+bigalloc_out=${work}/legacy-bigalloc-out.img
+
+if E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 4096 \
+    -O bigalloc -C 16384 -I 256 -d "$root" "$bigalloc" 64M; then
+    e2fsck -fn "$bigalloc"
+
+    if ! dumpe2fs -h "$bigalloc" 2>/dev/null |
+        sed -n 's/^Filesystem features: *//p' | grep -qw 'bigalloc'; then
+        echo "bigalloc fixture does not advertise the bigalloc feature" >&2
+        exit 1
+    fi
+
+    run_tool legacy-read "$bigalloc" "$bigalloc_out" \
+        "${work}/legacy-bigalloc.log"
+
+    e2fsck -fn "$bigalloc"
+    e2fsck -fn "$bigalloc_out"
+
+    if ! cmp -s "$bigalloc" "$bigalloc_out"; then
+        echo "bigalloc image changed during a read-only mount" >&2
+        exit 1
+    fi
+else
+    echo "bigalloc fixture could not be created; skipping bigalloc phase" >&2
+fi
+
 echo "== ext4: indirect-block inode free =="
 small_root=${work}/small-root
 mkdir -p "$small_root"
