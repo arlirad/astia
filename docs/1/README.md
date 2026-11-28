@@ -6,6 +6,7 @@ Astia-specific module-management commands:
 - [`modls`](modls.md) lists the published module snapshot.
 - [`modclose`](modclose.md) quiesces and unloads a module.
 - [`modstat`](modstat.md) prints one module snapshot.
+- [`netctl`](netctl.md) shows and configures network interfaces.
 
 The portable native command set is documented in
 [`coreutils`](coreutils.md).

@@ -1,0 +1,51 @@
+# netctl
+
+`netctl` reads and changes live Astia network-interface state through the
+kernel's `AF_NETLINK` control socket.  The socket carries Astia messages, not
+Linux-netlink wire-compatible ones.
+
+```text
+netctl show
+netctl link
+netctl addr
+netctl link set IF up|down
+netctl link set IF mtu N
+netctl addr set IF IP[/PREFIX]
+netctl addr del IF IP[/PREFIX]
+```
+
+`show` prints the interface table followed by the address table.  `link`
+prints interfaces only; `addr` prints protocol addresses only.
+
+Mutation requests require effective UID 0.  The kernel answers every request
+with either an acknowledgement (`error == 0`) or an error message carrying the
+negative errno.
+
+## Message ABI
+
+The shared layout lives in `<astia/api/netlink.h>`.  A request or reply starts
+with `astia_nlmsghdr`; `length` covers the header and the fixed payload.
+`GETLINK`/`GETADDR` start a dump, one reply per record, terminated by
+`ASTIA_NLMSG_DONE`.  `SETLINK`/`SETADDR`/`DELADDR` are answered by
+`ASTIA_NLMSG_ERROR`, where a zero error acknowledges the change.
+
+`astia_nl_link` identifies an interface by `index` when non-zero, otherwise by
+`name`.  `ASTIA_NL_LINK_CHANGE_ADMIN` and `ASTIA_NL_LINK_CHANGE_MTU` select the
+fields changed by `SETLINK`.  `astia_nl_address` carries `family` (`AF_INET`),
+`prefix`, `length`, and the address bytes; `SETADDR` replaces the interface's
+addresses of that protocol.
+
+## Legacy ioctls
+
+The kernel AIO `ioctl` fence also accepts the fixed `SIOCGIF*`/`SIOCSIF*`
+requests used by `ifconfig`-style clients.  They copy one `astia_ifreq` (the
+libc `<net/if.h>` `struct ifreq`) and call the same `net::control` operations
+as the netlink messages.  Mutation ioctls require effective UID 0.
+
+## Interface names
+
+Drivers name network devices the same way other devices are named: the
+`rtl8139` driver uses the shared `core::name_number_increment("eth%")`
+allocator, the same counter mechanism as `/dev/nvme%` and `/dev/vblk%`.  The
+registry rejects a duplicate name.  `ifindex` is the device's one-based position in the live registry,
+derived on demand rather than stored on the device.
