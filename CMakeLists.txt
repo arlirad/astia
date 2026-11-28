@@ -785,6 +785,11 @@ if(ASTIA_BUILD_TESTS)
     set_tests_properties(openssh_ssh_loopback_qemu
             PROPERTIES SKIP_RETURN_CODE 77)
 
+    astia_register_script_test(astia_userspace_wget_fallback
+            "toolchain;wget;repository;deterministic"
+            ${CMAKE_CURRENT_SOURCE_DIR}/toolchain/tests/run-init-userspace-wget-fallback.sh
+            TIMEOUT 120)
+
     set(_astia_vga_env)
     list(APPEND _astia_vga_env ZSH_SOURCE=${ASTIA_ZSH_SOURCE})
     astia_register_script_test(astia_vga_graphical
