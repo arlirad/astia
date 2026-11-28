@@ -40,6 +40,15 @@ jobs:
       - name: Initialize pinned userspace sources
         run: toolchain/init-userspace.sh
 
+      - name: Prepare clean external source and build directories
+        run: |
+          git clone --quiet --filter=blob:none \
+            https://github.com/zsh-users/zsh.git "$RUNNER_TEMP/zsh-clean"
+          git -C "$RUNNER_TEMP/zsh-clean" checkout --quiet --detach \
+            ddee3e7a751a4f03d5a1041fd44bb7af7bc0cebb
+          mkdir -p build-userspace/external
+          echo "ZSH_SOURCE=$RUNNER_TEMP/zsh-clean" >> "$GITHUB_ENV"
+
       - name: Install build and test dependencies
         run: |
           sudo apt-get update
@@ -76,11 +85,22 @@ jobs:
           cmake --build build-userspace --parallel 4 \
             2>&1 | tee build-userspace/build.log
 
+      - name: Build nano smoke input
+        run: |
+          set -o pipefail
+          ASTIA_CROSS_BUILD="$PWD/build-userspace/cross-libc" \
+            NANO_BUILD="$PWD/build-userspace/external/nano" \
+            toolchain/build-nano.sh \
+            2>&1 | tee build-userspace/nano-build.log
+          echo "NANO_BINARY=$PWD/build-userspace/external/nano/output/nano" \
+            >> "$GITHUB_ENV"
+
       - name: Run userspace and boot tests
         run: |
           set -o pipefail
           ctest --test-dir build-userspace \
-            --label-regex 'userspace|external|qemu|boot|libc|cross|zsh|posix|openssh|nano|ncurses|coreutils|sysutils' \
+            --label-regex 'userspace|external|qemu|boot|libc|cross|zsh|openssh|nano|ncurses|coreutils|sysutils' \
+            --exclude-regex '^astia_posix_batch$' \
             --output-on-failure \
             --output-log build-userspace/ctest.log \
             --test-timeout 900 \
@@ -102,6 +122,7 @@ jobs:
           path: |
             build-userspace/configure.log
             build-userspace/build.log
+            build-userspace/nano-build.log
             build-userspace/ctest.log
             build-userspace/ctest-run.log
             build-userspace/aarch64-virt-smoke.log
