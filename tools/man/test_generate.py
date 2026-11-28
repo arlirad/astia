@@ -309,6 +309,57 @@ class GenerateTest(unittest.TestCase):
             seen.add(alias)
             self.assertTrue((REPO_ROOT / source).is_file())
 
+    def test_section1_command_metadata_is_exact(self):
+        docs = docs_manifest.load_authored_docs(REPO_ROOT)
+        self.assertEqual(
+            [page["name"] for page in docs.section1],
+            list(docs_manifest.SECTION1_NAMES),
+        )
+        self.assertEqual(len(docs.section1), 32)
+        self.assertEqual(len({page["slug"] for page in docs.section1}), 32)
+        self.assertEqual(len({page["sourcePath"] for page in docs.section1}), 32)
+        generated = (REPO_ROOT / "frontend/src/app/docs/docs.manifest.ts").read_text()
+        for page in docs.section1:
+            name = page["name"]
+            self.assertEqual(page["section"], 1)
+            self.assertEqual(page["kind"], "command")
+            self.assertEqual(page["slug"], f"docs-{name}-1")
+            self.assertEqual(page["aliases"], [f"docs-1-{name}"])
+            self.assertEqual(page["title"], f"{name}(1)")
+            self.assertEqual(page["sourcePath"], f"docs/1/{name}.md")
+            self.assertEqual(page["source"], f"utils/coreutils/src/{name}.c")
+            self.assertTrue((REPO_ROOT / page["source"]).is_file())
+            text = (REPO_ROOT / page["sourcePath"]).read_text()
+            self.assertTrue(text.startswith(f"# {name}(1)\n"))
+            self.assertIn("## NAME", text)
+            self.assertIn("## SYNOPSIS", text)
+            self.assertIn("## DESCRIPTION", text)
+            self.assertNotIn(text.strip(), generated)
+        self.assertFalse((REPO_ROOT / "docs/1/coreutils.md").exists())
+
+    def test_generator_emits_section1_command_pages(self):
+        with tempfile.TemporaryDirectory(dir=REPO_ROOT) as temporary:
+            root = Path(temporary)
+            site = root / "site"
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(TOOLS_MAN / "generate.py"),
+                    str(REPO_ROOT / "kernel/src"),
+                    str(site),
+                    "--docs",
+                    str(REPO_ROOT / "docs"),
+                ],
+                cwd=REPO_ROOT,
+                check=True,
+            )
+            for name in docs_manifest.SECTION1_NAMES:
+                self.assertTrue((site / f"{name}.1.html").is_file(), name)
+            index = (site / "index.html").read_text()
+            self.assertIn("MAN 1 - COMMANDS", index)
+            self.assertIn("href='basename.1.html'", index)
+            self.assertIn("href='daemonctl.1.html'", index)
+
     def test_migration_contains_only_section2_section7_and_metadata(self):
         docs = docs_manifest.load_authored_docs(REPO_ROOT)
         authored = {
@@ -376,6 +427,9 @@ class GenerateTest(unittest.TestCase):
         manifest = json.loads((REPO_ROOT / "docs/manifest.json").read_text())
         serialized = json.dumps(manifest)
         self.assertNotIn('"content"', serialized)
+        for page in manifest["section1"]["pages"]:
+            self.assertNotIn("markdown", page)
+            self.assertNotIn("content", page)
         for page in manifest["section2"]["pages"]:
             self.assertNotIn("markdown", page)
         for page in manifest["section7"]["pages"]:

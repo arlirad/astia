@@ -9,6 +9,42 @@ import re
 from typing import Any
 
 CANONICAL_SYSCALL_IDS = tuple(range(81))
+SECTION1_NAMES = (
+    "basename",
+    "cat",
+    "chmod",
+    "cp",
+    "cut",
+    "daemonctl",
+    "dirname",
+    "echo",
+    "env",
+    "false",
+    "find",
+    "grep",
+    "head",
+    "id",
+    "ln",
+    "login",
+    "ls",
+    "mkdir",
+    "mv",
+    "poweroff",
+    "ps",
+    "pwd",
+    "readlink",
+    "reboot",
+    "rm",
+    "sort",
+    "tee",
+    "touch",
+    "true",
+    "uname",
+    "whoami",
+    "wc",
+)
+SECTION1_SLUGS = {name: f"docs-{name}-1" for name in SECTION1_NAMES}
+SECTION1_ALIASES = {name: f"docs-1-{name}" for name in SECTION1_NAMES}
 SECTION7_NAMES = ("aio", "alarm", "exec", "rcu", "sigtimedwait", "spawnve", "task")
 SECTION7_SLUGS = {
     "aio": "docs-aio-7",
@@ -79,8 +115,13 @@ class DocsValidationError(ValueError):
 
 @dataclass(frozen=True)
 class AuthoredDocs:
+    section1: tuple[dict[str, Any], ...]
     section2: tuple[dict[str, Any], ...]
     section7: tuple[dict[str, Any], ...]
+
+    @property
+    def section1_by_name(self) -> dict[str, dict[str, Any]]:
+        return {record["name"]: record for record in self.section1}
 
     @property
     def section2_by_name(self) -> dict[str, dict[str, Any]]:
@@ -193,6 +234,83 @@ def canonical_syscalls(abi_header: Path) -> list[tuple[int, str]]:
         f"{abi_header}: duplicate canonical syscall names",
     )
     return entries
+
+
+def _load_section1(
+    repo_root: Path, docs_root: Path, manifest: dict[str, Any]
+) -> tuple[dict[str, Any], ...]:
+    section = manifest.get("section1")
+    _require(isinstance(section, dict), "manifest.section1 must be an object")
+    pages = section.get("pages")
+    _require(isinstance(pages, list), "manifest.section1.pages must be a list")
+    _require(
+        len(pages) == len(SECTION1_NAMES),
+        "manifest must contain exactly 32 section-1 command pages",
+    )
+
+    records: list[dict[str, Any]] = []
+    names: set[str] = set()
+    slugs: set[str] = set()
+    aliases_seen: set[str] = set()
+    authored_paths: set[str] = set()
+    for index, page in enumerate(pages):
+        _require(isinstance(page, dict), f"section1 page {index} must be an object")
+        _require(page.get("section") == 1, f"section1 page {index} has a wrong section")
+        _require(page.get("kind") == "command", f"section1 page {index} has a wrong kind")
+
+        name = page.get("name")
+        _require(name in SECTION1_NAMES, f"unexpected section1 command {name!r}")
+        _require(name not in names, f"duplicate section1 name {name}")
+        names.add(name)
+
+        slug = page.get("slug")
+        _require(slug == SECTION1_SLUGS[name], f"{name}: stable slug changed")
+        _require(slug not in slugs, f"duplicate section1 slug {slug}")
+        slugs.add(slug)
+
+        alias = SECTION1_ALIASES[name]
+        _require(page.get("aliases") == [alias], f"{name}: explicit alias missing")
+        _require(alias not in aliases_seen, f"duplicate section1 alias {alias}")
+        aliases_seen.add(alias)
+
+        title = f"{name}(1)"
+        _require(page.get("title") == title, f"{name}: title must be {title}")
+
+        source_path = page.get("sourcePath")
+        expected_source_path = f"docs/1/{name}.md"
+        _require(source_path == expected_source_path, f"{name}: sourcePath must be {expected_source_path}")
+        _require(source_path not in authored_paths, f"{name}: duplicate sourcePath {source_path}")
+        authored_paths.add(source_path)
+
+        source = _safe_relative(page.get("source"), f"{name}.source")
+        expected_source = Path("utils/coreutils/src") / f"{name}.c"
+        _require(source == expected_source, f"{name}: source must be {expected_source}")
+        _require((repo_root / source).is_file(), f"{name}: source does not exist: {source}")
+
+        document = _safe_relative(source_path, f"{name}.markdown")
+        _require(document.parts[:2] == ("docs", "1"), f"{name}: sourcePath must live under docs/1")
+        markdown = _read(repo_root / document)
+        _require(_h1(markdown, name) == title, f"{name}: authored heading must be {title}")
+        name_section = _section(markdown, "NAME")
+        _require(name_section is not None, f"{name}: authored page has no NAME")
+        _require(_plain(name_section).startswith(f"{name} -"), f"{name}: NAME must start with the command")
+        _require(_section(markdown, "SYNOPSIS") is not None, f"{name}: authored page has no SYNOPSIS")
+        _require(_section(markdown, "DESCRIPTION") is not None, f"{name}: authored page has no DESCRIPTION")
+        headings = _heading_slugs(markdown)
+        _require(len(headings) == len(set(headings)), f"{name}: duplicate heading anchors")
+        _check_links(markdown, document, repo_root)
+        records.append(dict(page, path=document.as_posix(), markdown=markdown))
+
+    _require(names == set(SECTION1_NAMES), "section1 names are incomplete")
+    _require(
+        [record["name"] for record in records] == list(SECTION1_NAMES),
+        "section1 pages must follow the canonical command order",
+    )
+    _require(
+        not (docs_root / "1" / "coreutils.md").exists(),
+        "the aggregate docs/1/coreutils.md command reference must be removed",
+    )
+    return tuple(records)
 
 
 def _load_section2(repo_root: Path, docs_root: Path, manifest: dict[str, Any], abi_header: Path) -> tuple[dict[str, Any], ...]:
@@ -368,13 +486,16 @@ def load_authored_docs(repo_root: Path, docs_root: Path | None = None) -> Author
     _require(isinstance(manifest, dict), "documentation manifest must be an object")
     _require("content" not in json.dumps(manifest), "manifest must not contain Markdown bodies")
 
+    section1 = _load_section1(repo_root, docs_root, manifest)
     section2 = _load_section2(
         repo_root,
         docs_root,
         manifest,
         repo_root / "kernel/include/astia/api/syscalls.h",
     )
-    section7 = _load_section7(
-        repo_root, docs_root, manifest, {record["slug"] for record in section2}
-    )
-    return AuthoredDocs(section2=section2, section7=section7)
+    reserved_slugs: set[str] = set()
+    for record in (*section1, *section2):
+        reserved_slugs.add(record["slug"])
+        reserved_slugs.update(record.get("aliases", []))
+    section7 = _load_section7(repo_root, docs_root, manifest, reserved_slugs)
+    return AuthoredDocs(section1=section1, section2=section2, section7=section7)

@@ -26,6 +26,14 @@ describe('Application routes', () => {
           }),
         );
       }
+      if (url.endsWith('/docs/1/cat.md')) {
+        return Promise.resolve(
+          new Response(
+            '# cat(1)\n\n## NAME\n\ncat - concatenate files\n\n## DESCRIPTION\n\nCopy files to standard output.\n\n## EXIT STATUS\n\n- `0`: Success.',
+            { status: 200 },
+          ),
+        );
+      }
       if (url.endsWith('/docs/2/fs/io_setup.md')) {
         return Promise.resolve(
           new Response(
@@ -80,9 +88,10 @@ describe('Application routes', () => {
     const element = harness.routeNativeElement as HTMLElement;
 
     expect(component).toBeInstanceOf(DocumentationPage);
-    expect(element.querySelectorAll('[role="treeitem"]').length).toBe(4);
+    expect(element.querySelectorAll('[role="treeitem"][aria-level="1"]').length).toBe(5);
     expect(element.querySelectorAll('.docs-index-link').length).toBe(0);
     expect(element.querySelector('[role="tree"]')?.textContent).toContain('Syscalls (2)');
+    expect(element.querySelector('[role="tree"]')?.textContent).toContain('Commands (1)');
     expect(element.querySelector('[role="tree"]')?.textContent).toContain('Design (7)');
     expect(
       element
@@ -129,6 +138,56 @@ describe('Application routes', () => {
     expect(element.querySelector('.docs-source')?.getAttribute('href')).toContain(
       'docs/7/aio.md',
     );
+  });
+
+  it('renders a command page on its stable route with a source link', async () => {
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/documentation/docs-cat-1', DocumentationPage);
+    await settle(harness);
+    const element = harness.routeNativeElement as HTMLElement;
+
+    expect(element.querySelector('.docs-page-title')?.textContent).toContain('cat(1)');
+    expect(element.querySelector('.doc-markdown')?.textContent).toContain('NAME');
+    expect(element.querySelector('.doc-markdown')?.textContent).toContain(
+      'Copy files to standard output.',
+    );
+    expect(element.querySelector('.docs-source')?.getAttribute('href')).toBe(
+      'https://github.com/arlirad/astia/blob/main/utils/coreutils/src/cat.c',
+    );
+    expect(
+      element
+        .querySelector('[data-tree-key="group:Command (1)"]')
+        ?.getAttribute('aria-expanded'),
+    ).toBe('true');
+    expect(
+      element
+        .querySelector('[data-tree-key="page:docs-cat-1"]')
+        ?.getAttribute('aria-selected'),
+    ).toBe('true');
+  });
+
+  it('resolves the command alias to the stable route page', async () => {
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/documentation/docs-1-cat', DocumentationPage);
+    await settle(harness);
+    const element = harness.routeNativeElement as HTMLElement;
+
+    expect(element.querySelector('.docs-page-title')?.textContent).toContain('cat(1)');
+    expect(element.querySelector('.docs-source')?.getAttribute('href')).toBe(
+      'https://github.com/arlirad/astia/blob/main/utils/coreutils/src/cat.c',
+    );
+  });
+
+  it('does not expose an aggregate coreutils route', async () => {
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/documentation/docs-1-coreutils', DocumentationPage);
+    await settle(harness);
+    const router = TestBed.inject(Router);
+    const element = harness.routeNativeElement as HTMLElement;
+
+    expect(router.url).toBe('/documentation');
+    expect(element.querySelector('.docs-page-title')).toBeNull();
+    expect(element.querySelector('[role="tree"]')?.textContent).toContain('Commands (1)');
   });
 
   it('renders a deep-linked authored section-2 syscall page', async () => {
