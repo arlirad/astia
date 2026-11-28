@@ -344,6 +344,26 @@ add_executable(libc_semaphore_test process/semaphore_test.c support/semaphore_ho
 target_link_libraries(libc_semaphore_test PRIVATE astia_libc_host)
 add_test(NAME libc_semaphore_test COMMAND libc_semaphore_test)
 
+# pthread_mutex_timedlock runs the shipping translation unit against a real
+# host futex.  Host pthreads are the thread source only, so the thread-control
+# entry points are renamed away and support/pthread_host.c supplies the
+# process seam; errno is the shipping thread-local object.
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/../src/process/pthread.c
+  PROPERTIES COMPILE_DEFINITIONS
+  "pthread_create=libc_pthread_mutex_test_pthread_create;pthread_join=libc_pthread_mutex_test_pthread_join;pthread_detach=libc_pthread_mutex_test_pthread_detach;pthread_exit=libc_pthread_mutex_test_pthread_exit;pthread_self=libc_pthread_mutex_test_pthread_self")
+add_executable(libc_pthread_mutex_test process/pthread_mutex_test.c
+  support/pthread_host.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src/process/pthread.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src/sys/errno.c)
+target_include_directories(libc_pthread_mutex_test PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../include
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../kernel/include)
+target_compile_options(libc_pthread_mutex_test PRIVATE -fno-stack-protector)
+target_link_libraries(libc_pthread_mutex_test PRIVATE Threads::Threads)
+add_test(NAME libc_pthread_mutex_test COMMAND libc_pthread_mutex_test)
+set_tests_properties(libc_pthread_mutex_test PROPERTIES TIMEOUT 60)
+
 # pthread_once is the one pthread entry with no host stand-in: the shipping
 # translation unit is compiled straight into the test, so the once protocol
 # runs over a real futex and host pthreads are only the thread source.
