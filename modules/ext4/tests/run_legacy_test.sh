@@ -16,6 +16,7 @@ trap cleanup EXIT
 
 mkdir -p "$root/dir"
 printf 'nested\n' >"$root/dir/nested.txt"
+printf 'filetype-less ext2 payload\n' >"$root/plain.txt"
 
 write_pattern() {
     path=$1
@@ -84,6 +85,34 @@ run_tool legacy-read "$ext2" "$ext2_out" "${work}/legacy-ext2.log"
 
 e2fsck -fn "$ext2"
 e2fsck -fn "$ext2_out"
+
+echo "== ext2: filetype-less dirent read =="
+ext2_plain=${work}/legacy-ext2-nofiletype.img
+ext2_plain_out=${work}/legacy-ext2-nofiletype-out.img
+
+E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext2 -b 1024 -I 128 \
+    -O '^filetype' \
+    -d "$root" "$ext2_plain" 16M
+e2fsck -fn "$ext2_plain"
+
+if ! dumpe2fs -h "$ext2_plain" 2>/dev/null |
+    sed -n 's/^Filesystem features: *//p' | grep -qvw 'filetype'; then
+    echo "filetype-less fixture still advertises the filetype feature" >&2
+    exit 1
+fi
+
+run_tool legacy-read "$ext2_plain" "$ext2_plain_out" \
+    "${work}/legacy-ext2-nofiletype.log"
+
+e2fsck -fn "$ext2_plain"
+e2fsck -fn "$ext2_plain_out"
+
+plain=$(debugfs -R 'cat /plain.txt' "$ext2_plain_out" 2>/dev/null || true)
+
+if [ "$plain" != 'filetype-less ext2 payload' ]; then
+    echo "filetype-less /plain.txt content mismatch: ${plain:-missing}" >&2
+    exit 1
+fi
 
 echo "== ext4: indirect-block inode free =="
 small_root=${work}/small-root

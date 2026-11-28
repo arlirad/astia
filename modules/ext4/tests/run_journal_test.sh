@@ -66,5 +66,10 @@ fi
 
 check_content "$out/crash.img"
 
+# A failed checkpoint must poison the volume: writes and sync fail, reads do
+# not.  The image deliberately keeps its recovery state, so no e2fsck here.
+cp "$image" "$out/commit-fail.img"
+"$tool" --commit-fail "$out/commit-fail.img" "$out/commit-fail.img"
+
 cp "$image" "$out/revoke.img"
 "$tool" --revoke-reset "$out/revoke.img" "$out/revoke.img"

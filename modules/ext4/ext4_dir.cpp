@@ -135,8 +135,8 @@ namespace astia::ext4 {
 
         class walker {
             public:
-            walker(const u8* block, u32 usable)
-                : _block(block), _usable(usable) {}
+            walker(const u8* block, u32 usable, bool filetype = true)
+                : _block(block), _usable(usable), _filetype(filetype) {}
 
             bool next(dirent_view& view) {
                 if (!_valid || _offset >= _usable)
@@ -148,20 +148,26 @@ namespace astia::ext4 {
                     return false;
                 }
 
-                const u32 inode    = load32(_block + _offset);
-                const u16 rec_len  = load16(_block + _offset + 4);
-                const u8  name_len = _block[_offset + 6];
+                const u32 inode   = load32(_block + _offset);
+                const u16 rec_len = load16(_block + _offset + 4);
+                const u32 name_len =
+                    _filetype ? _block[_offset + 6]
+                              : load16(_block + _offset + 6);
+                const u8 type =
+                    _filetype ? _block[_offset + 7] : dirent_unknown;
 
                 if (rec_len < 8 || (rec_len & 3) != 0 ||
-                    rec_len > _usable - _offset || name_len > rec_len - 8) {
+                    rec_len > _usable - _offset ||
+                    name_len > static_cast<u32>(rec_len) - 8 ||
+                    name_len > 255) {
                     _valid = false;
 
                     return false;
                 }
 
                 view.inode    = inode;
-                view.type     = _block[_offset + 7];
-                view.name_len = name_len;
+                view.type     = type;
+                view.name_len = static_cast<u8>(name_len);
                 view.rec_len  = rec_len;
                 view.offset   = _offset;
                 view.name     = _block + _offset + 8;
@@ -178,6 +184,7 @@ namespace astia::ext4 {
             private:
             const u8* _block;
             u32       _usable;
+            bool      _filetype;
             u32       _offset = 0;
             bool      _valid  = true;
         };
@@ -1313,7 +1320,7 @@ namespace astia::ext4 {
             if (!verify_block(v, dir, block))
                 return false;
 
-            walker      scan(block, usable_bytes(v));
+            walker      scan(block, usable_bytes(v), v.has_filetype_feature());
             dirent_view entry{};
 
             while (scan.next(entry)) {
@@ -1434,7 +1441,7 @@ namespace astia::ext4 {
         const u32 scan_bytes =
             (dir.flags() & inode_index) != 0 ? v.block_size()
                                              : usable_bytes(v);
-        walker      scan(block, scan_bytes);
+        walker      scan(block, scan_bytes, v.has_filetype_feature());
         dirent_view entry{};
 
         while (scan.next(entry)) {

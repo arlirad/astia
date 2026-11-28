@@ -30,3 +30,24 @@ if [ "$result" != "OK" ]; then
 fi
 
 e2fsck -fn "$out/work.img"
+
+space_image="$out/space.img"
+
+# A deliberately tiny inode table keeps the allocate-every-inode phase small.
+# mke2fs rounds -N up to a multiple of s_inodes_per_group and e2fsprogs
+# rejects a non-multiple s_inodes_count, so every inode group is full.
+E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 1024 -I 256 \
+    -N 1000 \
+    -O '^has_journal,^64bit,^flex_bg,^orphan_file,^metadata_csum_seed' \
+    -d "$root" "$space_image" 15M
+e2fsck -fn "$space_image"
+
+space_result=$("$tool" "$space_image" space)
+printf '%s\n' "$space_result"
+
+if [ "$space_result" != "OK" ]; then
+    echo "ext4_disk space fixture tool did not report OK" >&2
+    exit 1
+fi
+
+e2fsck -fn "$space_image"

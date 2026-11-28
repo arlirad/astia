@@ -66,6 +66,40 @@ namespace astia::ext4 {
                 descriptor.set_inode_bitmap_csum_hi(static_cast<u16>(value >> 16));
         }
 
+        bool verify_block_bitmap_checksum(const volume& v,
+                                          const group_descriptor& descriptor,
+                                          const u8* bitmap) {
+            if (!v.metadata_csum())
+                return true;
+
+            const u32 value = group_descriptor::block_bitmap_checksum(
+                v.checksum_seed(), bitmap, v.blocks_per_group() / 8);
+
+            if (static_cast<u16>(value) != descriptor.block_bitmap_csum_lo())
+                return false;
+
+            return v.desc_size() < 64 ||
+                   static_cast<u16>(value >> 16) ==
+                       descriptor.block_bitmap_csum_hi();
+        }
+
+        bool verify_inode_bitmap_checksum(const volume& v,
+                                          const group_descriptor& descriptor,
+                                          const u8* bitmap) {
+            if (!v.metadata_csum())
+                return true;
+
+            const u32 value = group_descriptor::inode_bitmap_checksum(
+                v.checksum_seed(), bitmap, v.inodes_per_group() / 8);
+
+            if (static_cast<u16>(value) != descriptor.inode_bitmap_csum_lo())
+                return false;
+
+            return v.desc_size() < 64 ||
+                   static_cast<u16>(value >> 16) ==
+                       descriptor.inode_bitmap_csum_hi();
+        }
+
         void refresh_itable_unused(volume& v, group_descriptor& descriptor,
                                    const u8* bitmap) {
             if ((v.feature_ro_compat() & (ro_gdt_csum | ro_metadata_csum)) == 0)
@@ -174,6 +208,46 @@ namespace astia::ext4 {
                 return;
 
             bit_assign(bitmap, static_cast<u32>(block - base), true);
+        }
+
+        /// A block that carries group metadata: the two bitmaps, the inode
+        /// table, the superblock/GDT copies and their reserved growth area.
+        /// Allocation bitmap padding (blocks past the group's last valid
+        /// block) is metadata too because no file may own it.
+        bool group_metadata_block(const volume& v, u32 group,
+                                  const group_descriptor& descriptor,
+                                  u64 block, u64 base, u64 span) {
+            if (block < base || block - base >= span)
+                return true;
+
+            if (block == descriptor.block_bitmap() ||
+                block == descriptor.inode_bitmap())
+                return true;
+
+            const u64 table = descriptor.inode_table();
+            const u64 table_bytes =
+                static_cast<u64>(v.inodes_per_group()) * v.inode_size();
+
+            if (v.block_size() != 0 && table_bytes != 0) {
+                const u64 table_blocks =
+                    (table_bytes + v.block_size() - 1) / v.block_size();
+
+                if (block >= table && block - table < table_blocks)
+                    return true;
+            }
+
+            if (has_backup_super(v, group)) {
+                const u64 gdt_bytes =
+                    static_cast<u64>(v.group_count()) * v.desc_size();
+                const u64 gdt_blocks =
+                    (gdt_bytes + v.block_size() - 1) / v.block_size() +
+                    v.sb().reserved_gdt_blocks();
+
+                if (block >= base && block - base < gdt_blocks)
+                    return true;
+            }
+
+            return false;
         }
 
         u32 popcount(const u8* bitmap, u32 bits) {
@@ -298,7 +372,8 @@ namespace astia::ext4 {
 
         // A BG_INODE_UNINIT group has neither a meaningful inode bitmap nor a
         // zeroed inode table.  Zero both, mark the group initialised and let
-        // normal allocation run.
+        // normal allocation run.  The tail group may hold fewer inodes than
+        // `inodes_per_group`; its unused slots are bitmap padding.
         bool initialise_inode_group(volume& v, u32 group,
                                     group_descriptor& descriptor) {
             const u32 per_group = v.inodes_per_group();
@@ -311,14 +386,40 @@ namespace astia::ext4 {
                 return false;
             }
 
-            const u64 table = descriptor.inode_table();
             const u64 bitmap_block = descriptor.inode_bitmap();
             const u64 blocks = v.blocks_count();
 
-            if (table == 0 || table >= blocks || bitmap_block == 0 ||
-                bitmap_block >= blocks) {
+            if (bitmap_block == 0 || bitmap_block >= blocks)
                 return false;
+
+            const u32 valid = group_inode_count(group, per_group,
+                                                v.inodes_count());
+
+            u8 bitmap[4096]{};
+
+            if (valid == 0) {
+                for (u32 byte = 0; byte < block_size_value; ++byte)
+                    bitmap[byte] = 0xFF;
+
+                if (!v.write_block(bitmap_block, bitmap))
+                    return false;
+
+                descriptor.set_free_inodes_count(0);
+                descriptor.set_used_dirs_count(0);
+                descriptor.set_itable_unused(0);
+                descriptor.set_itable_unused_hi(0);
+                descriptor.set_flags(static_cast<u16>(
+                    (descriptor.flags() & ~group_flag_inode_uninit) |
+                    group_flag_inode_zeroed));
+                refresh_inode_bitmap_checksum(v, descriptor, bitmap);
+
+                return v.write_group(group, descriptor);
             }
+
+            const u64 table = descriptor.inode_table();
+
+            if (table == 0 || table >= blocks)
+                return false;
 
             const u64 table_bytes = static_cast<u64>(per_group) * inode_size_value;
             const u64 table_blocks =
@@ -334,22 +435,24 @@ namespace astia::ext4 {
                     return false;
             }
 
-            u8 bitmap[4096]{};
-
-            for (u32 bit = per_group; bit < block_size_value * 8; ++bit)
+            for (u32 bit = valid; bit < block_size_value * 8; ++bit)
                 bit_assign(bitmap, bit, true);
 
             if (!v.write_block(bitmap_block, bitmap))
                 return false;
 
-            descriptor.set_free_inodes_count(per_group);
+            descriptor.set_free_inodes_count(valid);
             descriptor.set_used_dirs_count(0);
+            descriptor.set_itable_unused(static_cast<u16>(valid & 0xFFFFu));
+
+            if (v.desc_size() >= 64)
+                descriptor.set_itable_unused_hi(static_cast<u16>(valid >> 16));
+
             descriptor.set_flags(static_cast<u16>(
                 (descriptor.flags() & ~group_flag_inode_uninit) |
                 group_flag_inode_zeroed));
 
             refresh_inode_bitmap_checksum(v, descriptor, bitmap);
-            refresh_itable_unused(v, descriptor, bitmap);
 
             return v.write_group(group, descriptor);
         }
@@ -438,6 +541,9 @@ namespace astia::ext4 {
         if (!_v.read_block(bitmap_block, bitmap))
             return false;
 
+        if (!verify_block_bitmap_checksum(_v, descriptor, bitmap))
+            return false;
+
         const u32 per_group = _v.blocks_per_group();
         const u64 base =
             static_cast<u64>(_v.first_data_block()) +
@@ -487,6 +593,17 @@ namespace astia::ext4 {
         if (!_v.read_group(group, descriptor))
             return false;
 
+        const u64 base =
+            static_cast<u64>(_v.first_data_block()) +
+            static_cast<u64>(group) * _v.blocks_per_group();
+        const u64 remaining = _v.blocks_count() - base;
+        const u64 span = remaining < _v.blocks_per_group()
+                             ? remaining
+                             : static_cast<u64>(_v.blocks_per_group());
+
+        if (group_metadata_block(_v, group, descriptor, block, base, span))
+            return false;
+
         if ((descriptor.flags() & group_flag_block_uninit) != 0)
             return false;
 
@@ -498,6 +615,9 @@ namespace astia::ext4 {
         u8 bitmap[4096];
 
         if (!_v.read_block(bitmap_block, bitmap))
+            return false;
+
+        if (!verify_block_bitmap_checksum(_v, descriptor, bitmap))
             return false;
 
         if (!bit_test(bitmap, index))
@@ -545,6 +665,9 @@ namespace astia::ext4 {
             u8 bitmap[4096];
 
             if (!_v.read_block(bitmap_block, bitmap))
+                return false;
+
+            if (!verify_inode_bitmap_checksum(_v, descriptor, bitmap))
                 return false;
 
             for (u32 index = 0; index < per_group; ++index) {
@@ -640,6 +763,9 @@ namespace astia::ext4 {
         u8 bitmap[4096];
 
         if (!_v.read_block(bitmap_block, bitmap))
+            return false;
+
+        if (!verify_inode_bitmap_checksum(_v, descriptor, bitmap))
             return false;
 
         if (!bit_test(bitmap, index))

@@ -320,6 +320,69 @@ namespace {
 
         return true;
     }
+
+    bool fail_stop_test(astia::ext4::volume& v) {
+        inode_record node;
+        u32          number = 0;
+
+        if (!check(find_target(v, number, node), "locate fail-stop file"))
+            return false;
+
+        u64 inode_block  = 0;
+        u32 inode_offset = 0;
+
+        if (!check(inode_location(v, node, inode_block, inode_offset),
+                   "locate fail-stop inode block") ||
+            !check(enable_journal_checksum(v), "enable fail-stop journal"))
+            return false;
+
+        u8 staged[4096];
+
+        if (!check(v.read_block(inode_block, staged),
+                   "read fail-stop metadata block"))
+            return false;
+
+        journal record;
+
+        if (!check(record.open(v, journal_inode), "open fail-stop journal") ||
+            !check(record.begin(v), "begin fail-stop transaction") ||
+            !check(record.stage(v, inode_block, staged),
+                   "stage fail-stop metadata block"))
+            return false;
+
+        v.attach_journal(&record);
+        journal::test_set_commit_failure(true);
+
+        const bool committed = v.commit();
+
+        journal::test_set_commit_failure(false);
+
+        if (!check(!committed, "failed checkpoint reported") ||
+            !check(v.failed(), "volume records the failed checkpoint"))
+            return false;
+
+        u8 readable[4096];
+
+        if (!check(v.read_block(inode_block, readable),
+                   "reads continue after a failed checkpoint"))
+            return false;
+
+        const bool refused =
+            check(!v.write_block(inode_block, staged),
+                  "write_block refused after failure") &&
+            check(!v.write_bytes(1024, staged, 1024),
+                  "write_bytes refused after failure") &&
+            check(!v.write_data_block(inode_block, staged),
+                  "write_data_block refused after failure") &&
+            check(!v.write_home_block(inode_block, staged),
+                  "write_home_block refused after failure") &&
+            check(!v.sync(), "sync refused after failure") &&
+            check(!v.commit(), "commit refused after failure");
+
+        v.attach_journal(nullptr);
+
+        return refused;
+    }
 } // namespace
 
 int main(int argc, char** argv) {
@@ -390,6 +453,9 @@ int main(int argc, char** argv) {
              check(record.recover(v), "recover journal") &&
              check(!record.requires_recovery(), "journal is clean") &&
              verify_target(v) && check(v.sync(), "sync recovered volume");
+    }
+    else if (std::strcmp(mode, "--commit-fail") == 0) {
+        ok = fail_stop_test(v);
     }
     else if (std::strcmp(mode, "--revoke-reset") == 0) {
         journal record;

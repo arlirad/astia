@@ -511,6 +511,24 @@ int main(int argc, char** argv) {
 
         big = {};
 
+        const char* plain_text = "filetype-less ext2 payload\n";
+        const u32   plain_length = static_cast<u32>(std::strlen(plain_text));
+
+        auto plain = astia::fs::open("/tmp/ext4/plain.txt", ASTIA_AIO_O_RDONLY);
+
+        char plain_read[64]{};
+
+        if (!check_handle(plain, "open legacy plain.txt") ||
+            !check(plain.get() != nullptr &&
+                       plain->read(plain_read, sizeof plain_read) ==
+                           static_cast<long>(plain_length),
+                   "read legacy plain.txt") ||
+            !check(std::strcmp(plain_read, plain_text) == 0,
+                   "legacy plain.txt content"))
+            return 1;
+
+        plain = {};
+
         if (!check(astia::fs::remove_path("/tmp/ext4/big.bin", false) == -EROFS,
                    "legacy unlink is read-only") ||
             !check(astia::fs::make_directory(

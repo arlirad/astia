@@ -21,6 +21,9 @@ namespace astia::ext4 {
         bool crash_after_commit     = false;
         bool crash_after_checkpoint = false;
         bool crash_observed         = false;
+#if defined(ASTIA_EXT4_TEST_HOOKS)
+        bool fail_commit            = false;
+#endif
 
         u16 load_be16(const void* source) {
             return core::be<u16>::load(source);
@@ -773,6 +776,11 @@ namespace astia::ext4 {
         if (crashed() || !_active)
             return false;
 
+#if defined(ASTIA_EXT4_TEST_HOOKS)
+        if (fail_commit)
+            return false;
+#endif
+
         if (_tag_count == 0) {
             const bool had_recover = _set_recover;
 
@@ -943,6 +951,16 @@ namespace astia::ext4 {
 
         return previous;
     }
+
+#if defined(ASTIA_EXT4_TEST_HOOKS)
+    bool journal::test_set_commit_failure(bool enabled) {
+        const bool previous = fail_commit;
+
+        fail_commit = enabled;
+
+        return previous;
+    }
+#endif
 
 #if defined(ASTIA_EXT4_TEST_HOOKS)
     bool journal::test_add_revoke(u64 block, u32 sequence) {

@@ -55,6 +55,7 @@ namespace astia::ext4 {
         bool test_add_revoke(u64 block, u32 sequence);
         void test_reset_replay();
         bool test_revoked(u64 block, u32 sequence) const;
+        static bool test_set_commit_failure(bool enabled);
 #endif
 
         private:

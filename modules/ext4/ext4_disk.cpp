@@ -1194,6 +1194,7 @@ namespace astia::ext4 {
         _hooks            = journal_hooks{};
         _writable         = false;
         _dirty            = false;
+        _failed           = false;
         _metadata_csum    = false;
         _checksum_seed    = 0;
         _group_count      = 0;
@@ -1218,9 +1219,6 @@ namespace astia::ext4 {
             return false;
 
         if ((incompat & ~allowed_incompat) != 0)
-            return false;
-
-        if ((incompat & incompat_filetype) == 0)
             return false;
 
         if ((ro & ~allowed_ro) != 0 || (ro & ro_readonly) != 0)
@@ -1401,6 +1399,10 @@ namespace astia::ext4 {
         return (_sb.feature_incompat() & incompat_extents) != 0;
     }
 
+    bool volume::has_filetype_feature() const {
+        return (_sb.feature_incompat() & incompat_filetype) != 0;
+    }
+
     u32 volume::journal_inum() const {
         return _sb.journal_inum();
     }
@@ -1547,7 +1549,8 @@ namespace astia::ext4 {
     }
 
     bool volume::write_bytes(u64 offset, const void* buffer, usz length) {
-        if (_io.write == nullptr || (buffer == nullptr && length != 0))
+        if (_failed || _io.write == nullptr ||
+            (buffer == nullptr && length != 0))
             return false;
 
         if (offset > _io.size || length > _io.size - offset)
@@ -1599,6 +1602,9 @@ namespace astia::ext4 {
 
     core::task<bool> volume::write_bytes_async(u64 offset, const void* buffer,
                                                usz length, core::cltoken token) {
+        if (_failed)
+            co_return false;
+
         if (_hooks.crashed != nullptr && _hooks.crashed(_hooks.context))
             co_return false;
 
@@ -1619,6 +1625,9 @@ namespace astia::ext4 {
                                                       const void* buffer,
                                                       usz length,
                                                       core::cltoken token) {
+        if (_failed)
+            co_return false;
+
         if (_io.write == nullptr || (buffer == nullptr && length != 0))
             co_return false;
 
@@ -1687,6 +1696,9 @@ namespace astia::ext4 {
     }
 
     bool volume::write_block(u64 block, const void* input) {
+        if (_failed)
+            return false;
+
         if (_journal != nullptr) {
             if (_hooks.crashed != nullptr && _hooks.crashed(_hooks.context))
                 return false;
@@ -1710,7 +1722,7 @@ namespace astia::ext4 {
     }
 
     bool volume::write_home_block(u64 block, const void* input) {
-        if (!_writable || block >= _sb.blocks_count())
+        if (_failed || !_writable || block >= _sb.blocks_count())
             return false;
 
         u64 offset = 0;
@@ -1732,6 +1744,9 @@ namespace astia::ext4 {
     }
 
     bool volume::write_data_block(u64 block, const void* input) {
+        if (_failed)
+            return false;
+
         if (_hooks.crashed != nullptr && _hooks.crashed(_hooks.context))
             return false;
 
@@ -1744,11 +1759,20 @@ namespace astia::ext4 {
     }
 
     bool volume::commit() {
+        if (_failed)
+            return false;
+
         if (_hooks.active != nullptr && _hooks.active(_hooks.context)) {
             if (_dirty && !write_superblock())
                 return false;
 
-            return _hooks.commit(_hooks.context, *this);
+            if (!_hooks.commit(_hooks.context, *this)) {
+                _failed = true;
+
+                return false;
+            }
+
+            return true;
         }
 
         if (_dirty)
@@ -1940,6 +1964,9 @@ namespace astia::ext4 {
     }
 
     bool volume::sync() {
+        if (_failed)
+            return false;
+
         if (!commit())
             return false;
 

@@ -386,6 +386,10 @@ namespace astia::ext4 {
             return _writable;
         }
 
+        bool failed() const {
+            return _failed;
+        }
+
         bool dirty() const {
             return _dirty;
         }
@@ -411,6 +415,7 @@ namespace astia::ext4 {
         const u8* journal_uuid() const;
         bool journal_clean() const;
         bool has_extents_feature() const;
+        bool has_filetype_feature() const;
 
         bool orphan_present() const;
 
@@ -498,6 +503,7 @@ namespace astia::ext4 {
         journal_hooks _hooks{};
         bool _writable     = false;
         bool _dirty        = false;
+        bool _failed       = false;
         bool _metadata_csum = false;
         u32  _checksum_seed = 0;
         u32  _group_count   = 0;

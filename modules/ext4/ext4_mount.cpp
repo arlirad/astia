@@ -311,6 +311,7 @@ namespace astia::ext4 {
 
         const bool has_journal = _volume.has_journal();
         const bool has_extents = _volume.has_extents_feature();
+        const bool has_filetype = _volume.has_filetype_feature();
         bool       journal_ready = false;
 
         if (has_journal) {
@@ -341,8 +342,8 @@ namespace astia::ext4 {
             }
         }
 
-        if (_volume.writable() && has_extents && journal_ready &&
-            !_journal.requires_recovery() &&
+        if (_volume.writable() && has_extents && has_filetype &&
+            journal_ready && !_journal.requires_recovery() &&
             (_volume.feature_incompat() & incompat_recover) != 0) {
             _volume.sb().set_feature_incompat(_volume.feature_incompat() &
                                               ~incompat_recover);
@@ -359,6 +360,9 @@ namespace astia::ext4 {
 
         if (!has_extents) {
             logs::warning("legacy (ext2/ext3) layout; mounting read-only");
+        }
+        else if (!has_filetype) {
+            logs::warning("dirent filetype feature missing; mounting read-only");
         }
         else if (_volume.writable()) {
             if (!has_journal) {
@@ -726,7 +730,17 @@ namespace astia::ext4 {
             return result;
         }
 
+        if (_volume.failed()) {
+            logs::error("journal checkpoint previously failed; refusing writes");
+            (void) _volume.abort_transaction();
+
+            return -EIO;
+        }
+
         if (!_volume.commit()) {
+            if (_volume.failed())
+                logs::error("journal checkpoint failed; filesystem is now read-only");
+
             (void) _volume.abort_transaction();
 
             return -EIO;
@@ -1523,6 +1537,17 @@ namespace astia::ext4 {
     mm::shptr<fs::open_file> mount::open(const char* path, u32 flags) {
         if (path == nullptr || path[0] != '/')
             return {};
+
+        const bool mutating =
+            (flags & (ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_RDWR |
+                      ASTIA_AIO_O_CREAT | ASTIA_AIO_O_TRUNC |
+                      ASTIA_AIO_O_APPEND)) != 0;
+
+        if (_volume.failed() && mutating) {
+            logs::error("journal checkpoint previously failed; open refused");
+
+            return {};
+        }
 
         core::spinlock_guard guard(_lock);
 
@@ -2353,6 +2378,12 @@ namespace astia::ext4 {
 
     bool mount::sync() {
         core::spinlock_guard guard(_lock);
+
+        if (_volume.failed()) {
+            logs::error("journal checkpoint previously failed; sync refused");
+
+            return false;
+        }
 
         return _volume.sync();
     }

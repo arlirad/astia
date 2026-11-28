@@ -3,6 +3,19 @@
 #include "ext4_disk.hpp"
 
 namespace astia::ext4 {
+    /// Number of inode numbers that belong to `group`; a tail group may be
+    /// partial because `s_inodes_count` need not cover every group slot.
+    inline u32 group_inode_count(u32 group, u32 per_group, u32 total) {
+        const u64 first = static_cast<u64>(group) * per_group;
+
+        if (first >= total)
+            return 0;
+
+        const u64 remaining = total - first;
+
+        return static_cast<u32>(remaining < per_group ? remaining : per_group);
+    }
+
     class space {
         public:
         explicit space(volume& v);

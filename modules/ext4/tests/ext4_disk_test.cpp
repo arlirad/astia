@@ -1,6 +1,18 @@
 #include "ext4_disk.hpp"
+#include "ext4_space.hpp"
 
 #include <cstdio>
+#include <cstring>
+#include <vector>
+
+namespace astia::fs {
+    bool realtime_now(u64& sec, u64& nsec) {
+        sec  = 1700000300;
+        nsec = 0;
+
+        return true;
+    }
+} // namespace astia::fs
 
 namespace {
     using astia::u16;
@@ -327,14 +339,244 @@ namespace {
 
         return true;
     }
+
+    int run_space_mode(astia::ext4::volume& volume) {
+        using astia::ext4::group_descriptor;
+        using astia::ext4::inode_record;
+        using astia::ext4::node_type;
+        using astia::ext4::space;
+
+        space allocator(volume);
+
+        const u32 group_count = volume.group_count();
+        const u32 total_free  = volume.sb().free_inodes_count();
+        std::vector<u32> group_baseline;
+        std::vector<inode_record> allocated;
+
+        group_baseline.reserve(group_count);
+
+        for (u32 group = 0; group < group_count; ++group) {
+            group_descriptor descriptor;
+
+            if (!check(volume.read_group(group, descriptor),
+                       "read inode group baseline"))
+                return 1;
+
+            group_baseline.push_back(descriptor.free_inodes_count());
+        }
+
+        allocated.reserve(total_free);
+
+        inode_record node;
+
+        while (allocator.alloc_inode(node_type::regular, node)) {
+            allocated.push_back(node);
+
+            if (allocated.size() > total_free) {
+                std::printf("FAIL: allocated more inodes than were free\n");
+
+                return 1;
+            }
+        }
+
+        if (!check(allocated.size() == total_free,
+                   "allocated every free inode") ||
+            !check(volume.sb().free_inodes_count() == 0,
+                   "superblock free inode count reached zero"))
+            return 1;
+
+        for (u32 group = 0; group < group_count; ++group) {
+            group_descriptor descriptor;
+
+            if (!check(volume.read_group(group, descriptor),
+                       "read exhausted inode group") ||
+                !check(descriptor.free_inodes_count() == 0,
+                       "group free inode count reached zero"))
+                return 1;
+        }
+
+        std::fprintf(stderr,
+                     "inode counters: allocated %zu inodes across %u groups\n",
+                     allocated.size(), group_count);
+
+        for (inode_record& value : allocated) {
+            if (!check(allocator.free_inode(value), "free allocated inode"))
+                return 1;
+        }
+
+        allocated.clear();
+
+        if (!check(volume.sb().free_inodes_count() == total_free,
+                   "superblock free inode count restored"))
+            return 1;
+
+        for (u32 group = 0; group < group_count; ++group) {
+            group_descriptor descriptor;
+
+            if (!check(volume.read_group(group, descriptor),
+                       "read restored inode group") ||
+                !check(descriptor.free_inodes_count() == group_baseline[group],
+                       "group free inode count restored"))
+                return 1;
+        }
+
+        group_descriptor group0;
+
+        if (!check(volume.read_group(0, group0), "read group 0"))
+            return 1;
+
+        u8 block_bitmap[4096];
+        u8 inode_bitmap[4096];
+
+        if (!check(volume.read_block(group0.block_bitmap(), block_bitmap),
+                   "read block bitmap") ||
+            !check(volume.read_block(group0.inode_bitmap(), inode_bitmap),
+                   "read inode bitmap"))
+            return 1;
+
+        const u8 block_saved = block_bitmap[0];
+        const u8 inode_saved = inode_bitmap[0];
+
+        block_bitmap[0] = static_cast<u8>(block_bitmap[0] ^ 0xFF);
+
+        if (!check(volume.write_block(group0.block_bitmap(), block_bitmap),
+                   "corrupt block bitmap"))
+            return 1;
+
+        const u64 blocks_before  = volume.sb().free_blocks_count();
+        const u32 group_before   = group0.free_blocks_count();
+        u64       allocated_block = 0;
+        const bool block_refused =
+            !allocator.alloc_block_in_group(0, allocated_block);
+
+        if (!check(block_refused, "block allocation refused a bad bitmap") ||
+            !check(volume.sb().free_blocks_count() == blocks_before,
+                   "bad block bitmap left the superblock free count alone"))
+            return 1;
+
+        if (!check(volume.read_group(0, group0), "re-read group after refusal") ||
+            !check(group0.free_blocks_count() == group_before,
+                   "bad block bitmap left the group free count alone") ||
+            !check(volume.read_inode(2, node),
+                   "volume still readable after refused allocation"))
+            return 1;
+
+        block_bitmap[0] = block_saved;
+
+        if (!check(volume.write_block(group0.block_bitmap(), block_bitmap),
+                   "restore block bitmap") ||
+            !check(allocator.alloc_block_in_group(0, allocated_block),
+                   "block allocation works after restore") ||
+            !check(allocator.free_block(allocated_block),
+                   "restored block can be freed"))
+            return 1;
+
+        inode_bitmap[0] = static_cast<u8>(inode_bitmap[0] ^ 0xFF);
+
+        if (!check(volume.write_block(group0.inode_bitmap(), inode_bitmap),
+                   "corrupt inode bitmap"))
+            return 1;
+
+        const u32 inodes_before = volume.sb().free_inodes_count();
+
+        inode_record fresh;
+        const bool inode_refused = !allocator.alloc_inode(node_type::regular, fresh);
+
+        if (!check(inode_refused, "inode allocation refused a bad bitmap") ||
+            !check(volume.sb().free_inodes_count() == inodes_before,
+                   "bad inode bitmap left the superblock free count alone"))
+            return 1;
+
+        inode_bitmap[0] = inode_saved;
+
+        if (!check(volume.write_block(group0.inode_bitmap(), inode_bitmap),
+                   "restore inode bitmap") ||
+            !check(allocator.alloc_inode(node_type::regular, fresh),
+                   "inode allocation works after restore") ||
+            !check(allocator.free_inode(fresh),
+                   "restored inode can be freed"))
+            return 1;
+
+        std::fprintf(stderr,
+                     "bitmap checksums: block refusal=%d inode refusal=%d\n",
+                     block_refused ? 1 : 0, inode_refused ? 1 : 0);
+
+        auto refuses_metadata = [&](u64 target) -> bool {
+            u8 before[4096];
+            u8 after[4096];
+
+            if (!volume.read_block(group0.block_bitmap(), before))
+                return false;
+
+            const bool freed = allocator.free_block(target);
+
+            if (!volume.read_block(group0.block_bitmap(), after))
+                return false;
+
+            const bool same =
+                std::memcmp(before, after, volume.block_size()) == 0;
+
+            return !freed && same;
+        };
+
+        const u64 base =
+            static_cast<u64>(volume.first_data_block());
+
+        if (!check(refuses_metadata(group0.block_bitmap()),
+                   "free refuses the block bitmap") ||
+            !check(refuses_metadata(group0.inode_bitmap()),
+                   "free refuses the inode bitmap") ||
+            !check(refuses_metadata(group0.inode_table()),
+                   "free refuses the inode table") ||
+            !check(refuses_metadata(base),
+                   "free refuses the superblock/GDT blocks"))
+            return 1;
+
+        std::fprintf(stderr,
+                     "reserved blocks: block bitmap, inode bitmap, inode table "
+                     "and superblock/GDT refused\n");
+
+        group_descriptor group1;
+
+        if (volume.group_count() > 1 &&
+            check(volume.read_group(1, group1), "read backup group")) {
+            u64 group_block = 0;
+
+            if ((group1.flags() & astia::ext4::group_flag_block_uninit) != 0) {
+                if (!check(allocator.alloc_block_in_group(1, group_block),
+                           "initialise backup group allocation") ||
+                    !check(allocator.free_block(group_block),
+                           "free an initialised backup-group block"))
+                    return 1;
+            }
+
+            const u64 backup_base =
+                static_cast<u64>(volume.first_data_block()) +
+                static_cast<u64>(volume.blocks_per_group());
+
+            if (!check(!allocator.free_block(backup_base),
+                       "free refuses the backup superblock/GDT blocks"))
+                return 1;
+
+            std::fprintf(stderr,
+                         "reserved blocks: backup superblock/GDT refused\n");
+        }
+
+        if (!check(allocator.flush(), "flush space mode"))
+            return 1;
+
+        return 0;
+    }
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) {
-        std::printf("usage: %s IMAGE\n", argv[0]);
+    if (argc < 2 || argc > 3) {
+        std::printf("usage: %s IMAGE [MODE]\n", argv[0]);
 
         return 2;
     }
+
+    const char* mode = argc > 2 ? argv[2] : nullptr;
 
     host_device device;
     device.file = std::fopen(argv[1], "r+b");
@@ -374,6 +616,34 @@ int main(int argc, char** argv) {
         !check(volume.metadata_csum(), "metadata checksums enabled") ||
         !check(volume.inode_size() == 256, "inode size is 256"))
         return 1;
+
+    if (!check(astia::ext4::group_inode_count(0, 496, 992) == 496,
+               "full inode group count") ||
+        !check(astia::ext4::group_inode_count(1, 496, 992) == 496,
+               "second full inode group count") ||
+        !check(astia::ext4::group_inode_count(2, 496, 1000) == 8,
+               "partial inode group count") ||
+        !check(astia::ext4::group_inode_count(2, 496, 992) == 0,
+               "zero-length inode group count") ||
+        !check(astia::ext4::group_inode_count(4, 496, 992) == 0,
+               "group beyond the inode count"))
+        return 1;
+
+    if (mode != nullptr) {
+        const bool space_mode = std::strcmp(mode, "space") == 0;
+
+        if (!check(space_mode, "known disk test mode"))
+            return 2;
+
+        if (run_space_mode(volume) != 0)
+            return 1;
+
+        std::fclose(device.file);
+
+        std::printf("OK\n");
+
+        return 0;
+    }
 
     if (!check(volume.sb().verify_checksum(), "superblock checksum") ||
         !check(volume.sb().magic() == astia::ext4::super_magic, "superblock magic"))
