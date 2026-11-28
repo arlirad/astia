@@ -22,5 +22,5 @@ Wait returns zero; wake returns the number of woken waiters.
 
 - `-EAGAIN`: The word no longer equals the expected value.
 - `-EFAULT`: The futex word is not accessible userspace memory.
-- `-EINVAL`: The operation is unknown.
+- `-EINVAL`: The operation is unknown, or the futex word is not 4-byte aligned.
 - `-ETIMEDOUT`: The absolute CLOCK_MONOTONIC timeout elapsed.
