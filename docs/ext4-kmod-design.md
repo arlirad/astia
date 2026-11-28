@@ -113,8 +113,8 @@ path.
 `volume::open()` accepts the incompatible features `filetype`, `recover`,
 `extents`, `64bit`, `csum_seed`, `largedir` and `flex_bg`, and the
 read-only-compatible features `sparse_super`, `large_file`, `huge_file`,
-`gdt_csum`, `dir_nlink`, `extra_isize`, `metadata_csum` and
-`orphan_present`.
+`gdt_csum`, `dir_nlink`, `extra_isize`, `quota`, `metadata_csum`, `project`,
+`verity` and `orphan_present`.
 Compat features are not refused; `sparse_super2` is honoured when picking
 backup superblock/GDT locations for lazy group initialisation. `csum_seed`
 requires `metadata_csum`, as does `gdt_csum`; `metadata_csum`
@@ -138,7 +138,15 @@ is registered in the orphan file (or legacy list) before `links_count` reaches
 zero, so a crash before the final close is reclaimed at the next mount instead
 of leaking until fsck.
 
-Everything else is refused at open: inline data, bigalloc, encryption, quota,
+`quota`, `project` and `verity` are accepted without changing mount behaviour:
+they do not force a read-only mount. Quota accounting and verity verification
+are not performed, and a read-write mount logs once when either feature is
+present; quota files are ordinary inodes that the allocator never touches, and
+`i_projid` is preserved because inode writes store the whole raw inode record.
+Project ids are therefore carried through create, chmod/chown, rename and
+truncate unchanged; new inodes start with project id 0.
+
+Everything else is refused at open: inline data, bigalloc, encryption,
 external journal devices, unknown feature bits, and the read-only flag. A
 filesystem without `extents` (ext2/ext3) is accepted read-only; `filetype` is
 required. The mount additionally rejects images with blocks beyond the source
@@ -201,7 +209,10 @@ is full fails.
   including the replayed 8 KiB file contents.
 - `ext4_stock_test` mounts stock `mke2fs` images with 1 KiB and 4 KiB blocks
   and default features through the RW tool, then checks the outputs with
-  `e2fsck -fn`, `dumpe2fs` and `debugfs`.
+  `e2fsck -fn`, `dumpe2fs` and `debugfs`. It also mounts 16 MiB fixtures made
+  with `-O quota`, `-O project` and `-O verity`, verifies the feature bits and
+  mounted writes, checks that `i_projid` survives, and accepts the quota-usage
+  drift that fsck reports until the quota files are reconciled.
 - `ext4_big_test` builds a sparse 17 TiB image (`mke2fs -b 4096`), asserts
   that its block count exceeds 2^32 and that `64bit` is present, allocates,
   writes and frees a block in the last group and in a `BLOCK_UNINIT` group

@@ -1213,7 +1213,8 @@ namespace astia::ext4 {
             incompat_csum_seed | incompat_largedir | incompat_flex_bg;
         const u32 allowed_ro =
             ro_sparse_super | ro_large_file | ro_huge_file | ro_gdt_csum | ro_dir_nlink |
-            ro_extra_isize | ro_metadata_csum | ro_orphan_present;
+            ro_extra_isize | ro_quota | ro_metadata_csum | ro_project | ro_verity |
+            ro_orphan_present;
 
         if ((incompat & incompat_inline_data) != 0)
             return false;

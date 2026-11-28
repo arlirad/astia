@@ -43,8 +43,11 @@ namespace astia::ext4 {
     inline constexpr u32 ro_gdt_csum             = 0x0010;
     inline constexpr u32 ro_dir_nlink            = 0x0020;
     inline constexpr u32 ro_extra_isize          = 0x0040;
+    inline constexpr u32 ro_quota                = 0x0100;
     inline constexpr u32 ro_metadata_csum        = 0x0400;
     inline constexpr u32 ro_readonly             = 0x1000;
+    inline constexpr u32 ro_project              = 0x2000;
+    inline constexpr u32 ro_verity               = 0x8000;
     inline constexpr u32 ro_orphan_present       = 0x10000;
 
     inline constexpr u32 orphan_file_magic = 0x0B10CA04;

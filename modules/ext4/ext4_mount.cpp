@@ -411,6 +411,15 @@ namespace astia::ext4 {
             return false;
         }
 
+        if (writable) {
+            const u32 unenforced =
+                _volume.feature_ro_compat() & (ro_quota | ro_verity);
+
+            if (unenforced != 0)
+                logs::warning("ro_compat features 0x%x not enforced (quota/verity)",
+                              unenforced);
+        }
+
         return true;
     }
 

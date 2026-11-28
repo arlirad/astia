@@ -123,7 +123,11 @@ table of 64 open inodes; opening another inode when it is full fails.
 - Stock `mke2fs` layouts mount read-write: `flex_bg` allocation, 64-byte group
   descriptors with the `64bit` feature, and `metadata_csum_seed` are supported.
   `RO_COMPAT_ORPHAN_PRESENT` is accepted and its pending orphans are cleaned up
-  before the mount is usable.
+  before the mount is usable. `RO_COMPAT_QUOTA`, `RO_COMPAT_PROJECT` and
+  `RO_COMPAT_VERITY` are accepted too and never force a read-only mount: quota
+  accounting and verity verification are not performed (the mount logs once
+  when either feature is present on a read-write mount), while `i_projid` is
+  read and written back as part of the raw inode record.
 - Block numbers, byte offsets, group counts and descriptor offsets are 64-bit.
   Volumes larger than 16 TiB and block numbers above 2^32 are supported; only
   legacy indirect-block inodes stay limited to 32-bit pointers. Groups marked
@@ -156,7 +160,11 @@ table of 64 open inodes; opening another inode when it is full fails.
   `dumpe2fs` and `debugfs`, including the replayed 8 KiB file contents.
 - `ext4_stock_test` mounts stock `mke2fs` images (1 KiB and 4 KiB blocks,
   default features) through the same tool in `normal` mode and checks the
-  output with `e2fsck -fn`, `dumpe2fs` and `debugfs`.
+  output with `e2fsck -fn`, `dumpe2fs` and `debugfs`. It also runs 16 MiB
+  fixtures made with `-O quota`, `-O project` and `-O verity`, verifies the
+  feature survives on the output, and checks mounted writes, `i_projid`
+  preservation and, for quota, that the only pre-reconcile fsck finding is the
+  expected quota-usage drift.
 - `ext4_big_test` creates a sparse 17 TiB `mke2fs` image, verifies with
   `dumpe2fs` that it has more than 2^32 blocks and the `64bit` feature,
   allocates/writes/frees blocks above 2^32 in the last group and in a
