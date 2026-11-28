@@ -99,7 +99,8 @@ init_userspace() {
 
     init_wget
 
-    if timeout 45 git -C "$root" submodule update --init user/nano; then
+    if timeout 45 git -C "$root" submodule update --init user/nano &&
+       { test -x "$nano_path/autogen.sh" || test -x "$nano_path/configure"; }; then
         exit 0
     fi
 
