@@ -1174,8 +1174,10 @@ namespace astia::ext4 {
         if (v.has_bigalloc())
             return false;
 
+        // Inline inodes keep their payload in i_block and the inode body, so
+        // there are no data or pointer blocks to free.
         if ((node.flags() & inode_inline_data) != 0)
-            return false;
+            return true;
 
         if ((node.flags() & inode_extents) == 0)
             return indirect::free_all(v, alloc, node);

@@ -40,6 +40,10 @@ namespace {
     constexpr u32 ext3_payload_size          = 400 * 1024;
     constexpr u32 ext3_truncated_size        = 100 * 1024;
     constexpr u32 ext3_initial_write         = 300 * 1024;
+    constexpr u32 inline_grown_size          = 300;
+    constexpr u32 inline_tiny_size           = 10;
+    constexpr u32 inline_block_size          = 200;
+    constexpr u32 inline_append_size         = 50;
 
     u8 payload[payload_size];
     u8 readback[payload_size];
@@ -47,6 +51,7 @@ namespace {
     u8 legacy_rw_buffer[legacy_rw_payload_size];
     u8 ext3_buffer[ext3_payload_size];
     u8 ext3_readback[ext3_payload_size];
+    u8 inline_rw_buffer[512];
 
     u32 parking_events = 0;
 
@@ -800,11 +805,11 @@ int main(int argc, char** argv) {
     }
 
     if (std::strcmp(mode, "inline-read") == 0) {
-        if (!initialize_runtime(false))
+        if (!initialize_runtime())
             return 1;
 
-        if (!check(astia::fs::read_only_path("/tmp/ext4"),
-                   "inline_data mount is read-only"))
+        if (!check(!astia::fs::read_only_path("/tmp/ext4"),
+                   "inline_data mount is writable"))
             return 1;
 
         struct inline_file {
@@ -887,11 +892,176 @@ int main(int argc, char** argv) {
                 return 1;
         }
 
-        if (!check(astia::fs::remove_path("/tmp/ext4/tiny.txt", false) == -EROFS,
-                   "inline unlink is read-only") ||
-            !check(astia::fs::unmount_type("/tmp/ext4") == 0,
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
                    "unmount inline_data image") ||
             !check(fake_device.store(output), "store inline_data image"))
+            return 1;
+
+        std::printf("OK\n");
+
+        return 0;
+    }
+
+    if (std::strcmp(mode, "inline-rw") == 0) {
+        if (!initialize_runtime())
+            return 1;
+
+        if (!check(!astia::fs::read_only_path("/tmp/ext4"),
+                   "inline_data mount is writable"))
+            return 1;
+
+        auto small = astia::fs::open("/tmp/ext4/small.txt", ASTIA_AIO_O_RDWR);
+
+        if (!check_handle(small, "open inline small.txt for rewrite") ||
+            !check(write_pattern(*small, inline_rw_buffer, inline_grown_size, 0),
+                   "rewrite small.txt"))
+            return 1;
+
+        if (!check(small->size() == static_cast<long>(inline_grown_size),
+                   "rewritten small.txt size"))
+            return 1;
+
+        small = {};
+
+        auto grown = astia::fs::open("/tmp/ext4/small.txt", ASTIA_AIO_O_RDONLY);
+
+        if (!check_handle(grown, "reopen rewritten small.txt") ||
+            !check(grown.get() != nullptr &&
+                       grown->read(inline_rw_buffer, inline_grown_size) ==
+                           static_cast<long>(inline_grown_size),
+                   "read rewritten small.txt") ||
+            !check(verify_payload_prefix(inline_rw_buffer, inline_grown_size),
+                   "rewritten small.txt content"))
+            return 1;
+
+        grown = {};
+
+        auto tiny = astia::fs::open("/tmp/ext4/tiny.txt", ASTIA_AIO_O_RDWR);
+
+        if (!check_handle(tiny, "open inline tiny.txt for truncate") ||
+            !check(tiny.get() != nullptr && tiny->truncate(inline_tiny_size) == 0,
+                   "truncate tiny.txt") ||
+            !check(tiny.get() != nullptr &&
+                       tiny->size() == static_cast<long>(inline_tiny_size),
+                   "truncated tiny.txt size") ||
+            !check(tiny.get() != nullptr &&
+                       tiny->read(inline_rw_buffer, inline_tiny_size) ==
+                           static_cast<long>(inline_tiny_size),
+                   "read truncated tiny.txt") ||
+            !check(verify_payload_prefix(inline_rw_buffer, inline_tiny_size),
+                   "truncated tiny.txt content"))
+            return 1;
+
+        tiny = {};
+
+        const char* created_text = "inline child payload\n";
+
+        const u32 created_length = static_cast<u32>(std::strlen(created_text));
+
+        auto created = astia::fs::open("/tmp/ext4/inl/new.txt",
+                                       ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY);
+
+        if (!check_handle(created, "create /inl/new.txt") ||
+            !check(created.get() != nullptr &&
+                       created->write(created_text, created_length) ==
+                           static_cast<long>(created_length),
+                   "write /inl/new.txt"))
+            return 1;
+
+        created = {};
+
+        bool new_seen    = false;
+        bool nested_seen = false;
+
+        for (u64 index = 0; index < 32; ++index) {
+            char name[256]{};
+
+            astia::fs::file_type entry_type{};
+
+            const long rc = astia::fs::read_directory("/tmp/ext4/inl", index, name,
+                                                      sizeof name, &entry_type, nullptr);
+
+            if (rc == 0)
+                break;
+
+            if (!check(rc > 0, "enumerate de-inlined /inl"))
+                return 1;
+
+            if (std::strcmp(name, "new.txt") == 0) {
+                new_seen = true;
+
+                if (!check(entry_type == astia::fs::file_type::regular,
+                           "/inl/new.txt type"))
+                    return 1;
+            }
+
+            if (std::strcmp(name, "nested.txt") == 0)
+                nested_seen = true;
+        }
+
+        if (!check(new_seen && nested_seen, "de-inlined /inl lists both entries"))
+            return 1;
+
+        auto read_new = astia::fs::open("/tmp/ext4/inl/new.txt", ASTIA_AIO_O_RDONLY);
+
+        char new_read[64]{};
+
+        if (!check_handle(read_new, "read /inl/new.txt") ||
+            !check(read_new.get() != nullptr &&
+                       read_new->read(new_read, sizeof new_read) ==
+                           static_cast<long>(created_length),
+                   "read /inl/new.txt content") ||
+            !check(std::strcmp(new_read, created_text) == 0,
+                   "/inl/new.txt content matches"))
+            return 1;
+
+        read_new = {};
+
+        auto block = astia::fs::open("/tmp/ext4/block.txt", ASTIA_AIO_O_RDWR);
+
+        for (u32 i = 0; i < inline_append_size; ++i) {
+            inline_rw_buffer[i] = pattern_byte(inline_block_size + i);
+        }
+
+        if (!check_handle(block, "open block.txt for append") ||
+            !check(block.get() != nullptr &&
+                       block->write(inline_rw_buffer, inline_append_size,
+                                    inline_block_size) ==
+                           static_cast<long>(inline_append_size),
+                   "append block.txt") ||
+            !check(block.get() != nullptr &&
+                       block->size() ==
+                           static_cast<long>(inline_block_size + inline_append_size),
+                   "appended block.txt size"))
+            return 1;
+
+        block = {};
+
+        auto block_read = astia::fs::open("/tmp/ext4/block.txt", ASTIA_AIO_O_RDONLY);
+
+        constexpr u32 block_total = inline_block_size + inline_append_size;
+
+        if (!check_handle(block_read, "reopen appended block.txt") ||
+            !check(block_read.get() != nullptr &&
+                       block_read->read(inline_rw_buffer, block_total) ==
+                           static_cast<long>(block_total),
+                   "read appended block.txt") ||
+            !check(verify_payload_prefix(inline_rw_buffer, block_total),
+                   "appended block.txt content"))
+            return 1;
+
+        block_read = {};
+
+        if (!check(astia::fs::remove_path("/tmp/ext4/dir/nested.txt", false) == 0,
+                   "unlink de-inlined /dir/nested.txt") ||
+            !check(astia::fs::node_type("/tmp/ext4/dir/nested.txt") ==
+                       astia::fs::directory_unknown,
+                   "/dir/nested.txt is gone"))
+            return 1;
+
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
+                   "unmount mutated inline_data image") ||
+            !check(fake_device.store(output), "store mutated inline_data image"))
             return 1;
 
         std::printf("OK\n");

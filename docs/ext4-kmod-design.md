@@ -88,17 +88,34 @@ is still block-unit on disk (cluster-unit extents never landed in ext4), so the
 block mapper serves file, directory and journal reads unchanged; allocation,
 truncate and free refuse a bigalloc volume and every write returns `-EROFS`.
 
-Inline-data filesystems (`INCOMPAT_INLINE_DATA`) are accepted and mounted
-read-only after a dirty journal is replayed when the device is writable, with
-no checksum upgrade, journal attach or orphan cleanup. A regular file keeps the
+Inline-data filesystems (`INCOMPAT_INLINE_DATA`) are read-write when
+`filetype` and `extents` are present (without `extents` the mount stays
+read-only, because de-inlining needs an extent root). A regular file keeps the
 first 60 bytes of its contents in `i_block` and the remainder in the
 inode-body extended attribute `system.data`; a directory keeps its parent inode
 in `i_block[0]` and its entries in the following 56 bytes, with a second
 dirent region in `system.data`. The inode-body attribute header starts at
 `128 + i_extra_isize` (magic `0xEA020000`), the matching entry must be
 in-inode (`e_value_inum == 0`), and its offsets are relative to the first
-entry. Reads use only those regions and never the extent mapper; inline write
-paths are unsupported and all writes return `-EROFS`.
+entry. Reads, lookups, iteration and `i_block[0]` parent reads use only those
+regions and never the extent mapper.
+
+The first mutation of an inline inode de-inlines it inside the caller's
+journal transaction, before the normal extent and directory paths run.
+`mount::deinline` copies a file's `min(i_size, 60)` `i_block` bytes and the
+`system.data` tail into a block-size scratch, clears `INLINE_DATA`, writes an
+empty extent root and allocates logical block 0, then writes the scratch block
+back; `i_size` is unchanged and the stale `system.data` entry remains as an
+ordinary xattr (`e2fsck -fn` accepts it). A directory collects its entries from
+both inline regions into a bounded buffer, keeps `i_block[0]` as the parent,
+and materialises `.`, `..` and the collected names into a classic dirent block
+through the existing insertion and checksum helpers before using the linear
+directory path. A directory moved across parents keeps its inline entries and
+only rewrites `i_block[0]`; the destination parent is de-inlined so the name can
+be inserted. Truncating an inline file to zero only clears `i_size`; a
+non-zero truncate, any write, and every directory mutation first de-inlines
+the affected inode or parent. Inline nodes own no data blocks, so
+`extent::free_all` treats them as empty when they are deleted.
 
 Meta-block-group filesystems (`INCOMPAT_META_BG`) are fully writable. The
 descriptor block for index `i = group / (block_size / desc_size)` is the normal
@@ -223,7 +240,8 @@ truncate unchanged; new inodes start with project id 0.
 
 Everything else is refused at open: encryption, external journal devices,
 unknown feature bits, and the read-only flag. Bigalloc is accepted but mounts
-read-only, and inline data is accepted but mounts read-only. A filesystem
+read-only; inline data mounts read-write when `filetype` and `extents` are
+present. A filesystem
 without `extents` (ext2/ext3) is accepted read-write when `filetype` is
 present; a filesystem without `filetype` mounts read-only.
 The mount additionally rejects images with blocks beyond the source device, or
@@ -327,8 +345,12 @@ is full fails.
   both fixture and output with `e2fsck -fn`; an `inline_data` phase reads a
   30-byte inline file, a 100-byte file spanning `i_block` and `system.data`, a
   200-byte file in normal blocks, and inline directories `/inl` and `/dir`,
-  while `debugfs` checks the inline flag and `e2fsck -fn` checks the unchanged
-  image; a third phase crafts an indirect ext4 inode with `debugfs` and
+  then mounts the result read-write in `inline-rw` mode: it overwrites the
+  100-byte file with 300 patterned bytes, truncates the 30-byte file to 10,
+  creates and rereads `/inl/new.txt`, appends to `/block.txt` and unlinks
+  `/dir/nested.txt`, after which `debugfs` proves the inline flags are gone and
+  the sizes/content match while `e2fsck -fn` accepts the image; a third phase
+  crafts an indirect ext4 inode with `debugfs` and
   verifies that `legacy-unlink` frees it and leaves a clean image.
 - `ext4_ext3_rw_test` writes, appends and truncates a 300+100 KiB indirect
   file on a 32 MiB ext3 image, exercises directory mutation, and checks the
@@ -357,8 +379,9 @@ that a real VFS replay recovers the committed file contents.
 - HTree enumeration remains a linear scan; lookup and insertion use the index,
   with lookup falling back to the linear scan. Root growth is implemented but
   not exercised by a fixture.
-- xattrs, ACLs, encryption, and inline-data writes (inline files and
-  directories are read-only).
+- xattrs, ACLs, encryption, and case folding. Inline-data files and
+  directories are read-write: the first mutation de-inlines them into normal
+  blocks and leaves the stale `system.data` attribute in place.
 - Legacy indirect-block inodes remain limited to 32-bit block pointers, so such
   inodes cannot address blocks above 2^32; extents inodes have no such limit.
 - ext2 has no journal: an ext3 filesystem gets ordered journaled metadata and

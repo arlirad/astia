@@ -154,6 +154,7 @@ printf 'inline nested payload\n' >"$inline_root/inl/nested.txt"
 printf 'dir nested payload\n' >"$inline_root/dir/nested.txt"
 
 inline=${work}/inline.img
+inline_read=${work}/inline-read.img
 inline_out=${work}/inline-out.img
 
 E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 1024 -I 256 \
@@ -186,13 +187,112 @@ if debugfs -R 'stat /block.txt' "$inline" 2>/dev/null |
     exit 1
 fi
 
-run_tool inline-read "$inline" "$inline_out" "${work}/inline.log"
+run_tool inline-read "$inline" "$inline_read" "${work}/inline.log"
 
 e2fsck -fn "$inline"
+e2fsck -fn "$inline_read"
+
+run_tool inline-rw "$inline_read" "$inline_out" "${work}/inline-rw.log"
+
 e2fsck -fn "$inline_out"
 
-if ! cmp -s "$inline" "$inline_out"; then
-    echo "inline_data image changed during a read-only mount" >&2
+if cmp -s "$inline_read" "$inline_out"; then
+    echo "inline_data mutations did not change the image" >&2
+    exit 1
+fi
+
+write_pattern "${work}/inline-small.expected" 300
+write_pattern "${work}/inline-tiny.expected" 10
+write_pattern "${work}/inline-block.expected" 200
+
+python3 - "${work}/inline-block.expected" <<'PY'
+import sys
+
+path = sys.argv[1]
+
+with open(path, 'ab') as handle:
+    handle.write(bytes((i * 37 + 11) & 0xFF for i in range(200, 250)))
+PY
+
+small_stat=$(debugfs -R 'stat /small.txt' "$inline_out" 2>/dev/null)
+printf '%s\n' "$small_stat"
+
+if printf '%s\n' "$small_stat" | grep -q 'Flags: 0x10000000'; then
+    echo "/small.txt still carries the inline-data flag" >&2
+    exit 1
+fi
+
+if ! printf '%s\n' "$small_stat" | grep -q 'Size: 300'; then
+    echo "/small.txt was not grown to 300 bytes" >&2
+    exit 1
+fi
+
+debugfs -R "dump /small.txt ${work}/inline-small.actual" "$inline_out" \
+    >/dev/null 2>&1
+
+if ! cmp -s "${work}/inline-small.expected" "${work}/inline-small.actual"; then
+    echo "/small.txt content mismatch after de-inline" >&2
+    exit 1
+fi
+
+tiny_stat=$(debugfs -R 'stat /tiny.txt' "$inline_out" 2>/dev/null)
+printf '%s\n' "$tiny_stat"
+
+if ! printf '%s\n' "$tiny_stat" | grep -q 'Size: 10'; then
+    echo "/tiny.txt was not truncated to 10 bytes" >&2
+    exit 1
+fi
+
+debugfs -R "dump /tiny.txt ${work}/inline-tiny.actual" "$inline_out" \
+    >/dev/null 2>&1
+
+if ! cmp -s "${work}/inline-tiny.expected" "${work}/inline-tiny.actual"; then
+    echo "/tiny.txt prefix mismatch after truncate" >&2
+    exit 1
+fi
+
+inl_stat=$(debugfs -R 'stat /inl' "$inline_out" 2>/dev/null)
+printf '%s\n' "$inl_stat"
+
+if printf '%s\n' "$inl_stat" | grep -q 'Flags: 0x10000000'; then
+    echo "/inl still carries the inline-data flag" >&2
+    exit 1
+fi
+
+inl_listing=$(debugfs -R 'ls -l /inl' "$inline_out" 2>/dev/null)
+printf '%s\n' "$inl_listing"
+
+if ! printf '%s\n' "$inl_listing" | grep -Eq '(^|[[:space:]])new\.txt$'; then
+    echo "/inl does not list new.txt after de-inline" >&2
+    exit 1
+fi
+
+if ! printf '%s\n' "$inl_listing" | grep -Eq '(^|[[:space:]])nested\.txt$'; then
+    echo "/inl lost nested.txt during de-inline" >&2
+    exit 1
+fi
+
+printf 'inline child payload\n' >"${work}/inline-new.expected"
+
+debugfs -R "dump /inl/new.txt ${work}/inline-new.actual" "$inline_out" \
+    >/dev/null 2>&1
+
+if ! cmp -s "${work}/inline-new.expected" "${work}/inline-new.actual"; then
+    echo "/inl/new.txt content mismatch" >&2
+    exit 1
+fi
+
+debugfs -R "dump /block.txt ${work}/inline-block.actual" "$inline_out" \
+    >/dev/null 2>&1
+
+if ! cmp -s "${work}/inline-block.expected" "${work}/inline-block.actual"; then
+    echo "/block.txt content mismatch after append" >&2
+    exit 1
+fi
+
+if debugfs -R 'stat /dir/nested.txt' "$inline_out" 2>/dev/null |
+    grep -q 'Inode:'; then
+    echo "/dir/nested.txt survived the de-inlined unlink" >&2
     exit 1
 fi
 

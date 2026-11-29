@@ -1024,6 +1024,20 @@ namespace astia::ext4 {
         return raw + 0x28;
     }
 
+    void inode_record::init_extent_root() {
+        u8* area = block_area();
+
+        for (u32 i = 0; i < 60; ++i) {
+            area[i] = 0;
+        }
+
+        store16(area, extent_magic);
+        store16(area + 2, 0);
+        store16(area + 4, 4);
+        store16(area + 6, 0);
+        store32(area + 8, 0);
+    }
+
     bool inode_record::has_checksum_hi() const {
         return inode_size >= 132 && extra_isize() >= 4;
     }

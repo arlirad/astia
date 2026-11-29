@@ -344,6 +344,8 @@ namespace astia::ext4 {
         bool      set_block_pointer(u32 index, u64 block);
         u8*       block_area();
         const u8* block_area() const;
+        /// Zero the 60 inline/block area and write an empty extent root.
+        void init_extent_root();
 
         void compute_checksum(u32 seed);
         bool verify_checksum(u32 seed) const;

@@ -500,14 +500,7 @@ namespace astia::ext4 {
             if ((type == node_type::regular || type == node_type::directory) &&
                 v.has_extents_feature()) {
                 out.set_flags(inode_extents);
-
-                u8* area = out.block_area();
-
-                store16(area, extent_magic);
-                store16(area + 2, 0);
-                store16(area + 4, 4);
-                store16(area + 6, 0);
-                store32(area + 8, 0);
+                out.init_extent_root();
             }
 
             return v.write_inode(out);

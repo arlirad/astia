@@ -22,10 +22,12 @@ kernel filesystem registry from `module_main.cpp`.
   journal exactly like ext4, while ext2 without a journal writes through the
   direct block path. Bigalloc images are accepted read-only: a dirty journal is
   replayed first, then the mount is declared read-only without journal attach
-  or orphan processing. `inline_data` images are accepted read-only too: small
-  files and directories stored in the inode (`i_block` plus the inode-body
-  `system.data` attribute) are readable, and every write returns `-EROFS`.
-  A filesystem without `filetype` remains read-only. MMP images
+  or orphan processing. Inline-data images (`INCOMPAT_INLINE_DATA`) mount
+  read-write when the `filetype` and `extents` features are present: reads use
+  the inode-body layout (`i_block` plus the `system.data` attribute) directly,
+  and the first mutation of an inline inode de-inlines it before the normal
+  extent paths run. A filesystem without `filetype` remains read-only, and so
+  does inline data without `extents`. MMP images
   (`INCOMPAT_MMP`) mount read-write: the mount takes over a clean
   `s_mmp_block`, refuses an active foreign writer, refreshes the block from
   filesystem activity (no idle timer) and releases it clean on unmount. A
@@ -155,12 +157,17 @@ table of 64 open inodes; opening another inode when it is full fails.
   never silently continues after a mid-split write failure. Journaled volumes
   stage the sequence and apply it atomically.
 - No xattrs, ACLs, or encryption. Inline data (`INCOMPAT_INLINE_DATA`) is
-  read-only: a regular file keeps the first 60 bytes in `i_block` and the rest
+  read-write. A regular file keeps the first 60 bytes in `i_block` and the rest
   in the inode-body `system.data` extended attribute, while an inline directory
   keeps the parent inode in `i_block[0]` and its dirents in the following 56
-  bytes plus the `system.data` value. Inline files and directories are read
-  through those two regions; the mount is forced read-only after journal
-  replay, and inline write paths remain unsupported.
+  bytes plus the `system.data` value. Reads and directory lookups/iteration use
+  those two regions. The first mutation de-inlines the inode inside the
+  caller's transaction: a file copies its bytes into a freshly allocated
+  logical block 0 (the extent root then replaces `i_block`), and a directory
+  materialises `.`, `..` and its entries into a classic dirent block before the
+  normal linear/HTree paths take over. The stale `system.data` attribute is
+  left in place as an ordinary xattr; `e2fsck -fn` accepts it. Moving an inline
+  directory across parents only rewrites its inline parent in `i_block[0]`.
 - Extents and legacy indirect blocks are both writable layouts. Legacy
   indirect-block inodes (12 direct pointers, single/double/triple indirect) are
   mapped, allocated, truncated and freed through the block-size-derived
@@ -281,8 +288,13 @@ table of 64 open inodes; opening another inode when it is full fails.
   inline file, a 100-byte inline file whose tail lives in `system.data`, a
   200-byte file that spills to normal blocks, and the inline directories
   `/inl` and `/dir`; `debugfs` checks the inline flag and value size, the tool
-  reads all three files and both nested files and enumerates `/inl`, and the
-  unchanged image passes `e2fsck -fn`. A final phase clears an ext4 inode's
+  reads all three files and both nested files and enumerates `/inl`. A second
+  run mounts the result read-write: it overwrites the 100-byte file with 300
+  patterned bytes, truncates the 30-byte file to 10, creates and rereads
+  `/inl/new.txt` (de-inlining the directory), appends to `/block.txt` and
+  unlinks `/dir/nested.txt`. `e2fsck -fn` accepts the written image, and
+  `debugfs` proves the inline flags are gone, the sizes/content match, `/inl`
+  lists both entries and the output differs from its input. A final phase clears an ext4 inode's
   extents flag with `debugfs`, mounts read-write, reads the file and unlinks
   it, then checks the freed image with `e2fsck -fn` and `debugfs`.
 - `ext4_ext3_rw_test` mounts a 32 MiB `mke2fs -t ext3 -b 1024 -I 128` image

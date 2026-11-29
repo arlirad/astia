@@ -320,8 +320,10 @@ are documented in [`docs/ctest.md`](docs/ctest.md).
 
 - x86-64 `virt` is the only supported production target. AArch64 is a
   compile-only bring-up probe, not a bootable kernel target.
-- ext4 is read-only: journal replay, writes, fsck, xattrs, encryption, inline
-  data, case folding, and complete HTree operations are unsupported.
+- ext4 is read-write, including journal replay, legacy indirect-block
+  layouts, and inline-data images (the first mutation de-inlines an inline
+  inode). xattrs, ACLs, encryption, case folding, fsck and complete HTree
+  operations are unsupported.
 - Compressed initrds are unsupported; only raw cpio archives can be passed to
   the kernel.
 - POSIX timers, message queues, named/process-shared semaphores, `shm_open`,
