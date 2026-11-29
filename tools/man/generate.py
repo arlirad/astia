@@ -563,9 +563,6 @@ def render_syscall_markdown(
     return "\n\n".join(parts).strip().replace("\u2014", " - ") + "\n"
 
 
-CANONICAL_PUBLIC_SYSCALL_IDS = tuple(range(84))
-
-
 def syscall_abi(path: Path) -> list[tuple[int, str]]:
     entries = []
     for line in path.read_text().splitlines():
@@ -573,11 +570,17 @@ def syscall_abi(path: Path) -> list[tuple[int, str]]:
         if match:
             entries.append((int(match.group(2)), match.group(1).lower()))
     entries.sort()
-    if [value for value, _ in entries] != list(CANONICAL_PUBLIC_SYSCALL_IDS):
+    expected_ids = list(range(len(entries)))
+    actual_ids = [value for value, _ in entries]
+    missing = sorted(set(expected_ids) - set(actual_ids))
+    extra = sorted(set(actual_ids) - set(expected_ids))
+    if actual_ids != expected_ids:
         raise ValueError(
-            f"{path}: expected canonical section-2 syscalls at IDs "
-            f"{list(CANONICAL_PUBLIC_SYSCALL_IDS)}, found {entries}"
+            f"{path}: expected contiguous syscall IDs 0..{len(entries) - 1}, "
+            f"missing {missing}, extra {extra}"
         )
+    if len({name for _, name in entries}) != len(entries):
+        raise ValueError(f"{path}: duplicate canonical syscall names")
     return entries
 
 
@@ -630,13 +633,11 @@ GENERATED_SYSCALL_ASSET = re.compile(
 )
 
 
-def generated_syscall_asset(name: str) -> bool:
+def generated_syscall_asset(name: str, canonical_ids: set[int]) -> bool:
     if Path(name).name != name:
         return False
     match = GENERATED_SYSCALL_ASSET.fullmatch(name)
-    return bool(
-        match and int(match.group(1)) in CANONICAL_PUBLIC_SYSCALL_IDS
-    )
+    return bool(match and int(match.group(1)) in canonical_ids)
 
 
 def validated_output_name(name: str) -> str:
@@ -1632,7 +1633,7 @@ class TransactionalDirectory:
             pass
 
 
-def stale_generated_assets(manifest_text: str | None) -> set[str]:
+def stale_generated_assets(manifest_text: str | None, canonical_ids: set[int]) -> set[str]:
     if manifest_text is None:
         return set()
     try:
@@ -1646,7 +1647,7 @@ def stale_generated_assets(manifest_text: str | None) -> set[str]:
             if not isinstance(page, dict):
                 continue
             name = page.get("markdown")
-            if isinstance(name, str) and generated_syscall_asset(name):
+            if isinstance(name, str) and generated_syscall_asset(name, canonical_ids):
                 stale.add(name)
     return stale
 
@@ -1665,13 +1666,14 @@ def export_section2(
 ) -> None:
     raw_synopses = raw_synopses or set()
     metadata = metadata or {}
+    canonical_ids = {syscall_id for syscall_id, _ in canonical}
     repo_root = ROOT.parent.parent
     root = trusted_root if trusted_root is not None else repo_root
     with TransactionalDirectory.begin(
         export_dir,
         root,
         "manifest.json",
-        lambda output: stale_generated_assets(output.read_manifest("manifest.json")),
+        lambda output: stale_generated_assets(output.read_manifest("manifest.json"), canonical_ids),
     ) as transaction:
         output = transaction.output
         records = []

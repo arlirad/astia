@@ -20,10 +20,7 @@ const guides = [
   'pkg/README.md',
 ];
 const EXCLUDED_DOCS = new Set(['aarch64-virt-boot.md']);
-const AUTHORED_SYSCALL_IDS = [...Array.from({ length: 71 }, (_, index) => index), 77, 78, 79];
-const DL_SYSCALL_IDS = [71, 72];
-const MOD_SYSCALL_IDS = [73, 74, 75, 76];
-const CANONICAL_SYSCALL_IDS = Array.from({ length: 81 }, (_, index) => index);
+const abiHeaderPath = join(repoRoot, 'kernel/include/astia/api/syscalls.h');
 const COMMAND_NAMES = [
   'basename',
   'cat',
@@ -88,6 +85,45 @@ const requireValue = (condition, message) => {
   }
 };
 
+const formatIds = (ids) => (ids.length ? ids.join(', ') : 'none');
+
+const requireUniqueIds = (label, ids) => {
+  const duplicates = [...new Set(ids.filter((id, index) => ids.indexOf(id) !== index))];
+  requireValue(duplicates.length === 0, `${label}: duplicate syscall IDs [${formatIds(duplicates)}]`);
+};
+
+const requireSameIds = (label, actualIds, expectedIds) => {
+  const actual = new Set(actualIds);
+  const expected = new Set(expectedIds);
+  const missing = expectedIds.filter((id) => !actual.has(id));
+  const extra = actualIds.filter((id) => !expected.has(id));
+  requireValue(
+    missing.length === 0 && extra.length === 0,
+    `${label}: missing syscall IDs [${formatIds(missing)}], extra syscall IDs [${formatIds(extra)}]`,
+  );
+};
+
+const ABI_SYSCALLS = [...readFileSync(abiHeaderPath, 'utf8').matchAll(/^\s*SYS_([A-Z0-9_]+)\s*=\s*(\d+)\s*,/gm)]
+  .map((match) => ({ id: Number(match[2]), name: match[1].toLowerCase() }))
+  .sort((left, right) => left.id - right.id);
+const CANONICAL_SYSCALL_IDS = ABI_SYSCALLS.map(({ id }) => id);
+const SYSCALL_NAMES_BY_ID = new Map(ABI_SYSCALLS.map(({ id, name }) => [id, name]));
+const DL_SYSCALL_IDS = ABI_SYSCALLS.filter(({ name }) => name.startsWith('dl')).map(({ id }) => id);
+const MOD_SYSCALL_IDS = ABI_SYSCALLS.filter(({ name }) => name.startsWith('mod')).map(({ id }) => id);
+const AUTHORED_SYSCALL_IDS = CANONICAL_SYSCALL_IDS.filter(
+  (id) => !DL_SYSCALL_IDS.includes(id) && !MOD_SYSCALL_IDS.includes(id),
+);
+requireUniqueIds('ABI syscall table', CANONICAL_SYSCALL_IDS);
+requireSameIds(
+  'ABI syscall table',
+  CANONICAL_SYSCALL_IDS,
+  Array.from({ length: CANONICAL_SYSCALL_IDS.length }, (_, index) => index),
+);
+requireValue(
+  new Set(SYSCALL_NAMES_BY_ID.values()).size === CANONICAL_SYSCALL_IDS.length,
+  'ABI syscall names must be unique',
+);
+
 const guideTitles = {
   'README.md': 'Project README',
   'kernel/README.md': 'Kernel README',
@@ -137,15 +173,30 @@ const slugOf = (path) =>
 const readAuthoredManifest = () => {
   requireValue(existsSync(authoredManifestPath), `missing authored docs manifest: ${authoredManifestPath}`);
   const manifest = JSON.parse(readFileSync(authoredManifestPath, 'utf8'));
-  requireValue(manifest?.section2?.pages?.length === CANONICAL_SYSCALL_IDS.length, 'authored manifest must contain 75 syscall pages, 2 dl pages, and 4 mod pages');
-  const authoredIds = manifest.section2.pages
-    .filter((page) => AUTHORED_SYSCALL_IDS.includes(page.id))
-    .map((page) => page.id);
-  const dlPages = manifest.section2.pages.filter((page) => DL_SYSCALL_IDS.includes(page.id));
-  const modPages = manifest.section2.pages.filter((page) => MOD_SYSCALL_IDS.includes(page.id));
-  requireValue(authoredIds.length === AUTHORED_SYSCALL_IDS.length, 'authored manifest must contain 75 syscall pages');
-  requireValue(dlPages.length === DL_SYSCALL_IDS.length, 'authored manifest must contain 2 dl pages');
-  requireValue(modPages.length === MOD_SYSCALL_IDS.length, 'authored manifest must contain 4 mod pages');
+  const syscallPages = manifest?.section2?.pages ?? [];
+  const manifestIds = syscallPages.map((page) => page.id);
+  requireUniqueIds('authored manifest', manifestIds);
+  requireSameIds('authored manifest', manifestIds, CANONICAL_SYSCALL_IDS);
+  for (const page of syscallPages) {
+    requireValue(
+      page.name === SYSCALL_NAMES_BY_ID.get(page.id),
+      `${page.name}: authored manifest name differs from the ABI (expected ${SYSCALL_NAMES_BY_ID.get(page.id)})`,
+    );
+  }
+  const dlPages = syscallPages.filter((page) => DL_SYSCALL_IDS.includes(page.id));
+  const modPages = syscallPages.filter((page) => MOD_SYSCALL_IDS.includes(page.id));
+  requireValue(
+    dlPages.length === DL_SYSCALL_IDS.length,
+    `authored manifest must contain ${DL_SYSCALL_IDS.length} dl pages, found ${dlPages.length}`,
+  );
+  requireValue(
+    modPages.length === MOD_SYSCALL_IDS.length,
+    `authored manifest must contain ${MOD_SYSCALL_IDS.length} mod pages, found ${modPages.length}`,
+  );
+  requireValue(
+    AUTHORED_SYSCALL_IDS.length + DL_SYSCALL_IDS.length + MOD_SYSCALL_IDS.length === CANONICAL_SYSCALL_IDS.length,
+    `ABI taxonomy does not partition all ${CANONICAL_SYSCALL_IDS.length} syscalls`,
+  );
   for (const page of dlPages) {
     requireValue(page.subsystem === 'dl' && page.category === 'dl', `${page.name}: dl pages must declare the dl taxonomy`);
     requireValue(page.sourcePath === `docs/2/dl/${page.name}.md`, `${page.name}: dl pages must use docs/2/dl`);
@@ -251,13 +302,24 @@ const manifestPath = join(syscallExportDir, 'manifest.json');
 requireValue(existsSync(manifestPath), `missing section-2 manifest: ${manifestPath}`);
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
 requireValue(manifest.section === 2, 'section-2 export has the wrong section');
-requireValue(manifest.count === CANONICAL_SYSCALL_IDS.length, 'section-2 export has the wrong count');
-requireValue(manifest.pages.length === CANONICAL_SYSCALL_IDS.length, 'section-2 export is incomplete');
+requireValue(
+  manifest.count === CANONICAL_SYSCALL_IDS.length,
+  `section-2 export declares ${manifest.count} pages, expected ${CANONICAL_SYSCALL_IDS.length}`,
+);
+requireValue(
+  manifest.pages.length === CANONICAL_SYSCALL_IDS.length,
+  `section-2 export contains ${manifest.pages.length} pages, expected ${CANONICAL_SYSCALL_IDS.length}`,
+);
 
 const syscallIds = manifest.pages.map((page) => page.id);
-const sortedSyscallIds = [...syscallIds].sort((a, b) => a - b);
-requireValue(new Set(syscallIds).size === CANONICAL_SYSCALL_IDS.length, 'section-2 export has duplicate IDs');
-requireValue(sortedSyscallIds.every((id, index) => id === CANONICAL_SYSCALL_IDS[index]), 'section-2 export IDs must be 0..80');
+requireUniqueIds('section-2 export', syscallIds);
+requireSameIds('section-2 export', syscallIds, CANONICAL_SYSCALL_IDS);
+for (const page of manifest.pages) {
+  requireValue(
+    page.name === SYSCALL_NAMES_BY_ID.get(page.id),
+    `${page.name}: section-2 export name differs from the ABI (expected ${SYSCALL_NAMES_BY_ID.get(page.id)})`,
+  );
+}
 
 const seenSlugs = new Set(basePages.map((page) => page.slug));
 const seenSourcePaths = new Set(basePages.map((page) => page.sourcePath));
@@ -358,7 +420,7 @@ const body = pages
 
 writeFileSync(
   outputPath,
-  `import type { DocPage } from './docs.model';\n\nexport const DOCS_MANIFEST: readonly DocPage[] = [\n${body}\n];\n`,
+  `import type { DocPage } from './docs.model';\n\nexport const CANONICAL_SYSCALL_IDS: readonly number[] = [${CANONICAL_SYSCALL_IDS.join(', ')}];\n\nexport const DOCS_MANIFEST: readonly DocPage[] = [\n${body}\n];\n`,
 );
 console.log(
   `Generated ${basePages.length} repository pages, ${commandPages.length} command pages, ${overviewPages.length} overview pages, and ${syscallPages.length} section-2 syscall pages as runtime metadata.`,
