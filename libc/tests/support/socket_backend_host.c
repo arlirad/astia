@@ -1,4 +1,5 @@
 #include "../../src/internal/socket_wire.h"
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
@@ -23,6 +24,27 @@ static long host_sockaddr(const void* address, unsigned char* raw, unsigned int*
     if (!in || (in->family != AF_UNIX && in->family != AF_INET) || in->length < 2 ||
         in->length > 2 + sizeof in->data)
         return -EINVAL;
+
+    /* The kernel ABI carries IPv4 as sin_port then sin_addr; the host
+     * syscall wants a full sockaddr_in. */
+    if (in->family == AF_INET) {
+        struct sockaddr_in converted;
+
+        if (in->length < 8)
+            return -EINVAL;
+
+        __builtin_memset(&converted, 0, sizeof converted);
+
+        converted.sin_family = AF_INET;
+
+        __builtin_memcpy(&converted.sin_port, in->data, 2);
+        __builtin_memcpy(&converted.sin_addr, in->data + 2, 4);
+        __builtin_memcpy(raw, &converted, sizeof converted);
+
+        *length = sizeof converted;
+
+        return 0;
+    }
 
     raw[0] = (unsigned char) (in->family & 0xff);
     raw[1] = (unsigned char) ((in->family >> 8) & 0xff);
