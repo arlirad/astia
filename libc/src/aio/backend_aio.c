@@ -1,5 +1,6 @@
 #include <astia/api/aio.h>
 
+#include "internal/aio_cq.h"
 #include "internal/file_port.h"
 #include "internal/process_port.h"
 #include "internal/socket_wire.h"
@@ -99,68 +100,14 @@ static _Thread_local uint64_t     g_inflight; /* 0: none.  Tag of an operation
                                    that never comes, or an append could be
                                    applied twice. */
 
-struct fio_deferred {
-    astia_rings* ring;
-    uint64_t     user_data;
-    int32_t      result;
-};
-
-struct fio_cq_state {
-    volatile int        lock;
-    size_t              count;
-    struct fio_deferred entries[RING_CQ_ENTRIES];
-};
+ASTIA_STATIC_ASSERT(ASTIA_AIO_DEFERRED_CAPACITY == RING_CQ_ENTRIES,
+                    "deferred table must hold every CQE the ring can produce");
 
 static struct fio_cq_state               g_cq_state;
 static _Thread_local struct fio_cq_state g_signal_cq_state;
 
 static struct fio_cq_state* cq_state(void) {
     return g_signal_transaction ? &g_signal_cq_state : &g_cq_state;
-}
-
-static void cq_lock(struct fio_cq_state* state) {
-    while (__atomic_exchange_n(&state->lock, 1, __ATOMIC_ACQUIRE) != 0) {
-        (void) astia_yield();
-    }
-}
-
-static void cq_unlock(struct fio_cq_state* state) {
-    __atomic_store_n(&state->lock, 0, __ATOMIC_RELEASE);
-}
-
-static int deferred_result(struct fio_cq_state* state, astia_rings* ring,
-                           uint64_t user_data, long* result) {
-    size_t i;
-
-    for (i = 0; i < state->count; ++i) {
-        if (state->entries[i].ring == ring && state->entries[i].user_data == user_data) {
-            *result = state->entries[i].result;
-
-            --state->count;
-
-            for (; i < state->count; ++i) {
-                state->entries[i] = state->entries[i + 1];
-            }
-
-            return 1;
-        }
-    }
-
-    return 0;
-}
-
-static int defer_result(struct fio_cq_state* state, astia_rings* ring, uint64_t user_data,
-                        int32_t result) {
-    if (state->count >= RING_CQ_ENTRIES)
-        return 0;
-
-    state->entries[state->count].ring      = ring;
-    state->entries[state->count].user_data = user_data;
-    state->entries[state->count].result    = result;
-
-    ++state->count;
-
-    return 1;
 }
 
 static long ring_ensure(void) {
@@ -198,12 +145,12 @@ static long settle(void) {
 
         long rc;
 
-        cq_lock(state);
+        fio_cq_lock(state);
 
-        if (deferred_result(state, g_ring, g_inflight, &result)) {
+        if (fio_deferred_take(state, g_ring, g_inflight, &result)) {
             g_inflight = 0;
 
-            cq_unlock(state);
+            fio_cq_unlock(state);
 
             return 0;
         }
@@ -212,8 +159,8 @@ static long settle(void) {
         if (c != NULL) {
             int ours = (c->user_data == g_inflight);
 
-            if (!ours && !defer_result(state, g_ring, c->user_data, c->result)) {
-                cq_unlock(state);
+            if (!ours && !fio_deferred_put(state, g_ring, c->user_data, c->result)) {
+                fio_cq_unlock(state);
 
                 return -EAGAIN;
             }
@@ -223,17 +170,17 @@ static long settle(void) {
             if (ours) {
                 g_inflight = 0;
 
-                cq_unlock(state);
+                fio_cq_unlock(state);
 
                 return 0;
             }
 
-            cq_unlock(state);
+            fio_cq_unlock(state);
 
             continue; /* not the tag we owe — keep reaping */
         }
 
-        cq_unlock(state);
+        fio_cq_unlock(state);
 
         rc = astia_io_submit(g_ring, 1);
         if (rc < 0)
@@ -289,11 +236,11 @@ static long transact(uint32_t op, int32_t fd, uint64_t off, const void* addr,
 
     state = cq_state();
 
-    cq_lock(state);
+    fio_cq_lock(state);
 
     const int deferred_full = state->count >= RING_CQ_ENTRIES;
 
-    cq_unlock(state);
+    fio_cq_unlock(state);
 
     if (deferred_full)
         return -EAGAIN;
@@ -342,17 +289,17 @@ static long transact(uint32_t op, int32_t fd, uint64_t off, const void* addr,
     }
 
     for (;;) {
-        cq_lock(state);
+        fio_cq_lock(state);
 
-        if (deferred_result(state, r, tag, &rc)) {
-            cq_unlock(state);
+        if (fio_deferred_take(state, r, tag, &rc)) {
+            fio_cq_unlock(state);
 
             return rc;
         }
 
         c = astia_cq_peek(r);
         if (c == NULL) {
-            cq_unlock(state);
+            fio_cq_unlock(state);
 
             rc = astia_io_submit(r, 0);
             if (rc < 0)
@@ -367,22 +314,22 @@ static long transact(uint32_t op, int32_t fd, uint64_t off, const void* addr,
 
             astia_cq_consume(r, 1);
 
-            cq_unlock(state);
+            fio_cq_unlock(state);
 
             return rc;
         }
 
-        if (!defer_result(state, r, c->user_data, c->result)) {
+        if (!fio_deferred_put(state, r, c->user_data, c->result)) {
             g_inflight = tag;
 
-            cq_unlock(state);
+            fio_cq_unlock(state);
 
             return -EAGAIN;
         }
 
         astia_cq_consume(r, 1);
 
-        cq_unlock(state);
+        fio_cq_unlock(state);
     }
 }
 
@@ -487,17 +434,17 @@ long __astia_fio_aio_result(void* ring, uint64_t tag, long* result) {
         return 0;
 
     for (;;) {
-        cq_lock(state);
+        fio_cq_lock(state);
 
-        if (deferred_result(state, r, tag, result)) {
-            cq_unlock(state);
+        if (fio_deferred_take(state, r, tag, result)) {
+            fio_cq_unlock(state);
 
             return 1;
         }
 
         c = astia_cq_peek(r);
         if (c == NULL) {
-            cq_unlock(state);
+            fio_cq_unlock(state);
 
             break;
         }
@@ -507,20 +454,20 @@ long __astia_fio_aio_result(void* ring, uint64_t tag, long* result) {
 
             astia_cq_consume(r, 1);
 
-            cq_unlock(state);
+            fio_cq_unlock(state);
 
             return 1;
         }
 
-        if (!defer_result(state, r, c->user_data, c->result)) {
-            cq_unlock(state);
+        if (!fio_deferred_put(state, r, c->user_data, c->result)) {
+            fio_cq_unlock(state);
 
             return -EAGAIN;
         }
 
         astia_cq_consume(r, 1);
 
-        cq_unlock(state);
+        fio_cq_unlock(state);
     }
 
     rc = astia_io_submit(r, 0);
@@ -532,14 +479,14 @@ void __astia_fio_prepare_exec(void) {
     if (g_ring != NULL)
         (void) astia_io_destroy(g_ring);
 
-    g_ring                  = NULL;
-    g_inflight              = 0;
-    g_tag                   = 0;
-    g_signal_ring           = NULL;
-    g_signal_tag            = 0;
-    g_signal_inflight       = 0;
-    g_signal_cq_state.count = 0;
-    g_signal_cq_state.lock  = 0;
+    g_ring            = NULL;
+    g_inflight        = 0;
+    g_tag             = 0;
+    g_signal_ring     = NULL;
+    g_signal_tag      = 0;
+    g_signal_inflight = 0;
+
+    fio_cq_reset(&g_signal_cq_state);
 }
 
 void __astia_fio_prepare_fork(void) {
@@ -549,14 +496,14 @@ void __astia_fio_prepare_fork(void) {
     if (g_ring != NULL)
         (void) astia_io_destroy(g_ring);
 
-    g_ring                  = NULL;
-    g_inflight              = 0;
-    g_tag                   = 0;
-    g_signal_ring           = NULL;
-    g_signal_tag            = 0;
-    g_signal_inflight       = 0;
-    g_signal_cq_state.count = 0;
-    g_signal_cq_state.lock  = 0;
+    g_ring            = NULL;
+    g_inflight        = 0;
+    g_tag             = 0;
+    g_signal_ring     = NULL;
+    g_signal_tag      = 0;
+    g_signal_inflight = 0;
+
+    fio_cq_reset(&g_signal_cq_state);
 }
 
 long __astia_fio_open(const char* path, int flags, int mode) {
@@ -610,7 +557,8 @@ long __astia_fio_read(int fd, uint64_t off, void* buf, size_t n) {
 }
 
 long __astia_fio_read_batch(struct astia_fio_batch_read* requests, size_t count) {
-    astia_rings* r;
+    struct fio_cq_state* state = cq_state();
+    astia_rings*         r;
 
     size_t submitted = 0;
     size_t completed = 0;
@@ -664,8 +612,16 @@ long __astia_fio_read_batch(struct astia_fio_batch_read* requests, size_t count)
         return rc;
 
     while (completed < count) {
-        astia_cqe* c = astia_cq_peek(r);
+        astia_cqe* c;
+        uint64_t   tag;
+        uint64_t   first = g_tag - count + 1;
+
+        fio_cq_lock(state);
+
+        c = astia_cq_peek(r);
         if (c == NULL) {
+            fio_cq_unlock(state);
+
             rc = astia_io_submit(r, 0);
             if (rc < 0)
                 return rc;
@@ -674,16 +630,29 @@ long __astia_fio_read_batch(struct astia_fio_batch_read* requests, size_t count)
             continue;
         }
 
-        uint64_t tag = c->user_data;
+        tag = c->user_data;
+
         /* Tags are allocated in submission order; the batch has no other
            producer, so map the completion by its monotonic tag. */
-        uint64_t first = g_tag - count + 1;
-
-        if (tag >= first && tag <= g_tag)
+        if (tag >= first && tag <= g_tag) {
             requests[tag - first].result = c->result;
+        }
+        else if (!fio_deferred_put(state, r, tag, c->result)) {
+            fio_cq_unlock(state);
+
+            rc = astia_io_submit(r, 0);
+            if (rc < 0)
+                return rc;
+
+            (void) astia_yield();
+            continue;
+        }
 
         astia_cq_consume(r, 1);
-        ++completed;
+        fio_cq_unlock(state);
+
+        if (tag >= first && tag <= g_tag)
+            ++completed;
     }
 
     return 0;
@@ -1010,9 +979,10 @@ long __astia_fio_sleep_absolute(uint64_t deadline_nanoseconds) {
 }
 
 long __astia_fio_poll(struct pollfd* fds, size_t count, int timeout_ms) {
-    astia_rings* r;
-    uint64_t     tags[IO_MAX_ENTRIES];
-    uint64_t     cancel_tags[IO_MAX_ENTRIES];
+    struct fio_cq_state* state = cq_state();
+    astia_rings*         r;
+    uint64_t             tags[IO_MAX_ENTRIES];
+    uint64_t             cancel_tags[IO_MAX_ENTRIES];
 
     unsigned char pending[IO_MAX_ENTRIES] = {0};
 
@@ -1113,7 +1083,13 @@ long __astia_fio_poll(struct pollfd* fds, size_t count, int timeout_ms) {
     while (!stop && pending_count != 0) {
         astia_cqe* c;
 
+        int blocked = 0;
+
+        fio_cq_lock(state);
+
         while (!stop && (c = astia_cq_peek(r)) != NULL) {
+            int matched = 0;
+
             for (size_t i = 0; i < count; ++i) {
                 if (pending[i] && tags[i] == c->user_data) {
                     pending[i] = 0;
@@ -1134,11 +1110,13 @@ long __astia_fio_poll(struct pollfd* fds, size_t count, int timeout_ms) {
                         }
                     }
 
+                    matched = 1;
+
                     break;
                 }
             }
 
-            if (sleep_pending && sleep_tag == c->user_data) {
+            if (!matched && sleep_pending && sleep_tag == c->user_data) {
                 sleep_pending = 0;
 
                 --pending_count;
@@ -1146,13 +1124,22 @@ long __astia_fio_poll(struct pollfd* fds, size_t count, int timeout_ms) {
                 if (c->result < 0 && wait_error == 0)
                     wait_error = c->result;
 
-                stop = 1;
+                stop    = 1;
+                matched = 1;
+            }
+
+            if (!matched && !fio_deferred_put(state, r, c->user_data, c->result)) {
+                blocked = 1;
+
+                break;
             }
 
             astia_cq_consume(r, 1);
         }
 
-        if (!stop) {
+        fio_cq_unlock(state);
+
+        if (blocked || !stop) {
             rc = astia_io_submit(r, 0);
             if (rc < 0)
                 goto cancel;
@@ -1226,7 +1213,13 @@ cancel_wait:
 
         astia_cqe* c;
 
+        int blocked = 0;
+
+        fio_cq_lock(state);
+
         while ((c = astia_cq_peek(r)) != NULL) {
+            int matched = 0;
+
             for (size_t i = 0; i < count; ++i) {
                 if (pending[i] && tags[i] == c->user_data) {
                     pending[i] = 0;
@@ -1243,30 +1236,47 @@ cancel_wait:
                         wait_error = c->result;
                     }
 
+                    matched = 1;
+
                     break;
                 }
             }
 
-            if (sleep_pending && sleep_tag == c->user_data) {
+            if (!matched && sleep_pending && sleep_tag == c->user_data) {
                 sleep_pending = 0;
 
                 --pending_count;
 
                 if (c->result < 0 && c->result != -ECANCELED && wait_error == 0)
                     wait_error = c->result;
+
+                matched = 1;
             }
 
-            for (size_t i = 0; i < cancel_count; ++i) {
-                if (cancel_tags[i] == c->user_data) {
-                    ++cancel_acks;
-                    break;
+            if (!matched) {
+                for (size_t i = 0; i < cancel_count; ++i) {
+                    if (cancel_tags[i] == c->user_data) {
+                        ++cancel_acks;
+
+                        matched = 1;
+
+                        break;
+                    }
                 }
+            }
+
+            if (!matched && !fio_deferred_put(state, r, c->user_data, c->result)) {
+                blocked = 1;
+
+                break;
             }
 
             astia_cq_consume(r, 1);
         }
 
-        if (cancel_submitted == cancel_count && pending_count == 0 &&
+        fio_cq_unlock(state);
+
+        if (!blocked && cancel_submitted == cancel_count && pending_count == 0 &&
             cancel_acks == cancel_count)
             break;
 
@@ -1295,17 +1305,16 @@ void __astia_fio_after_fork(void) {
     /* The ring's user alias belongs to the parent address space.  The child
        inherits libc data through CoW, so it must acquire its own ring before
        issuing any I/O. */
-    g_ring                  = NULL;
-    g_inflight              = 0;
-    g_tag                   = 0;
-    g_signal_ring           = NULL;
-    g_signal_tag            = 0;
-    g_signal_inflight       = 0;
-    g_signal_transaction    = 0;
-    g_cq_state.count        = 0;
-    g_cq_state.lock         = 0;
-    g_signal_cq_state.count = 0;
-    g_signal_cq_state.lock  = 0;
+    g_ring               = NULL;
+    g_inflight           = 0;
+    g_tag                = 0;
+    g_signal_ring        = NULL;
+    g_signal_tag         = 0;
+    g_signal_inflight    = 0;
+    g_signal_transaction = 0;
+
+    fio_cq_reset(&g_cq_state);
+    fio_cq_reset(&g_signal_cq_state);
 
     __astia_aio_after_fork();
 }
