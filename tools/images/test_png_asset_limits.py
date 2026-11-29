@@ -8,6 +8,7 @@ try:
         MAX_TEXT_LENGTH,
         PNG_SIGNATURE,
         decode_rgba,
+        iter_chunks,
         pack_chunk,
         pixel_sha256,
         read_png_info,
@@ -18,6 +19,7 @@ except ImportError:
         MAX_TEXT_LENGTH,
         PNG_SIGNATURE,
         decode_rgba,
+        iter_chunks,
         pack_chunk,
         pixel_sha256,
         read_png_info,
@@ -284,12 +286,36 @@ class PngChunkOrderTest(unittest.TestCase):
             decode_rgba(data)
 
     def test_chunk_after_iend_is_rejected(self):
+        compressed = zlib.compress(b"\x00" * 5)
+        for trailing_chunk in (
+            (b"IHDR", ihdr_payload()),
+            (b"PLTE", b"\x00\x00\x00"),
+            (b"IDAT", compressed),
+            (b"tEXt", b"Comment\x00hello"),
+            (b"prVt", b"proprietary"),
+        ):
+            with self.subTest(chunk_type=trailing_chunk[0]):
+                data = assemble_png(
+                    [
+                        (b"IHDR", ihdr_payload()),
+                        (b"IDAT", compressed),
+                        (b"IEND", b""),
+                        trailing_chunk,
+                    ]
+                )
+
+                with self.assertRaisesRegex(ValueError, "after IEND"):
+                    read_png_info(data)
+                with self.assertRaisesRegex(ValueError, "after IEND"):
+                    decode_rgba(data)
+
+    def test_duplicate_iend_chunk_is_rejected(self):
         data = assemble_png(
             [
                 (b"IHDR", ihdr_payload()),
                 (b"IDAT", zlib.compress(b"\x00" * 5)),
                 (b"IEND", b""),
-                (b"tEXt", b"Comment\x00hello"),
+                (b"IEND", b""),
             ]
         )
 
@@ -297,6 +323,36 @@ class PngChunkOrderTest(unittest.TestCase):
             read_png_info(data)
         with self.assertRaisesRegex(ValueError, "after IEND"):
             decode_rgba(data)
+
+    def test_iend_with_payload_is_rejected(self):
+        data = assemble_png(
+            [
+                (b"IHDR", ihdr_payload()),
+                (b"IDAT", zlib.compress(b"\x00" * 5)),
+                (b"IEND", b"\x00"),
+            ]
+        )
+
+        with self.assertRaisesRegex(ValueError, "invalid PNG IEND"):
+            read_png_info(data)
+        with self.assertRaisesRegex(ValueError, "invalid PNG IEND"):
+            decode_rgba(data)
+
+    def test_exactly_one_zero_length_iend_chunk_is_accepted(self):
+        data = assemble_png(
+            [
+                (b"IHDR", ihdr_payload()),
+                (b"IDAT", zlib.compress(b"\x00" * 5)),
+                (b"IEND", b""),
+            ]
+        )
+
+        chunks = list(iter_chunks(data))
+
+        self.assertEqual([chunk_type for chunk_type, _ in chunks].count(b"IEND"), 1)
+        self.assertEqual(chunks[-1], (b"IEND", b""))
+        self.assertEqual(read_png_info(data).width, 1)
+        self.assertEqual(decode_rgba(data), b"\x00\x00\x00\x00")
 
     def test_plte_after_idat_is_rejected(self):
         data = assemble_png(
