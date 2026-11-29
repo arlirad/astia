@@ -464,8 +464,18 @@ static const char* strerror_message(int errnum) {
         return "Is a directory";
     case ENOTTY:
         return "Inappropriate ioctl for device";
+    case ENXIO:
+        return "No such device or address";
+    case ENODEV:
+        return "No such device";
     case EINVAL:
         return "Invalid argument";
+    case EAFNOSUPPORT:
+        return "Address family not supported";
+    case ENETUNREACH:
+        return "Network is unreachable";
+    case ENOTSUP:
+        return "Operation not supported";
     case EMFILE:
         return "Too many open files";
     case ENOSPC:

@@ -146,15 +146,27 @@ int getpeername(int fd, struct sockaddr* address, socklen_t* length) {
 }
 
 static int addr(const struct sockaddr* in, unsigned int n, astia_sockaddr* out) {
-    if (!in || n < 3 || n > 110 || in->sa_family != AF_UNIX) {
+    if (!in || n < 2 || n > 2 + sizeof(out->data)) {
         errno = EINVAL;
+
+        return -1;
+    }
+
+    switch (in->sa_family) {
+    case AF_UNIX:
+    case AF_INET:
+    case AF_INET6:
+    case AF_NETLINK:
+        break;
+    default:
+        errno = EAFNOSUPPORT;
 
         return -1;
     }
 
     memset(out, 0, sizeof *out);
 
-    out->family = AF_UNIX;
+    out->family = in->sa_family;
     out->len    = n;
 
     memcpy(out->data, ((const unsigned char*) in) + 2, n - 2);
