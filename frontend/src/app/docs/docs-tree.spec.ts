@@ -2,6 +2,7 @@ import type { DocPage } from './docs.model';
 import {
   DOC_SYSCALLS_KEY,
   buildDocTree,
+  compareDocGroupLabels,
   countDocTreePages,
   docTreeAncestorKeys,
   filterDocTree,
@@ -67,14 +68,14 @@ describe('docs tree', () => {
     const tree = buildDocTree(PAGES);
 
     expect(tree.map((node) => node.label)).toEqual([
-      'Syscalls (2)',
       'Guide',
+      'Syscalls (2)',
       'Design (7)',
       'Design note',
     ]);
-    expect(tree.map((node) => countDocTreePages(node))).toEqual([6, 1, 1, 1]);
+    expect(tree.map((node) => countDocTreePages(node))).toEqual([1, 6, 1, 1]);
 
-    const syscalls = tree[0];
+    const syscalls = tree[1];
     expect(syscalls.kind).toBe('group');
     if (syscalls.kind === 'group') {
       expect(syscalls.key).toBe(DOC_SYSCALLS_KEY);
@@ -107,7 +108,7 @@ describe('docs tree', () => {
         .toBe('dlmap(2)');
     }
 
-    expect(tree[1].kind === 'group' && tree[1].children[0].label).toBe('Guide');
+    expect(tree[0].kind === 'group' && tree[0].children[0].label).toBe('Guide');
     expect(tree[2].kind === 'group' && tree[2].children[0].label).toBe('Manual');
     expect(tree[3].kind === 'group' && tree[3].children[0].label).toBe('Design note');
     expect(tree.reduce((count, node) => count + countDocTreePages(node), 0)).toBe(
@@ -115,7 +116,7 @@ describe('docs tree', () => {
     );
   });
 
-  it('orders the command group between guide and design pages', () => {
+  it('orders numbered sections after Guide and before non-numbered groups', () => {
     const commandPages: readonly DocPage[] = [
       page('guide', 'Guide', 'Guide'),
       page('command', 'ls(1)', 'Command (1)'),
@@ -138,6 +139,15 @@ describe('docs tree', () => {
         (node) => node.label,
       ),
     ).toEqual(['Commands (1)']);
+  });
+
+  it('parses trailing section numbers so future numbered groups sort numerically', () => {
+    expect(compareDocGroupLabels('Guide', 'Command (1)')).toBeLessThan(0);
+    expect(compareDocGroupLabels('Command (1)', 'Syscall (2)')).toBeLessThan(0);
+    expect(compareDocGroupLabels('Design (7)', 'Tutorial (12)')).toBeLessThan(0);
+    expect(compareDocGroupLabels('Tutorial (12)', 'Design note')).toBeLessThan(0);
+    expect(compareDocGroupLabels('Appendix', 'Design note')).toBeLessThan(0);
+    expect(compareDocGroupLabels('Syscalls (2)', 'Commands (1)')).toBeGreaterThan(0);
   });
 
   it('omits the Syscalls root when no syscall pages are present', () => {
@@ -164,12 +174,23 @@ describe('docs tree', () => {
     );
     expect(expanded[0]).toEqual(
       jasmine.objectContaining({
+        key: 'group:Guide',
+        label: 'Guide',
+        level: 1,
+        count: 1,
+        expanded: false,
+        posinset: 1,
+        setsize: 4,
+      }),
+    );
+    expect(expanded.find((row) => row.key === DOC_SYSCALLS_KEY)).toEqual(
+      jasmine.objectContaining({
         key: DOC_SYSCALLS_KEY,
         label: 'Syscalls (2)',
         level: 1,
         count: 6,
         expanded: true,
-        posinset: 1,
+        posinset: 2,
         setsize: 4,
       }),
     );

@@ -14,7 +14,9 @@ export const DOC_CATEGORY_ORDER = [
   'abi',
   'dl',
 ] as const;
-const DOC_GROUP_ORDER = ['Guide', 'Command (1)', 'Manual page', 'Design note'] as const;
+const DOC_FIRST_GROUP_LABEL = 'Guide';
+const DOC_SECTION_SUFFIX = /\((\d+)\)\s*$/;
+const DOC_UNSECTIONED_RANK = Number.MAX_SAFE_INTEGER;
 
 export interface DocTreePageNode {
   readonly kind: 'page';
@@ -70,6 +72,22 @@ const rank = (name: string, order: readonly string[]): number => {
 
 const compareNamed = (left: string, right: string, order: readonly string[]): number =>
   rank(left, order) - rank(right, order) || left.localeCompare(right);
+
+const sectionNumber = (label: string): number | null => {
+  const match = DOC_SECTION_SUFFIX.exec(label.trim());
+  return match ? Number(match[1]) : null;
+};
+
+const firstGroupRank = (label: string): number =>
+  label === DOC_FIRST_GROUP_LABEL ? 0 : 1;
+
+const sectionRank = (label: string): number =>
+  sectionNumber(label) ?? DOC_UNSECTIONED_RANK;
+
+export const compareDocGroupLabels = (left: string, right: string): number =>
+  firstGroupRank(left) - firstGroupRank(right)
+  || sectionRank(left) - sectionRank(right)
+  || left.localeCompare(right);
 
 const comparePages = (left: DocPage, right: DocPage): number =>
   (left.syscallId ?? Number.MAX_SAFE_INTEGER) - (right.syscallId ?? Number.MAX_SAFE_INTEGER)
@@ -156,7 +174,9 @@ const buildGroupNodes = (pages: readonly DocPage[]): readonly DocTreeGroupNode[]
     byGroup.set(page.group, entries);
   }
   return [...byGroup.keys()]
-    .sort((left, right) => compareNamed(left, right, DOC_GROUP_ORDER))
+    .sort((left, right) =>
+      compareDocGroupLabels(docGroupLabel(left), docGroupLabel(right)),
+    )
     .map((group) =>
       groupNode(
         `group:${group}`,
@@ -169,7 +189,9 @@ const buildGroupNodes = (pages: readonly DocPage[]): readonly DocTreeGroupNode[]
 export const buildDocTree = (pages: readonly DocPage[]): readonly DocTreeNode[] => {
   const taxonomyPages = pages.filter(isTaxonomyPage);
   const groupPages = pages.filter((page) => !isTaxonomyPage(page));
-  return [...buildTaxonomyNodes(taxonomyPages), ...buildGroupNodes(groupPages)];
+  return [...buildTaxonomyNodes(taxonomyPages), ...buildGroupNodes(groupPages)].sort(
+    (left, right) => compareDocGroupLabels(left.label, right.label),
+  );
 };
 
 export const filterDocTree = (
