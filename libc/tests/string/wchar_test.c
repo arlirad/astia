@@ -145,6 +145,62 @@ static void test_wcsrtombs_conversion(void) {
     CHECK(errno == EILSEQ);
 }
 
+static void test_wcrtomb_invalid_wide_char(void) {
+    static const wchar_t invalid[] = {(wchar_t) -1, (wchar_t) -2, (wchar_t) WEOF,
+                                      (wchar_t) 0x80, (wchar_t) 0x110000};
+
+    mbstate_t state = {0};
+
+    size_t i;
+
+    for (i = 0; i < sizeof invalid / sizeof invalid[0]; i++) {
+        unsigned char buf[4] = {0xaa, 0xaa, 0xaa, 0xaa};
+
+        errno = 0;
+
+        CHECK(wcrtomb((char*) &buf[1], invalid[i], &state) == (size_t) -1);
+        CHECK(errno == EILSEQ);
+        CHECK(buf[0] == 0xaa && buf[1] == 0xaa && buf[2] == 0xaa && buf[3] == 0xaa);
+    }
+}
+
+static void test_wcrtomb_valid_wide_char(void) {
+    unsigned char buf[3] = {0xaa, 0xaa, 0xaa};
+
+    mbstate_t state = {0};
+
+    CHECK(wcrtomb((char*) &buf[1], L'A', &state) == 1);
+    CHECK(buf[0] == 0xaa && buf[1] == 'A' && buf[2] == 0xaa);
+    CHECK(wcrtomb(NULL, L'x', &state) == 1);
+}
+
+static void test_wcsrtombs_invalid_wide_char(void) {
+    const wchar_t input[] = {L'a', L'b', (wchar_t) -2, L'c', L'\0'};
+
+    const wchar_t* src = input;
+    const wchar_t* before;
+
+    unsigned char buf[6] = {0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa};
+
+    mbstate_t state = {0};
+
+    errno = 0;
+
+    CHECK(wcsrtombs((char*) &buf[1], &src, 4, &state) == (size_t) -1);
+    CHECK(errno == EILSEQ);
+    CHECK(buf[0] == 0xaa);
+    CHECK(buf[1] == 'a' && buf[2] == 'b');
+    CHECK(buf[3] == 0xaa && buf[4] == 0xaa && buf[5] == 0xaa);
+
+    src    = input;
+    before = src;
+    errno  = 0;
+
+    CHECK(wcsrtombs(NULL, &src, 0, &state) == (size_t) -1);
+    CHECK(errno == EILSEQ);
+    CHECK(src == before);
+}
+
 static void test_wcwidth(void) {
     int c;
 
@@ -172,6 +228,9 @@ int main(void) {
     test_mbsrtowcs_conversion();
     test_wcsrtombs_size_query();
     test_wcsrtombs_conversion();
+    test_wcrtomb_invalid_wide_char();
+    test_wcrtomb_valid_wide_char();
+    test_wcsrtombs_invalid_wide_char();
     test_wcwidth();
 
     if (fails)
