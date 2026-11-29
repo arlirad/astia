@@ -40,10 +40,23 @@ input lines in memory before sorting.
 | `ln` | `ln [-s] [-f] TARGET LINK_NAME` | Create a hard link or, with `-s`, a symbolic link. `-f` replaces an existing link. Long forms `--symbolic` and `--force` are supported. |
 | `ls` | `ls [-aAl] [FILE]...` | List directory contents. `-a` includes `.` and `..`, `-A` includes other dot files, and `-l` prints mode, link count, numeric owner IDs, size, timestamp, and symlink targets. |
 | `mkdir` | `mkdir [-p] DIRECTORY...` | Create directories. `-p` creates missing parents. |
-| `mv` | `mv SOURCE DEST` | Move a file or directory, or copy and remove it when a direct rename is not possible. |
+| `mv` | `mv SOURCE DEST` | Rename `SOURCE` to `DEST`, or move it into `DEST` when that is an existing directory. |
 | `readlink` | `readlink PATH` | Print a symbolic link target without following the link. |
 | `rm` | `rm [-f] [-r] FILE...` | Remove files and directory trees. `-f` ignores missing paths and `-r`/`-R` enables recursive removal. The root directory is rejected. |
 | `touch` | `touch [-acm] FILE...` | Create missing files and update timestamps. `-c` disables creation, `-m` updates modification time, and `-a` requests access time. |
+
+`mv` uses `rename(2)`. If `DEST` is an existing directory, the moved entry
+becomes `DEST/` followed by the final component of `SOURCE`; otherwise
+`SOURCE` itself becomes `DEST`. A same-filesystem move is a single atomic
+rename. When `rename` reports `EXDEV`, a regular file is copied to a temporary
+file in the destination directory, fsynced, closed, and renamed over `DEST`;
+a symbolic link is recreated under a temporary name and renamed the same way.
+The final replacement is atomic, but the preceding copy is not, and `SOURCE`
+is removed only after that rename succeeds. A directory is never copied across
+filesystems: `mv` fails with `mv: cannot move a directory across filesystems`
+(the failed `rename` reports `EXDEV`), leaves `SOURCE` and `DEST` unchanged,
+and exits `1`. `mv` exits `2` for a wrong operand count and `1` for an unknown
+option or any failed move; `--help` and `--version` exit `0`.
 
 `touch` uses the native timestamp ABI. It rejects unsupported explicit-time
 forms and does not fake access-time behavior. `cp`, `mv`, and `rm` protect
