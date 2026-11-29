@@ -27,6 +27,14 @@ Does not return on success. On failure, returns -1 and sets errno.
 
 ## NOTES
 
+Argument limits come from the kernel resource policy in [kernel/include/astia/resource_limits.hpp](https://github.com/arlirad/astia/blob/main/kernel/include/astia/resource_limits.hpp):
+
+- `argv` and `envp` each accept at most 256 entries, counting `argv[0]`. A non-NULL entry at index 256 fails with `E2BIG`.
+- Each argument or environment string is at most 4096 bytes including its NUL terminator.
+- All `argv` and `envp` strings together use at most 131072 bytes, matching libc's `ARG_MAX`.
+
+Exceeding any of these limits fails before the old image is replaced, so the calling process keeps running with its original arguments and memory.
+
 Multithreaded exec is not supported: a process with more than one thread is rejected with EINVAL instead of leaving the other threads pointing at the replaced image. Join or detach the other threads before exec.
 
 Relative paths are resolved against the caller's working directory by libc before the syscall. The public wrapper is implemented in [libc/src/sys/unistd.c](https://github.com/arlirad/astia/blob/main/libc/src/sys/unistd.c); the kernel syscall entry is [kernel/src/proc/syscalls/process/execve.cpp](https://github.com/arlirad/astia/blob/main/kernel/src/proc/syscalls/process/execve.cpp), and image loading is [kernel/src/elf/exec_loader.cpp](https://github.com/arlirad/astia/blob/main/kernel/src/elf/exec_loader.cpp).

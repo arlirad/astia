@@ -650,6 +650,23 @@ if(ASTIA_BUILD_TESTS)
     set_tests_properties(astia_sysutils_qemu PROPERTIES
             DEPENDS astia_libc_cross RESOURCE_LOCK astia-qemu)
 
+    astia_register_script_test(astia_netctl_qemu
+            "net;sysutils;qemu;deterministic"
+            ${CMAKE_CURRENT_SOURCE_DIR}/utils/sysutils/tests/netctl.sh
+            TIMEOUT 300
+            ENV
+                QEMU=${_astia_qemu}
+                ASTIA_KERNEL=${_astia_kernel_runtime}
+                ASTIA_INITRD=${_astia_boot_initrd}
+                ASTIA_SYSROOT=${_astia_sysroot}
+                ASTIA_CRT0=${_astia_crt0}
+                NETCTL_BUILD=${CMAKE_BINARY_DIR}/netctl-test
+                ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR})
+    set_tests_properties(astia_netctl_qemu PROPERTIES
+            DEPENDS astia_libc_cross
+            FIXTURES_REQUIRED astia-qemu-artifacts
+            RESOURCE_LOCK "astia-qemu;astia-build-tree")
+
     astia_register_script_test(astia_nvme_msix
             "nvme;qemu;msix;read-write;multi-namespace;deterministic"
             ${CMAKE_CURRENT_SOURCE_DIR}/modules/nvme/run-qemu.sh

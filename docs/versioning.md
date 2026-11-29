@@ -102,6 +102,26 @@ that check for `v*` tag pushes. Use a full-history checkout for authoritative
 distances; a shallow clone can only count the commits it contains, and a
 release tag outside the clone is invisible.
 
+## Frontend documentation revision
+
+The frontend pins its runtime documentation links to the revision it was built
+from. `frontend/scripts/generate-build-info.mjs` reads the same
+`tools/astia_version.py` artifact and writes the ignored
+`frontend/src/app/docs/docs.build.generated.ts` module before `npm run build`,
+`npm run test:ci`, `npm start`, and the test runners. The application bootstrap
+overrides `DOCS_REPOSITORY_CONFIG` with that revision, so Markdown fetches,
+GitHub source links, directory links, and images all use the built commit SHA
+instead of `main`.
+
+* A clean checkout links to the full `HEAD` SHA.
+* A dirty tree links to the last commit SHA and labels the docs source link
+  `dirty`. Uncommitted content may therefore be absent at that revision; the
+  marker makes the mismatch visible rather than silently linking to `main`.
+* When Git metadata is unavailable (exported source tree or explicit version
+  override), or when the frontend runs from an ungenerated tree, the ref
+  falls back to `main`. `DEFAULT_DOCS_REPOSITORY_CONFIG.ref` remains `main` as
+  the documented local-development default.
+
 ## Checking
 
 Run the focused suite with:

@@ -1,4 +1,5 @@
 import type { DocPage } from './docs/docs.model';
+import { DOCS_BUILD } from './docs/docs-build';
 import { DOCS_MANIFEST } from './docs/docs.manifest';
 
 export interface NavLink {
@@ -40,11 +41,12 @@ export interface ResourceLink {
 }
 
 export const GITHUB_URL = 'https://github.com/arlirad/astia';
-export const README_URL = `${GITHUB_URL}/blob/main/README.md`;
+export const REPOSITORY_REF = DOCS_BUILD.ref;
+export const README_URL = `${GITHUB_URL}/blob/${REPOSITORY_REF}/README.md`;
 export const ISSUES_URL = `${GITHUB_URL}/issues`;
-export const LICENSE_URL = `${GITHUB_URL}/blob/main/LICENSE`;
+export const LICENSE_URL = `${GITHUB_URL}/blob/${REPOSITORY_REF}/LICENSE`;
 
-const repoBlob = (path: string): string => `${GITHUB_URL}/blob/main/${path}`;
+const repoBlob = (path: string): string => `${GITHUB_URL}/blob/${REPOSITORY_REF}/${path}`;
 
 export const DOC_PAGES: readonly DocPage[] = DOCS_MANIFEST;
 

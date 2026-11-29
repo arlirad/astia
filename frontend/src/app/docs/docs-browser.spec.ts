@@ -1,6 +1,9 @@
 import { TestBed } from '@angular/core/testing';
 import { DocsBrowser } from './docs-browser';
 import type { DocPage } from './docs.model';
+import { contrastRatio } from '../theme/wcag';
+
+const AA_NORMAL_TEXT = 4.5;
 
 const PAGES: readonly DocPage[] = [
   {
@@ -97,6 +100,31 @@ describe('DocsBrowser', () => {
     await settle(fixture);
   }
 
+  it('keeps the docs index helper text at WCAG AA contrast', () => {
+    const { fixture, element } = render();
+    element.querySelectorAll<HTMLElement>('.docs-group-toggle')[0]?.click();
+    fixture.detectChanges();
+
+    const index = element.querySelector<HTMLElement>('.docs-index') as HTMLElement;
+    const background = getComputedStyle(index).backgroundColor;
+    const helpers = [
+      '.docs-count',
+      '.docs-count-note',
+      '.docs-tree-help',
+      '.docs-group-count',
+      '.docs-tree-summary',
+    ];
+
+    for (const selector of helpers) {
+      const node = element.querySelector<HTMLElement>(selector);
+      expect(node).withContext(selector).toBeTruthy();
+      const ratio = contrastRatio(getComputedStyle(node as HTMLElement).color, background);
+      expect(ratio)
+        .withContext(`${selector} on .docs-index is ${ratio.toFixed(2)}:1`)
+        .toBeGreaterThanOrEqual(AA_NORMAL_TEXT);
+    }
+  });
+
   it('renders an accessible tree of documentation groups', () => {
     const { element } = render();
     const tree = element.querySelector('[role="tree"]');
@@ -132,6 +160,19 @@ describe('DocsBrowser', () => {
     expect(element.querySelector('.docs-count')?.textContent).toContain(
       'matching descendant pages',
     );
+  });
+
+  it('shows the built ref and flags a dirty build on the source link', () => {
+    const { fixture, element } = render('manual');
+
+    fixture.componentRef.setInput('sourceRef', '0123456789ab');
+    fixture.componentRef.setInput('sourceDirty', true);
+    fixture.detectChanges();
+
+    const link = element.querySelector('.docs-source');
+    expect(link?.textContent).toContain('@0123456789ab');
+    expect(link?.textContent).toContain('dirty');
+    expect(link?.getAttribute('title')).toContain('uncommitted changes');
   });
 
   it('toggles groups with an accessible treeitem and a roving tabindex', async () => {

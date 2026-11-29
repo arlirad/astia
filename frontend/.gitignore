@@ -31,6 +31,7 @@ yarn-error.log
 # Miscellaneous
 /.angular/cache
 /.cache
+/src/app/docs/docs.build.generated.ts
 .sass-cache/
 /connect.lock
 /coverage

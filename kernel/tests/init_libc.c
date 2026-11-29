@@ -1431,6 +1431,7 @@ static int libc_zsh_io_contract(void) {
     int  flags;
     int  pipe_fds[2];
     int  saved_stdout;
+    int  break_result;
     char result[16];
 
     FILE* stream;
@@ -1561,17 +1562,16 @@ static int libc_zsh_io_contract(void) {
 
     errno = 0;
 
-    if (tcsendbreak(STDIN_FILENO, 0) != -1 || errno != ENOSYS)
+    if (tcdrain(STDIN_FILENO) != 0)
         return 11;
 
-    errno = 0;
-
-    if (tcdrain(STDIN_FILENO) != -1 || errno != ENOSYS)
+    if (tcflow(STDIN_FILENO, TCOOFF) != 0 || tcflow(STDIN_FILENO, TCOON) != 0)
         return 11;
 
-    errno = 0;
+    errno        = 0;
+    break_result = tcsendbreak(STDIN_FILENO, 1);
 
-    if (tcflow(STDIN_FILENO, 0) != -1 || errno != ENOSYS)
+    if (break_result != 0 && !(break_result == -1 && errno == ENOTSUP))
         return 11;
 
     if (pipe(pipe_fds) != 0)
@@ -2023,14 +2023,40 @@ static int interp_exec_permission_check(void) {
     return 0;
 }
 
-static int exec_child_status(char* const argv[]) {
+static int exec_child_status_env(char* const argv[], char* const envp[]) {
     const pid_t child = fork();
     if (child < 0)
         return -1;
 
     if (child == 0) {
-        execv(argv[0], argv);
+        execve(argv[0], argv, envp);
         _Exit(127);
+    }
+
+    int status = 0;
+
+    if (waitpid(child, &status, 0) != child)
+        return -1;
+
+    return status;
+}
+
+static int exec_child_status(char* const argv[]) {
+    return exec_child_status_env(argv, environ);
+}
+
+/* E2BIG must leave the caller alive: the child reports the errno through a
+ * normal exit, which is only reachable while its old image is intact. */
+static int exec_expect_e2big(char* const argv[], char* const envp[]) {
+    const pid_t child = fork();
+    if (child < 0)
+        return -1;
+
+    if (child == 0) {
+        errno = 0;
+
+        execve(argv[0], argv, envp);
+        _Exit(errno == E2BIG ? 0 : 1);
     }
 
     int status = 0;
@@ -2054,8 +2080,9 @@ static int exec_argument_limits_check(void) {
 
         if (child == 0) {
             char* empty[] = {NULL};
+            char* noenv[] = {NULL};
 
-            execve(probe, empty, environ);
+            execve(probe, empty, noenv);
             _Exit(331);
         }
 
@@ -2063,6 +2090,13 @@ static int exec_argument_limits_check(void) {
 
         if (waitpid(child, &status, 0) != child || status != 0)
             return 332;
+    }
+
+    {
+        char* child_argv[] = {(char*) probe, NULL};
+
+        if (exec_child_status(child_argv) != 0)
+            return 333;
     }
 
     {
@@ -2077,7 +2111,7 @@ static int exec_argument_limits_check(void) {
         value[300] = '\0';
 
         if (exec_child_status(child_argv) != 0)
-            return 333;
+            return 334;
     }
 
     {
@@ -2096,41 +2130,108 @@ static int exec_argument_limits_check(void) {
         }
 
         if (exec_child_status(child_argv) != 0)
-            return 334;
+            return 335;
+    }
+
+    {
+        /* argv_entries is 256: probe + mode + 254 payload entries is exactly
+         * the largest accepted vector. */
+        static char entries[256][16];
+
+        char* child_argv[257];
+
+        child_argv[0]   = (char*) probe;
+        child_argv[1]   = (char*) "many254";
+        child_argv[256] = NULL;
+
+        for (size_t i = 0; i < 254; ++i) {
+            snprintf(entries[i], sizeof entries[i], "entry-%03d", (int) i);
+
+            child_argv[2 + i] = entries[i];
+        }
+
+        if (exec_child_status(child_argv) != 0)
+            return 341;
+    }
+
+    {
+        /* One entry past argv_entries is E2BIG, not a truncated vector.  The
+         * probe rejects "argover", so a silent truncation that still executes
+         * the image exits non-zero instead of mimicking success. */
+        static char entries[255][16];
+
+        char* child_argv[258];
+
+        child_argv[0]   = (char*) probe;
+        child_argv[1]   = (char*) "argover";
+        child_argv[257] = NULL;
+
+        for (size_t i = 0; i < 255; ++i) {
+            snprintf(entries[i], sizeof entries[i], "entry-%03d", (int) i);
+
+            child_argv[2 + i] = entries[i];
+        }
+
+        if (exec_expect_e2big(child_argv, environ) != 0)
+            return 342;
+    }
+
+    {
+        /* env_entries is also 256: exactly at the limit must be accepted. */
+        static char entries[256][16];
+
+        char* child_argv[] = {(char*) probe, (char*) "envlimit", NULL};
+        char* child_envp[257];
+
+        child_envp[256] = NULL;
+
+        for (size_t i = 0; i < 256; ++i) {
+            snprintf(entries[i], sizeof entries[i], "env-%03d", (int) i);
+
+            child_envp[i] = entries[i];
+        }
+
+        if (exec_child_status_env(child_argv, child_envp) != 0)
+            return 343;
+    }
+
+    {
+        /* One entry past env_entries is E2BIG with the image still running.
+         * The probe rejects "envover", so executing after truncation fails. */
+        static char entries[257][16];
+
+        char* child_argv[] = {(char*) probe, (char*) "envover", NULL};
+        char* child_envp[258];
+
+        child_envp[257] = NULL;
+
+        for (size_t i = 0; i < 257; ++i) {
+            snprintf(entries[i], sizeof entries[i], "env-%03d", (int) i);
+
+            child_envp[i] = entries[i];
+        }
+
+        if (exec_expect_e2big(child_argv, child_envp) != 0)
+            return 344;
     }
 
     {
         char* oversized = malloc(4097);
         if (oversized == NULL)
-            return 335;
+            return 345;
 
         memset(oversized, 'y', 4096);
 
         oversized[4096] = '\0';
 
-        const pid_t child = fork();
+        char* child_argv[] = {(char*) probe, oversized, NULL};
 
-        if (child < 0) {
-            free(oversized);
-
-            return 336;
-        }
-
-        if (child == 0) {
-            char* child_argv[] = {(char*) probe, oversized, NULL};
-
-            errno = 0;
-
-            execv(probe, child_argv);
-            _Exit(errno == E2BIG ? 0 : 1);
-        }
+        const int status = exec_expect_e2big(child_argv, environ);
 
         free(oversized);
 
-        int status = 0;
-
-        if (waitpid(child, &status, 0) != child || status != 0)
-            return 337;
+        if (status != 0)
+            return 346;
     }
 
     {
@@ -2138,7 +2239,7 @@ static int exec_argument_limits_check(void) {
 
         char* block = malloc((size_t) count * entry_bytes);
         if (block == NULL)
-            return 338;
+            return 347;
 
         char* child_argv[count + 2];
 
@@ -2152,26 +2253,12 @@ static int exec_argument_limits_check(void) {
             child_argv[i + 1]                = block + i * entry_bytes;
         }
 
-        const pid_t child = fork();
-        if (child < 0) {
-            free(block);
-
-            return 339;
-        }
-
-        if (child == 0) {
-            errno = 0;
-
-            execv(probe, child_argv);
-            _Exit(errno == E2BIG ? 0 : 1);
-        }
+        const int status = exec_expect_e2big(child_argv, environ);
 
         free(block);
 
-        int status = 0;
-
-        if (waitpid(child, &status, 0) != child || status != 0)
-            return 340;
+        if (status != 0)
+            return 348;
     }
 
     printf("astia: exec argv limits ok\n");
@@ -7361,9 +7448,9 @@ int main(int argc, char** argv) {
             return search_permission;
     }
 
-    /* execve staging must accept real ARG_MAX arguments instead of the
-       former 256-byte/32-entry slots, and still reject over-budget vectors
-       with E2BIG rather than EFAULT. */
+    /* execve staging must accept vectors exactly at the documented entry and
+       byte limits and reject one entry or one byte past them with E2BIG
+       rather than truncating the vector. */
     {
         const int argument_limits = exec_argument_limits_check();
         if (argument_limits != 0)
@@ -7932,6 +8019,78 @@ int main(int argc, char** argv) {
             return 310;
 
         printf("astia: open excl symlink ok\n");
+    }
+
+    /* 61: named FIFOs on tmpfs.  mkfifo carries S_IFIFO|mode through the
+       AIO ring, the caller's umask shapes the node, a second creation is
+       EEXIST, and both endpoints move bytes through the one node. */
+    {
+        static const char fifo[] = "/tmp/mkfifo-contract";
+
+        struct stat metadata;
+
+        char buffer[8];
+
+        int reader;
+        int writer;
+
+        (void) unlink(fifo);
+
+        unsigned int previous = umask(0077);
+
+        if (previous == (unsigned int) -1)
+            return 311;
+
+        if (mkfifo(fifo, 0666) != 0)
+            return 312;
+
+        if (stat(fifo, &metadata) != 0 || !S_ISFIFO(metadata.st_mode))
+            return 313;
+
+        if ((metadata.st_mode & 07777) != 0600)
+            return 314;
+
+        errno = 0;
+
+        if (mkfifo(fifo, 0600) != -1 || errno != EEXIST)
+            return 315;
+
+        reader = open(fifo, O_RDONLY | O_NONBLOCK);
+        if (reader < 0)
+            return 316;
+
+        if (fstat(reader, &metadata) != 0 || !S_ISFIFO(metadata.st_mode)) {
+            (void) close(reader);
+
+            return 317;
+        }
+
+        writer = open(fifo, O_WRONLY);
+        if (writer < 0) {
+            (void) close(reader);
+
+            return 318;
+        }
+
+        if (write(writer, "fifo", 4) != 4)
+            return 319;
+
+        if (read(reader, buffer, sizeof buffer) != 4 || memcmp(buffer, "fifo", 4) != 0)
+            return 320;
+
+        if (close(writer) != 0)
+            return 321;
+
+        if (close(reader) != 0)
+            return 322;
+
+        if (unlink(fifo) != 0)
+            return 323;
+
+        if (umask(previous) != 0077)
+            return 324;
+
+        printf("astia: mkfifo ok\n");
     }
 
     {

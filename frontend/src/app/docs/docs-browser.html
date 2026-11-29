@@ -102,8 +102,20 @@
               [href]="source"
               target="_blank"
               rel="noopener noreferrer"
+              [title]="
+                sourceDirty()
+                  ? 'This build includes uncommitted changes; links point at the last commit.'
+                  : null
+              "
             >
-              GitHub source <span aria-hidden="true">↗</span>
+              GitHub source
+              @if (sourceRef(); as ref) {
+                <span class="docs-source-ref">&#64;{{ ref }}</span>
+              }
+              @if (sourceDirty()) {
+                <span class="docs-source-dirty">dirty</span>
+              }
+              <span aria-hidden="true">↗</span>
             </a>
           }
         </div>

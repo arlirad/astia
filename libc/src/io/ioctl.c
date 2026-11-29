@@ -1,3 +1,5 @@
+#include <astia/api/netif.h>
+
 #include "internal/file_port.h"
 #include <sys/ioctl.h>
 
@@ -36,6 +38,9 @@ int ioctl(int fd, unsigned long request, ...) {
     else if (request == TCFLSH) {
         length = sizeof(int);
     }
+    else if (request == TCSBRK || request == TCXONC) {
+        length = sizeof(int);
+    }
     else if (request == TIOCGWINSZ || request == TIOCSWINSZ) {
         length = sizeof(struct winsize);
     }
@@ -50,6 +55,12 @@ int ioctl(int fd, unsigned long request, ...) {
     }
     else if (request == TIOCGNAME) {
         length = sizeof(struct astia_tty_name);
+    }
+    else if (request == ASTIA_SIOCGIFFLAGS || request == ASTIA_SIOCSIFFLAGS ||
+             request == ASTIA_SIOCGIFADDR || request == ASTIA_SIOCSIFADDR ||
+             request == ASTIA_SIOCGIFNETMASK || request == ASTIA_SIOCSIFNETMASK ||
+             request == ASTIA_SIOCGIFMTU || request == ASTIA_SIOCSIFMTU) {
+        length = sizeof(astia_ifreq);
     }
     else {
         errno = ENOTTY;

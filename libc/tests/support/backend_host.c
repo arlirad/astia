@@ -123,6 +123,9 @@ long __astia_fio_open(const char* path, int flags, int mode) {
     if (flags & FIO_APPEND)
         hf |= O_APPEND;
 
+    if (flags & FIO_NONBLOCK)
+        hf |= O_NONBLOCK;
+
     if (flags & FIO_DIRECTORY)
         hf |= O_DIRECTORY;
 
@@ -452,6 +455,12 @@ long __astia_fio_mkdirat(int dirfd, const char* path, int mode) {
     return rc < 0 ? -HOST_ERRNO : 0;
 }
 
+long __astia_fio_mkfifo(const char* path, int mode) {
+    long rc = syscall(SYS_mknod, path, S_IFIFO | mode, 0);
+
+    return rc < 0 ? -HOST_ERRNO : 0;
+}
+
 long __astia_fio_symlink(const char* target, const char* path) {
     long rc = syscall(SYS_symlink, target, path);
 
@@ -641,6 +650,31 @@ long __astia_fio_ioctl(int fd, uint64_t request, void* arg, size_t length) {
             return 0;
 
         return -EINVAL;
+    }
+
+    if (request == TCSBRK || request == TCXONC) {
+        int argument;
+
+        if (arg == NULL)
+            return -EFAULT;
+
+        if (!host_is_tty(fd)) {
+            unsigned char storage[256];
+
+            return syscall(SYS_ioctl, fd, TCGETS, storage) < 0 ? -HOST_ERRNO : -ENOTTY;
+        }
+
+        argument = *(int*) arg;
+
+        /* The host PTY mirrors the guest: drain is a no-op, a break has no
+           line to assert, and TCXONC actions are software states. */
+        if (request == TCSBRK)
+            return argument == 0 ? 0 : -ENOTSUP;
+
+        if (argument < TCOOFF || argument > TCION)
+            return -EINVAL;
+
+        return 0;
     }
 
     return -ENOSYS;

@@ -13,7 +13,8 @@ import { DOC_PAGES } from '../content';
 import { DocsBrowser } from '../docs/docs-browser';
 import { DOCS_MARKDOWN_RENDERER } from '../docs/docs-markdown';
 import type { DocPage, DocsLoadStatus } from '../docs/docs.model';
-import { DOCS_SOURCE, DocsNotFoundError } from '../docs/docs.repository';
+import { shortDocsRef } from '../docs/docs-build.model';
+import { DOCS_REPOSITORY_CONFIG, DOCS_SOURCE, DocsNotFoundError } from '../docs/docs.repository';
 
 const pagesBySlug = new Map<string, DocPage>();
 for (const page of DOC_PAGES) {
@@ -34,10 +35,13 @@ export class DocumentationPage {
   protected readonly docPages = DOC_PAGES;
   protected readonly status = signal<DocsLoadStatus>('idle');
   protected readonly errorMessage = signal<string | null>(null);
+  protected readonly sourceRef: string;
+  protected readonly sourceDirty: boolean;
 
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly source = inject(DOCS_SOURCE);
+  private readonly repositoryConfig = inject(DOCS_REPOSITORY_CONFIG);
   private readonly markdownRenderer = inject(DOCS_MARKDOWN_RENDERER);
   private readonly content = signal<string | null>(null);
   private readonly routeSlug = toSignal(
@@ -62,6 +66,9 @@ export class DocumentationPage {
   });
 
   constructor() {
+    this.sourceRef = shortDocsRef(this.repositoryConfig.ref);
+    this.sourceDirty = this.repositoryConfig.dirty;
+
     effect(() => {
       const slug = this.routeSlug();
       if (slug && !pagesBySlug.has(slug)) {

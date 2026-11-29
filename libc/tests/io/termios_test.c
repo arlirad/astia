@@ -91,15 +91,31 @@ int main(void) {
 
     errno = 0;
 
-    CHECK(tcsendbreak(null_fd, 0) == -1 && errno == ENOSYS);
+    CHECK(tcsendbreak(null_fd, 0) == -1 && errno == ENOTTY);
 
     errno = 0;
 
-    CHECK(tcdrain(null_fd) == -1 && errno == ENOSYS);
+    CHECK(tcdrain(null_fd) == -1 && errno == ENOTTY);
 
     errno = 0;
 
-    CHECK(tcflow(null_fd, 0) == -1 && errno == ENOSYS);
+    CHECK(tcflow(null_fd, TCOOFF) == -1 && errno == ENOTTY);
+
+    errno = 0;
+
+    CHECK(tcsendbreak(-1, 0) == -1 && errno == EBADF);
+
+    errno = 0;
+
+    CHECK(tcdrain(-1) == -1 && errno == EBADF);
+
+    errno = 0;
+
+    CHECK(tcflow(-1, TCOOFF) == -1 && errno == EBADF);
+
+    errno = 0;
+
+    CHECK(tcflow(-1, 99) == -1 && errno == EBADF);
 
     if (have_pty) {
         errno = 0;
@@ -129,6 +145,47 @@ int main(void) {
         errno = 0;
 
         CHECK(isatty(-1) == 0 && errno == EBADF);
+
+        errno = 0;
+
+        CHECK(tcdrain(slave) == 0);
+
+        char drained[8] = {0};
+
+        CHECK(write(slave, "drain", 5) == 5);
+        CHECK(tcdrain(slave) == 0);
+        CHECK(read(master, drained, sizeof drained) == 5);
+        CHECK(memcmp(drained, "drain", 5) == 0);
+
+        errno = 0;
+
+        CHECK(tcflow(slave, TCOOFF) == 0);
+        CHECK(tcflow(slave, TCOON) == 0);
+        CHECK(tcflow(slave, TCIOFF) == 0);
+        CHECK(tcflow(slave, TCION) == 0);
+
+        errno = 0;
+
+        CHECK(tcflow(slave, 99) == -1 && errno == EINVAL);
+
+        errno = 0;
+
+        CHECK(tcflow(slave, -1) == -1 && errno == EINVAL);
+
+        errno = 0;
+
+        CHECK(tcsendbreak(slave, 0) == -1 && errno == ENOTSUP);
+
+        errno = 0;
+
+        CHECK(tcsendbreak(slave, 5) == -1 && errno == ENOTSUP);
+
+        CHECK(write(slave, "ok", 2) == 2);
+
+        char intact[4] = {0};
+
+        CHECK(read(master, intact, sizeof intact) == 2);
+        CHECK(memcmp(intact, "ok", 2) == 0);
 
         if (close(slave) != 0 || close(master) != 0)
             ++failures;

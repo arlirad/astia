@@ -64,6 +64,28 @@ match and probe callbacks; a successful probe registers the module-owned
 unregisters that object before the driver context is destroyed. This path
 uses the net registry only and has no device-file adapter.
 
+## Control plane
+
+`astia::net::control` is the single mutation and snapshot surface for live
+interface state.  The kernel registers an `AF_NETLINK` datagram factory in the
+generic `fs::socketer` table; `netctl` sends fixed Astia messages and receives
+one reply per record from a dump.  The AIO `ioctl` fence accepts the legacy
+`SIOCGIF*`/`SIOCSIF*` requests and calls the same control operations, so
+`ifconfig`-style clients do not need a second implementation.  Mutations
+require effective UID 0.
+
+Network devices name themselves through `netdev::set_name`, exactly like the
+other `dev::device` objects.  The RTL8139 driver uses the shared
+`core::name_number_increment("eth%")` generator (the same counter mechanism as
+`/dev/nvme%` and `/dev/vblk%`), and the registry rejects a duplicate name.  `ifindex` is derived from the device's position in
+the registry (one-based), not stored on the device, so it follows the live
+table rather than a separate counter.  Protocol addresses carry a prefix
+length; `link_up` remains the driver's carrier flag while `link_admin_up` is
+the control-plane enable.  Ethernet transmit requires both.
+
+`AF_UNIX` sockets use the same `fs::socketer` table as every other family;
+the AIO socket path has no local-family special case.
+
 RTL8139 currently provides the typed C++ ring/parser, bounded paths, reset and
 cancel behavior, and QEMU device-creation smoke. It does not claim a TCP/IP
 stack or a packet-delivery integration beyond the net subsystem callbacks.
