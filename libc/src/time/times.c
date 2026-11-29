@@ -1,16 +1,41 @@
+#include "internal/time_port.h"
 #include <sys/time.h>
 
+#include <errno.h>
 #include <time.h>
 
+static clock_t ticks_to_clock(uint64_t ticks, uint32_t tick_hz) {
+    if (tick_hz == 0)
+        return 0;
+
+    return (clock_t) (ticks * (uint64_t) CLK_TCK / tick_hz);
+}
+
 clock_t times(struct tms* result) {
-    if (result != 0) {
-        result->tms_utime  = 0;
-        result->tms_stime  = 0;
-        result->tms_cutime = 0;
-        result->tms_cstime = 0;
+    astia_tms value;
+
+    long rc = __astia_time_times(&value);
+
+    if (rc < 0) {
+        errno = (int) -rc;
+
+        return (clock_t) -1;
     }
 
-    return 0;
+    if (value.tick_hz == 0) {
+        errno = EIO;
+
+        return (clock_t) -1;
+    }
+
+    if (result != 0) {
+        result->tms_utime  = ticks_to_clock(value.utime_ticks, value.tick_hz);
+        result->tms_stime  = ticks_to_clock(value.stime_ticks, value.tick_hz);
+        result->tms_cutime = ticks_to_clock(value.cutime_ticks, value.tick_hz);
+        result->tms_cstime = ticks_to_clock(value.cstime_ticks, value.tick_hz);
+    }
+
+    return ticks_to_clock(value.elapsed_ticks, value.tick_hz);
 }
 
 clock_t clock(void) {

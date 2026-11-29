@@ -70,7 +70,7 @@ add_executable(libc_wchar_test string/wchar_test.c)
 target_link_libraries(libc_wchar_test PRIVATE astia_libc)
 add_test(NAME libc_wchar_test COMMAND libc_wchar_test)
 
-add_executable(libc_headers_test headers/headers_test.c)
+add_executable(libc_headers_test headers/headers_test.c support/time_host.c)
 target_link_libraries(libc_headers_test PRIVATE astia_libc)
 add_test(NAME libc_headers_test COMMAND libc_headers_test)
 
@@ -176,6 +176,11 @@ add_test(NAME libc_strptime_test COMMAND libc_strptime_test)
 add_executable(libc_sleep_test time/sleep_test.c support/sleep_host.c support/backend_host.c support/time_host.c)
 target_link_libraries(libc_sleep_test PRIVATE astia_libc)
 add_test(NAME libc_sleep_test COMMAND libc_sleep_test)
+
+add_executable(libc_times_test time/times_test.c support/process_host.c
+  support/backend_host.c support/time_host.c support/alarm_host.c)
+target_link_libraries(libc_times_test PRIVATE astia_libc_host)
+add_test(NAME libc_times_test COMMAND libc_times_test)
 
 add_executable(libc_alarm_test time/alarm_test.c support/alarm_host.c support/backend_host.c support/process_host.c)
 target_link_libraries(libc_alarm_test PRIVATE astia_libc_host)

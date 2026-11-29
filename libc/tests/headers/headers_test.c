@@ -21,7 +21,8 @@ int main(void) {
     CHECK(imaxabs(-7) == 7 && quotient.quot == 3 && quotient.rem == 2);
     CHECK(strtoimax("-123x", &end, 10) == -123 && *end == 'x');
     CHECK(strtoumax("456x", &end, 10) == 456 && *end == 'x');
-    CHECK(ticks >= 0 && usage.tms_utime == 0 && usage.tms_stime == 0);
+    CHECK(ticks >= 0 && usage.tms_utime >= 0 && usage.tms_stime >= 0);
+    CHECK(usage.tms_cutime == 0 && usage.tms_cstime == 0);
 
     return fails != 0;
 }
