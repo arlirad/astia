@@ -95,6 +95,17 @@ long __astia_fio_send(int fd, const void* buffer, unsigned long length, int flag
     return rc < 0 ? -HOST_ERRNO : rc;
 }
 
+long __astia_fio_setsockopt(int fd, int level, int option, const void* value,
+                            uint32_t length) {
+    (void) fd;
+    (void) level;
+    (void) option;
+    (void) value;
+    (void) length;
+
+    return 0;
+}
+
 long __astia_fio_recv(int fd, void* buffer, unsigned long length, int flags) {
     long rc = syscall(SYS_recvfrom, fd, buffer, length, flags, 0, 0);
 

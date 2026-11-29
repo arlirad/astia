@@ -905,9 +905,9 @@ long __astia_fio_link(const char* old_path, const char* new_path) {
 }
 
 long __astia_fio_linkat(int olddirfd, const char* old_path, int newdirfd,
-                        const char* new_path) {
+                        const char* new_path, int flags) {
     return transact(OP_LINKAT, olddirfd, (uint64_t) (uintptr_t) new_path, old_path,
-                    (uint32_t) newdirfd, 0, 0);
+                    (uint32_t) newdirfd, (uint32_t) flags, 0);
 }
 
 long __astia_fio_mkdirat(int dirfd, const char* path, int mode) {
@@ -968,6 +968,12 @@ long __astia_fio_getsockopt(int fd, int level, int option, void* value, uint32_t
                             uint32_t* length) {
     return transact(OP_GETSOCKOPT, fd, (uint64_t) (uintptr_t) length, value, capacity,
                     (uint32_t) level, (uint32_t) option);
+}
+
+long __astia_fio_setsockopt(int fd, int level, int option, const void* value,
+                            uint32_t length) {
+    return transact(OP_SETSOCKOPT, fd, 0, value, length, (uint32_t) level,
+                    (uint32_t) option);
 }
 
 long __astia_fio_getsockname(int fd, void* address, uint32_t length) {
