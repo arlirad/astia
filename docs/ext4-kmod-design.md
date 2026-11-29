@@ -112,8 +112,10 @@ and materialises `.`, `..` and the collected names into a classic dirent block
 through the existing insertion and checksum helpers before using the linear
 directory path. A directory moved across parents keeps its inline entries and
 only rewrites `i_block[0]`; the destination parent is de-inlined so the name can
-be inserted. Truncating an inline file to zero only clears `i_size`; a
-non-zero truncate, any write, and every directory mutation first de-inlines
+be inserted. Truncating an inline file to zero drops the inline payload for an
+empty extent tree (no block is allocated), because e2fsprogs rejects a
+zero-length inode that still carries `INLINE_DATA`; a non-zero truncate, any
+write, and every directory mutation first de-inlines
 the affected inode or parent. Inline nodes own no data blocks, so
 `extent::free_all` treats them as empty when they are deleted.
 
@@ -346,10 +348,13 @@ is full fails.
   30-byte inline file, a 100-byte file spanning `i_block` and `system.data`, a
   200-byte file in normal blocks, and inline directories `/inl` and `/dir`,
   then mounts the result read-write in `inline-rw` mode: it overwrites the
-  100-byte file with 300 patterned bytes, truncates the 30-byte file to 10,
+  100-byte file with 300 patterned bytes, truncates the 30-byte file to zero
+  and rewrites 10 patterned bytes,
   creates and rereads `/inl/new.txt`, appends to `/block.txt` and unlinks
   `/dir/nested.txt`, after which `debugfs` proves the inline flags are gone and
-  the sizes/content match while `e2fsck -fn` accepts the image; a third phase
+  the sizes/content match while `e2fsck -fn` accepts the image; a
+  `inline-truncate-zero` run truncates the inline 100-byte file to zero and
+  must leave an fsck-clean image with no inline flag; a third phase
   crafts an indirect ext4 inode with `debugfs` and
   verifies that `legacy-unlink` frees it and leaves a clean image.
 - `ext4_ext3_rw_test` writes, appends and truncates a 300+100 KiB indirect

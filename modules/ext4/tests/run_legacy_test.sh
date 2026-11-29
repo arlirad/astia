@@ -156,6 +156,7 @@ printf 'dir nested payload\n' >"$inline_root/dir/nested.txt"
 inline=${work}/inline.img
 inline_read=${work}/inline-read.img
 inline_out=${work}/inline-out.img
+inline_zero=${work}/inline-zero.img
 
 E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 1024 -I 256 \
     -O inline_data -d "$inline_root" "$inline" 16M
@@ -293,6 +294,25 @@ fi
 if debugfs -R 'stat /dir/nested.txt' "$inline_out" 2>/dev/null |
     grep -q 'Inode:'; then
     echo "/dir/nested.txt survived the de-inlined unlink" >&2
+    exit 1
+fi
+
+echo "== ext4: inline file truncated to zero =="
+run_tool inline-truncate-zero "$inline_read" "$inline_zero" \
+    "${work}/inline-zero.log"
+
+e2fsck -fn "$inline_zero"
+
+zero_stat=$(debugfs -R 'stat /small.txt' "$inline_zero" 2>/dev/null)
+printf '%s\n' "$zero_stat"
+
+if printf '%s\n' "$zero_stat" | grep -q 'Flags: 0x10000000'; then
+    echo "/small.txt still carries the inline-data flag after truncate(0)" >&2
+    exit 1
+fi
+
+if ! printf '%s\n' "$zero_stat" | grep -q 'Size: 0'; then
+    echo "/small.txt was not truncated to zero bytes" >&2
     exit 1
 fi
 

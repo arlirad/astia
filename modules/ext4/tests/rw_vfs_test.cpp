@@ -936,23 +936,34 @@ int main(int argc, char** argv) {
 
         grown = {};
 
-        auto tiny = astia::fs::open("/tmp/ext4/tiny.txt", ASTIA_AIO_O_RDWR);
+        auto tiny =
+            astia::fs::open("/tmp/ext4/tiny.txt", ASTIA_AIO_O_TRUNC | ASTIA_AIO_O_RDWR);
 
-        if (!check_handle(tiny, "open inline tiny.txt for truncate") ||
-            !check(tiny.get() != nullptr && tiny->truncate(inline_tiny_size) == 0,
-                   "truncate tiny.txt") ||
+        if (!check_handle(tiny, "open inline tiny.txt with O_TRUNC") ||
+            !check(tiny.get() != nullptr && tiny->size() == 0,
+                   "O_TRUNC clears inline tiny.txt size") ||
+            !check(tiny.get() != nullptr &&
+                       write_pattern(*tiny, inline_rw_buffer, inline_tiny_size, 0),
+                   "write truncated tiny.txt") ||
             !check(tiny.get() != nullptr &&
                        tiny->size() == static_cast<long>(inline_tiny_size),
-                   "truncated tiny.txt size") ||
-            !check(tiny.get() != nullptr &&
-                       tiny->read(inline_rw_buffer, inline_tiny_size) ==
+                   "rewritten tiny.txt size"))
+            return 1;
+
+        tiny = {};
+
+        auto tiny_read = astia::fs::open("/tmp/ext4/tiny.txt", ASTIA_AIO_O_RDONLY);
+
+        if (!check_handle(tiny_read, "reopen truncated tiny.txt") ||
+            !check(tiny_read.get() != nullptr &&
+                       tiny_read->read(inline_rw_buffer, inline_tiny_size) ==
                            static_cast<long>(inline_tiny_size),
                    "read truncated tiny.txt") ||
             !check(verify_payload_prefix(inline_rw_buffer, inline_tiny_size),
                    "truncated tiny.txt content"))
             return 1;
 
-        tiny = {};
+        tiny_read = {};
 
         const char* created_text = "inline child payload\n";
 
@@ -1062,6 +1073,34 @@ int main(int argc, char** argv) {
         if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
                    "unmount mutated inline_data image") ||
             !check(fake_device.store(output), "store mutated inline_data image"))
+            return 1;
+
+        std::printf("OK\n");
+
+        return 0;
+    }
+
+    if (std::strcmp(mode, "inline-truncate-zero") == 0) {
+        if (!initialize_runtime())
+            return 1;
+
+        if (!check(!astia::fs::read_only_path("/tmp/ext4"),
+                   "inline_data mount is writable"))
+            return 1;
+
+        auto small =
+            astia::fs::open("/tmp/ext4/small.txt", ASTIA_AIO_O_TRUNC | ASTIA_AIO_O_RDWR);
+
+        if (!check_handle(small, "open inline small.txt with O_TRUNC") ||
+            !check(small.get() != nullptr && small->size() == 0,
+                   "O_TRUNC clears inline small.txt size"))
+            return 1;
+
+        small = {};
+
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
+                   "unmount truncate-zero inline image") ||
+            !check(fake_device.store(output), "store truncate-zero inline image"))
             return 1;
 
         std::printf("OK\n");

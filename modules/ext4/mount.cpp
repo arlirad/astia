@@ -1638,10 +1638,25 @@ namespace astia::ext4 {
 
         if (node.is_inline()) {
             if (size == 0) {
+                // An empty inline inode is not a layout e2fsprogs accepts:
+                // drop the inline payload and keep an empty extent tree
+                // instead of allocating block 0.
+                if (!_volume.has_extents_feature())
+                    return -EOPNOTSUPP;
+
+                node.set_flags((node.flags() & ~inode_inline_data) | inode_extents);
+                node.init_extent_root();
                 node.set_size(0);
+                node.set_blocks(0);
                 stamp_now(node, false, true, true);
 
-                return _volume.write_inode(node) ? 0 : -EIO;
+                if (!_volume.write_inode(node)) {
+                    (void) reload_inode(node);
+
+                    return -EIO;
+                }
+
+                return 0;
             }
 
             const long rc = deinline(node);

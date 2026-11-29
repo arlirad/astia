@@ -165,7 +165,9 @@ table of 64 open inodes; opening another inode when it is full fails.
   caller's transaction: a file copies its bytes into a freshly allocated
   logical block 0 (the extent root then replaces `i_block`), and a directory
   materialises `.`, `..` and its entries into a classic dirent block before the
-  normal linear/HTree paths take over. The stale `system.data` attribute is
+  normal linear/HTree paths take over. Truncating an inline file to zero drops
+  its inline payload for an empty extent tree without allocating a block. The
+  stale `system.data` attribute is
   left in place as an ordinary xattr; `e2fsck -fn` accepts it. Moving an inline
   directory across parents only rewrites its inline parent in `i_block[0]`.
 - Extents and legacy indirect blocks are both writable layouts. Legacy
@@ -290,11 +292,14 @@ table of 64 open inodes; opening another inode when it is full fails.
   `/inl` and `/dir`; `debugfs` checks the inline flag and value size, the tool
   reads all three files and both nested files and enumerates `/inl`. A second
   run mounts the result read-write: it overwrites the 100-byte file with 300
-  patterned bytes, truncates the 30-byte file to 10, creates and rereads
+  patterned bytes, truncates the 30-byte file to zero and rewrites 10 patterned
+  bytes, creates and rereads
   `/inl/new.txt` (de-inlining the directory), appends to `/block.txt` and
   unlinks `/dir/nested.txt`. `e2fsck -fn` accepts the written image, and
   `debugfs` proves the inline flags are gone, the sizes/content match, `/inl`
-  lists both entries and the output differs from its input. A final phase clears an ext4 inode's
+  lists both entries and the output differs from its input. A separate
+  truncate-to-zero run must also leave an fsck-clean image with no inline flag.
+  A final phase clears an ext4 inode's
   extents flag with `debugfs`, mounts read-write, reads the file and unlinks
   it, then checks the freed image with `e2fsck -fn` and `debugfs`.
 - `ext4_ext3_rw_test` mounts a 32 MiB `mke2fs -t ext3 -b 1024 -I 128` image
