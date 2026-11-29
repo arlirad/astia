@@ -29,7 +29,7 @@ jobs:
       LLVM_VERSION: "18"
       CC: clang-18
       CXX: clang++-18
-      CCACHE_DIR: ${{ runner.temp }}/ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_COMPILERCHECK: content
       CCACHE_MAXSIZE: 3G
     steps:
@@ -96,7 +96,7 @@ jobs:
       - name: Restore compiler cache
         uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb
         with:
-          path: ${{ runner.temp }}/ccache
+          path: ${{ github.workspace }}/.ccache
           key: ${{ runner.os }}-ccache-clang-${{ env.LLVM_VERSION }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ${{ runner.os }}-ccache-clang-${{ env.LLVM_VERSION }}-
