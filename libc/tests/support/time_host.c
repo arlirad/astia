@@ -13,6 +13,9 @@ extern int* __errno_location(void);
 #define HOST_SYS_GETTIMEOFDAY 96
 
 int __astia_time_host_clock_id;
+/* Test seam: a negative value is returned by the next clock read, letting
+ * tests drive the error path of the public wrappers. */
+int __astia_time_host_clock_error;
 
 long __astia_time_clock_gettime(int clock_id, int64_t* sec, int64_t* nsec) {
     struct host_timespec {
@@ -23,6 +26,9 @@ long __astia_time_clock_gettime(int clock_id, int64_t* sec, int64_t* nsec) {
     struct timeval value;
 
     __astia_time_host_clock_id = clock_id;
+
+    if (__astia_time_host_clock_error < 0)
+        return __astia_time_host_clock_error;
 
     if (clock_id == CLOCK_MONOTONIC || clock_id == CLOCK_BOOTTIME) {
         if (syscall(SYS_clock_gettime, clock_id, &clock_value) == -1)

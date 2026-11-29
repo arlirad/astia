@@ -259,6 +259,10 @@ add_executable(libc_settimeofday_test time/settimeofday_test.c support/time_host
 target_link_libraries(libc_settimeofday_test PRIVATE astia_libc)
 add_test(NAME libc_settimeofday_test COMMAND libc_settimeofday_test)
 
+add_executable(libc_gettimeofday_test time/gettimeofday_test.c support/time_host.c)
+target_link_libraries(libc_gettimeofday_test PRIVATE astia_libc)
+add_test(NAME libc_gettimeofday_test COMMAND libc_gettimeofday_test)
+
 add_executable(libc_dirent_test fs/dirent_test.c support/backend_host.c)
 target_link_libraries(libc_dirent_test PRIVATE astia_libc)
 add_test(NAME libc_dirent_test COMMAND libc_dirent_test)
