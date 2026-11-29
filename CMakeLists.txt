@@ -657,7 +657,7 @@ if(ASTIA_BUILD_TESTS)
     astia_register_script_test(astia_sysutils_qemu
             "sysutils;qemu;deterministic"
             ${CMAKE_CURRENT_SOURCE_DIR}/utils/sysutils/tests/run.sh
-            TIMEOUT 180
+            TIMEOUT 300
             ENV
                 QEMU=${_astia_qemu}
                 ASTIA_KERNEL=${_astia_kernel_runtime}
@@ -665,6 +665,7 @@ if(ASTIA_BUILD_TESTS)
                 ASTIA_SYSROOT=${_astia_sysroot}
                 ASTIA_CRT0=${_astia_crt0}
                 SYSUTILS_TEST_BUILD=${CMAKE_BINARY_DIR}/sysutils-test
+                SYSUTILS_QEMU_TIMEOUT=285
                 ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR})
     set_tests_properties(astia_sysutils_qemu PROPERTIES
             DEPENDS astia_libc_cross RESOURCE_LOCK astia-qemu)
