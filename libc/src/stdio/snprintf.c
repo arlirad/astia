@@ -36,6 +36,17 @@ struct sink {
 
 #define WIDE_CHAR_BUF_SIZE 8
 
+/* Ceiling for a field width or precision, literal or dynamic.  Dynamic
+   values arrive as int, and a negative width means '-' plus its magnitude;
+   INT_MIN has no int magnitude, so instead of wrapping it saturates here
+   and left-justifies at PRINTF_FIELD_MAX.  Padding therefore stays finite
+   for every legal argument. */
+#define PRINTF_FIELD_MAX 1000000
+
+static size_t field_clamp(size_t value) {
+    return value > PRINTF_FIELD_MAX ? PRINTF_FIELD_MAX : value;
+}
+
 static void sink_putc(struct sink* s, char c) {
     if (s->buf != NULL && s->len + 1 < s->cap)
         s->buf[s->len] = c;
@@ -1109,19 +1120,22 @@ int vsnprintf(char* str, size_t size, const char* fmt, va_list ap) {
         }
 
         if (*p == '*') { /* width */
-            width = va_arg(ap, int);
+            int w = va_arg(ap, int);
 
             p++;
 
-            if (width < 0) {
+            if (w < 0) {
+                /* -(long long) w cannot overflow, not even for INT_MIN */
                 left  = 1;
-                width = -width;
+                width = (int) field_clamp((size_t) (-(long long) w));
+            }
+            else {
+                width = (int) field_clamp((size_t) w);
             }
         }
         else {
             while (isdigit((unsigned char) *p)) {
-                if (width <= 100000)
-                    width = width * 10 + (*p - '0');
+                width = (int) field_clamp((size_t) width * 10 + (size_t) (*p - '0'));
 
                 p++;
             }
@@ -1135,8 +1149,10 @@ int vsnprintf(char* str, size_t size, const char* fmt, va_list ap) {
 
                 p++;
 
+                /* a negative precision, INT_MIN included, means "omitted";
+                   no negation is ever performed */
                 if (pv >= 0) {
-                    prec     = (size_t) pv;
+                    prec     = field_clamp((size_t) pv);
                     prec_set = 1;
                 }
             }
@@ -1145,8 +1161,7 @@ int vsnprintf(char* str, size_t size, const char* fmt, va_list ap) {
                 prec_set = 1;
 
                 while (isdigit((unsigned char) *p)) {
-                    if (prec <= 100000)
-                        prec = prec * 10 + (size_t) (*p - '0');
+                    prec = field_clamp(prec * 10 + (size_t) (*p - '0'));
 
                     p++;
                 }
