@@ -1,6 +1,9 @@
 import { TestBed } from '@angular/core/testing';
 import { DocsBrowser } from './docs-browser';
 import type { DocPage } from './docs.model';
+import { contrastRatio } from '../theme/wcag';
+
+const AA_NORMAL_TEXT = 4.5;
 
 const PAGES: readonly DocPage[] = [
   {
@@ -96,6 +99,31 @@ describe('DocsBrowser', () => {
     target?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
     await settle(fixture);
   }
+
+  it('keeps the docs index helper text at WCAG AA contrast', () => {
+    const { fixture, element } = render();
+    element.querySelectorAll<HTMLElement>('.docs-group-toggle')[0]?.click();
+    fixture.detectChanges();
+
+    const index = element.querySelector<HTMLElement>('.docs-index') as HTMLElement;
+    const background = getComputedStyle(index).backgroundColor;
+    const helpers = [
+      '.docs-count',
+      '.docs-count-note',
+      '.docs-tree-help',
+      '.docs-group-count',
+      '.docs-tree-summary',
+    ];
+
+    for (const selector of helpers) {
+      const node = element.querySelector<HTMLElement>(selector);
+      expect(node).withContext(selector).toBeTruthy();
+      const ratio = contrastRatio(getComputedStyle(node as HTMLElement).color, background);
+      expect(ratio)
+        .withContext(`${selector} on .docs-index is ${ratio.toFixed(2)}:1`)
+        .toBeGreaterThanOrEqual(AA_NORMAL_TEXT);
+    }
+  });
 
   it('renders an accessible tree of documentation groups', () => {
     const { element } = render();
