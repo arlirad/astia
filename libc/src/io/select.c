@@ -95,25 +95,29 @@ int select(int count, fd_set* read_set, fd_set* write_set, fd_set* except_set,
     rc = 0;
 
     for (int i = 0; i < n; ++i) {
-        short re = pfds[i].revents;
+        short re    = pfds[i].revents;
+        int   ready = 0;
 
         if (read_set && (re & (POLLIN | POLLHUP | POLLERR))) {
             FD_SET(pfds[i].fd, read_set);
 
-            ++rc;
+            ready = 1;
         }
 
         if (write_set && (re & (POLLOUT | POLLERR))) {
             FD_SET(pfds[i].fd, write_set);
 
-            ++rc;
+            ready = 1;
         }
 
         if (except_set && (re & POLLPRI)) {
             FD_SET(pfds[i].fd, except_set);
 
-            ++rc;
+            ready = 1;
         }
+
+        if (ready)
+            ++rc;
     }
 
     free(pfds);
