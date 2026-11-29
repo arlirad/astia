@@ -1,4 +1,6 @@
 #include <errno.h>
+#include <float.h>
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -126,6 +128,141 @@ static void test_pointer_prefix(void) {
 
     CHECK(sscanf("0x10zz", "%p%n", &ptr, &pos) == 1);
     CHECK((uintptr_t) ptr == 16 && pos == 4);
+}
+
+static void repeat_char(char* out, char c, size_t count) {
+    size_t i;
+
+    for (i = 0; i < count; i++) {
+        out[i] = c;
+    }
+
+    out[count] = '\0';
+}
+
+static void test_numeric_long_token(void) {
+    char     text[512];
+    char     c;
+    int      n;
+    int      second;
+    int      pos;
+    unsigned u;
+    float    f;
+    double   d;
+
+    repeat_char(text, '9', 300);
+
+    text[300] = 'z';
+    text[301] = '\0';
+
+    errno = 0;
+    n     = 0;
+    c     = '\0';
+    pos   = -1;
+
+    CHECK(sscanf(text, "%d%c%n", &n, &c, &pos) == 2);
+    CHECK(c == 'z' && pos == 301);
+    CHECK(n == (int) LLONG_MAX);
+    CHECK(errno == ERANGE);
+
+    repeat_char(text, '9', 300);
+
+    text[300] = ' ';
+    text[301] = '4';
+    text[302] = '2';
+    text[303] = '\0';
+
+    errno  = 0;
+    n      = 0;
+    second = 0;
+    pos    = -1;
+
+    CHECK(sscanf(text, "%d %d%n", &n, &second, &pos) == 2);
+    CHECK(second == 42 && pos == 303);
+
+    repeat_char(text, '9', 300);
+
+    text[300] = 'z';
+    text[301] = '\0';
+
+    errno = 0;
+    u     = 0;
+    pos   = -1;
+
+    CHECK(sscanf(text, "%u%n", &u, &pos) == 1);
+    CHECK(u == ~0u && pos == 300);
+    CHECK(errno == ERANGE);
+
+    errno = 0;
+    f     = 0.0f;
+    pos   = -1;
+
+    CHECK(sscanf(text, "%f%n", &f, &pos) == 1);
+    CHECK(f > FLT_MAX && pos == 300);
+    CHECK(errno == ERANGE);
+
+    repeat_char(text, '9', 400);
+
+    text[400] = 'z';
+    text[401] = '\0';
+
+    errno = 0;
+    d     = 0.0;
+    c     = '\0';
+    pos   = -1;
+
+    CHECK(sscanf(text, "%lf%c%n", &d, &c, &pos) == 2);
+    CHECK(c == 'z' && pos == 401);
+    CHECK(d > DBL_MAX);
+    CHECK(errno == ERANGE);
+
+    text[0] = '0';
+    text[1] = '.';
+
+    repeat_char(text + 2, '0', 300);
+
+    text[302] = '1';
+    text[303] = '\0';
+
+    errno = 0;
+    d     = 0.0;
+    pos   = -1;
+
+    CHECK(sscanf(text, "%lf%n", &d, &pos) == 1);
+    CHECK(d > 0.0 && d < 1e-300 && pos == 303);
+    CHECK(errno == 0);
+
+    repeat_char(text, '0', 253);
+
+    text[253] = '4';
+    text[254] = '2';
+    text[255] = 'z';
+    text[256] = '\0';
+
+    errno = 0;
+    n     = 0;
+    c     = '\0';
+    pos   = -1;
+
+    CHECK(sscanf(text, "%d%c%n", &n, &c, &pos) == 2);
+    CHECK(n == 42 && c == 'z' && pos == 256);
+    CHECK(errno == 0);
+
+    repeat_char(text, '0', 254);
+
+    text[254] = '4';
+    text[255] = '2';
+    text[256] = 'z';
+    text[257] = '\0';
+
+    errno = 0;
+    n     = 0;
+    c     = '\0';
+    pos   = -1;
+
+    CHECK(sscanf(text, "%d%c%n", &n, &c, &pos) == 2);
+    CHECK(n == 42 && c == 'z' && pos == 257);
+    CHECK(errno == 0);
 }
 
 static int canaries_intact(const uint32_t* lead, const uint32_t* tail) {
@@ -559,6 +696,7 @@ int main(void) {
     test_integer_prefixes();
     test_float_prefixes();
     test_pointer_prefix();
+    test_numeric_long_token();
     test_wide_char();
     test_wide_string();
     test_narrow_unchanged();
