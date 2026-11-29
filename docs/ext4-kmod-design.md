@@ -49,12 +49,18 @@ vtables that a live mount still points at.
   indexes on insertion (hash probe, leaf split, interior-node split, root
   growth and `dx_tail` checksums), spills entries into new blocks for linear
   directories, and writes checksum tails on metadata_csum directories.
+  `set_parent` rewrites the `..` record in place whether the directory is an
+  HTree root or a linear directory whose `..` was split by an insertion.
 - `journal` implements JBD2 open, replay, checksum upgrade, transactions, and
   checkpointing.
 - `mount` and `file` are the VFS adapter: open/create, read/write,
   mkdir/rmdir, unlink, rename, link, symlink/readlink, chmod/chown/touch,
   truncate, directory enumeration, stat metadata, and sync, with POSIX
-  deferred-free semantics and a bounded table of 64 open inodes.
+  deferred-free semantics and a bounded table of 64 open inodes. `rename`
+  inserts and replaces names in HTree-indexed parents through `directory::add`
+  and `directory::remove`, and `node_path` walks the directory tree from inode
+  2 with a bounded depth and entry budget, so `openat` through a renamed
+  directory descriptor and `getcwd`/`fchdir` resolve mount-relative paths.
 
 ## On-disk guarantees
 
@@ -279,8 +285,14 @@ aborts instead of writing a partially updated tree. Name lookup reuses that
 probe, scans the selected leaf, and also scans the following leaf when the
 hash equals the following index entry's separator (a split collision range);
 a miss, an unsupported hash, or a bad probe result falls back to the linear
-block scan. Enumeration and removal stay linear. Root growth is implemented but
-no fixture forces it. No xattr, ACL, inline-data, or encryption support exists.
+block scan. Rename into an indexed parent reuses the insertion path: the
+destination name is removed first (and restored on failure), the source name is
+inserted by hash, and moving a directory rewrites its `..` and both parents'
+link counts. A linear directory's `..` record can have been split by an earlier
+insertion, so `set_parent` matches the fixed dirent instead of assuming the
+record spans the block. Enumeration and removal stay linear. Root growth is
+implemented but no fixture forces it. No xattr, ACL, inline-data, or encryption
+support exists.
 
 ## Concurrency and lifetime
 

@@ -405,4 +405,98 @@ for survivor in new-001.txt new-100.txt new-198.txt known.txt; do
     fi
 done
 
+find_free_inode() {
+    image=$1
+    total=$(debugfs -R 'show_super_stats' "$image" 2>/dev/null |
+        sed -n 's/^Inode count: *\([0-9][0-9]*\).*/\1/p' | head -n 1)
+
+    if [ -z "$total" ]; then
+        fail "could not read the inode count from ${image}"
+    fi
+
+    candidate=$((total - 1))
+
+    while [ "$candidate" -gt 10 ]; do
+        kind=$(debugfs -R "stat <${candidate}>" "$image" 2>/dev/null |
+            sed -n 's/^Inode: [0-9][0-9]* *Type: *\([a-z][a-z]*\).*/\1/p' |
+            head -n 1)
+
+        if [ -z "$kind" ] || [ "$kind" = bad ]; then
+            echo "$candidate"
+
+            return 0
+        fi
+
+        candidate=$((candidate - 1))
+    done
+
+    fail "could not find a free inode in ${image}"
+}
+
+rename_input=${work}/main-rename.img
+rename_output=${work}/main-rename-out.img
+cp "$main_output" "$rename_input"
+
+free_inode=$(find_free_inode "$rename_input")
+echo "using free inode ${free_inode} for the node_path miss check"
+
+export EXT4_NODE_PATH_FREE_INODE="$free_inode"
+run_tool "$rename_input" "$rename_output" "${work}/main-rename-tool.log" \
+    indexed-rename
+unset EXT4_NODE_PATH_FREE_INODE
+
+status=0
+e2fsck -fn "$rename_output" >"${work}/main-rename-fsck.log" 2>&1 || status=$?
+cat "${work}/main-rename-fsck.log"
+echo "e2fsck -fn ${rename_output} exited ${status}"
+
+if [ "$status" -ne 0 ]; then
+    fail "e2fsck -fn rejected the indexed-rename image"
+fi
+
+if ! grep -q 'Pass 5: Checking group summary information' \
+    "${work}/main-rename-fsck.log"; then
+    fail "e2fsck did not complete directory checking for the indexed-rename image"
+fi
+
+if ! grep -qx 'PATH_OK /other/leafdir2' "${work}/main-rename-tool.log"; then
+    fail "node_path did not follow the renamed directory"
+fi
+
+check_fixture "$rename_output" /other/big "${work}/main-rename-htree.log" 0 22 1
+
+assert_content() {
+    image=$1
+    path=$2
+    expected=$3
+    actual=$(debugfs -R "cat $path" "$image" 2>/dev/null || true)
+
+    if [ "$actual" != "$expected" ]; then
+        fail "${image}:${path} content mismatch"
+    fi
+}
+
+assert_content "$rename_output" /other/big/outsider.txt \
+    'outsider renamed into an indexed directory'
+assert_content "$rename_output" /other/big/movein-dir/inside.txt \
+    'inside the moved directory'
+assert_content "$rename_output" /other/big/new-002.txt \
+    'indexed fixture known payload'
+
+if debugfs -R 'stat /other/big/known.txt' "$rename_output" 2>/dev/null |
+    grep -q '^Inode:'; then
+    fail "known.txt survived the indexed replacement rename"
+fi
+
+for path in /other/big/outsider.txt /other/big/movein-dir \
+    /other/big/movein-dir/inside.txt /other/big/new-002.txt /other/leafdir2; do
+    if ! debugfs -R "stat $path" "$rename_output" 2>/dev/null | grep -q '^Inode:'; then
+        fail "${path} is missing from the indexed-rename image"
+    fi
+done
+
+if debugfs -R 'stat /other/leafdir' "$rename_output" 2>/dev/null | grep -q '^Inode:'; then
+    fail "the old leafdir name survived the rename"
+fi
+
 printf 'ext4 indexed directory lookup test passed\n'
