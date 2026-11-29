@@ -74,7 +74,9 @@ struct astia_fio_batch_read {
     long     result;
 };
 
-/* Submit all reads as one ring batch and wait for all CQEs. */
+/* Submit as many reads as the ring has free entries for, wait for exactly
+   the accepted subset, and return its size.  Requests left unsubmitted keep
+   result -EAGAIN; a ring with no free entry returns -EAGAIN without waiting. */
 long __astia_fio_read_batch(struct astia_fio_batch_read* requests, size_t count);
 void __astia_fio_prepare_exec(void);
 void __astia_fio_prepare_fork(void);

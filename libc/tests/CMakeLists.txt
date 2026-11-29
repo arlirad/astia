@@ -135,6 +135,12 @@ add_executable(libc_aio_deferred_test aio/aio_deferred_test.c)
 target_link_libraries(libc_aio_deferred_test PRIVATE Threads::Threads)
 add_test(NAME libc_aio_deferred_test COMMAND libc_aio_deferred_test)
 
+add_executable(libc_aio_batch_test aio/aio_batch_test.c ../src/aio/backend_aio.c)
+target_compile_definitions(libc_aio_batch_test PRIVATE ASTIA_FIO_RING_TEST)
+target_link_libraries(libc_aio_batch_test PRIVATE astia_libc)
+add_test(NAME libc_aio_batch_test COMMAND libc_aio_batch_test)
+set_tests_properties(libc_aio_batch_test PROPERTIES TIMEOUT 30)
+
 add_executable(libc_socket_test io/socket_test.c support/backend_host.c support/socket_backend_host.c)
 target_link_libraries(libc_socket_test PRIVATE astia_libc)
 add_test(NAME libc_socket_test COMMAND libc_socket_test)
