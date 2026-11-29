@@ -103,6 +103,7 @@ jobs:
             -DPLATFORM=virt \
             -DBOOT=virt \
             -DASTIA_BUILD_TESTS=ON \
+            -DASTIA_BUILD_UKI=ON \
             -DASTIA_CROSS_USERSPACE=OFF \
             -DASTIA_ENABLE_EXTERNAL_TESTS=OFF \
             -DASTIA_ENABLE_MANUAL_TESTS=OFF \
