@@ -958,13 +958,11 @@ long __astia_fio_sendto(int fd, const void* buf, size_t n, int flags, const void
 
 long __astia_fio_recvfrom(int fd, void* buf, size_t n, int flags, void* addr,
                           uint32_t* alen) {
-    (void) flags;
-
     if (n > UINT32_MAX || !addr || !alen)
         return -EINVAL;
 
     return transact(OP_RECVFROM, fd, (uint64_t) (uintptr_t) addr, buf, (uint32_t) n, 0,
-                    0);
+                    (uint32_t) flags);
 }
 
 long __astia_fio_sendmsg(int fd, const void* buf, size_t n,

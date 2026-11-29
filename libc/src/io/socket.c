@@ -474,7 +474,7 @@ long recvmsg(int f, struct msghdr* m, int flags) {
     }
 
     size_t moved = 0;
-    size_t left  = (size_t) rc;
+    size_t left  = (size_t) rc < total ? (size_t) rc : total;
 
     for (size_t i = 0; i < m->msg_iovlen && left != 0; ++i) {
         const size_t take = m->msg_iov[i].iov_len < left ? m->msg_iov[i].iov_len : left;
