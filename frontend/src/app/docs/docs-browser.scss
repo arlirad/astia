@@ -59,18 +59,18 @@
   align-items: baseline;
   gap: 0.25rem 0.5rem;
   margin: 0.5rem 0;
-  color: #999;
+  color: var(--muted);
   font-size: 0.75rem;
 }
 
 .docs-count-note {
-  color: #777;
+  color: var(--muted);
   font-size: 0.7rem;
 }
 
 .docs-tree-help {
   margin: 0 0 0.5rem;
-  color: #777;
+  color: var(--muted);
   font-size: 0.7rem;
   overflow-wrap: anywhere;
 }
@@ -146,7 +146,7 @@
 
 .docs-group-count {
   flex: none;
-  color: #999;
+  color: var(--muted);
   font-size: 0.7rem;
   letter-spacing: 0;
 }
@@ -155,7 +155,7 @@
   display: -webkit-box;
   overflow: hidden;
   padding: 0 0.5rem 0.4rem;
-  color: #999;
+  color: var(--muted);
   font-size: 0.75rem;
   line-height: 1.35;
   overflow-wrap: anywhere;
