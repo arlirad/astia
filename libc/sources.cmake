@@ -27,6 +27,7 @@ set(ASTIA_LIBC_CORE_SOURCES
   src/math/math.c
   src/net/inet.c
   src/net/netdb.c
+  src/net/resolv.c
   src/process/atfork.c
   src/process/prctl.c
   src/process/process.c
@@ -46,6 +47,7 @@ set(ASTIA_LIBC_CORE_SOURCES
   src/string/ctype.c
   src/string/string.c
   src/string/wchar.c
+  src/sys/crypt.c
   src/sys/cwd_port.c
   src/sys/errno.c
   src/sys/mman.c

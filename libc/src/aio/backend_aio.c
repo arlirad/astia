@@ -1,5 +1,9 @@
 #include <astia/api/aio.h>
 
+#include <limits.h>
+
+_Static_assert(IOV_MAX == ASTIA_IOV_MAX, "IOV_MAX must mirror the kernel ABI cap");
+
 #include "internal/aio_cq.h"
 #include "internal/file_port.h"
 #include "internal/process_port.h"
@@ -865,6 +869,14 @@ long __astia_fio_getsockopt(int fd, int level, int option, void* value, uint32_t
                             uint32_t* length) {
     return transact(OP_GETSOCKOPT, fd, (uint64_t) (uintptr_t) length, value, capacity,
                     (uint32_t) level, (uint32_t) option);
+}
+
+long __astia_fio_getsockname(int fd, void* address, uint32_t length) {
+    return transact(OP_GETSOCKNAME, fd, 0, address, length, 0, 0);
+}
+
+long __astia_fio_getpeername(int fd, void* address, uint32_t length) {
+    return transact(OP_GETPEERNAME, fd, 0, address, length, 0, 0);
 }
 
 long __astia_fio_shutdown(int fd, int how) {

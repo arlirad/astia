@@ -21,6 +21,10 @@
 #define PATH_MAX 4096
 #endif
 
+#ifndef SSIZE_MAX
+#define SSIZE_MAX 0x7fffffffffffffffL
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -38,6 +42,16 @@ typedef long          blksize_t;
 typedef long          blkcnt_t;
 typedef long          suseconds_t;
 typedef unsigned int  useconds_t;
+
+/* BSD spellings used by the portable OpenSSH sources. */
+typedef unsigned char  u_char;
+typedef unsigned short u_short;
+typedef unsigned int   u_int;
+typedef unsigned long  u_long;
+typedef unsigned short ushort;
+typedef unsigned int   uint;
+typedef unsigned long  ulong;
+typedef char*          caddr_t;
 
 #ifndef __time_t_defined
 typedef __INT64_TYPE__ time_t;

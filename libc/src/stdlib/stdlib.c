@@ -1,3 +1,6 @@
+#include <sys/stat.h>
+#include <sys/wait.h>
+
 #include <ctype.h>
 #include <errno.h>
 #include <float.h>
@@ -8,6 +11,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 extern char** environ;
 
@@ -83,6 +87,59 @@ static void environment_replace_vector(char** next) {
 
     environ                  = next;
     environment_owned_vector = next;
+}
+
+char* mkdtemp(char* template) {
+    static const char alphabet[] =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    const size_t length = template != NULL ? strlen(template) : 0;
+
+    if (length < 6 || strcmp(template + length - 6, "XXXXXX") != 0) {
+        errno = EINVAL;
+
+        return NULL;
+    }
+
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        for (size_t i = 0; i < 6; ++i) {
+            template[length - 6 + i] = alphabet[arc4random_uniform(sizeof alphabet - 1)];
+        }
+
+        if (mkdir(template, 0700) == 0)
+            return template;
+
+        if (errno != EEXIST)
+            return NULL;
+    }
+
+    errno = EEXIST;
+
+    return NULL;
+}
+
+int system(const char* command) {
+    if (command == NULL)
+        return 1;
+
+    const pid_t pid = fork();
+    if (pid < 0)
+        return -1;
+
+    if (pid == 0) {
+        char* const argv[] = {(char*) "/bin/sh", (char*) "-c", (char*) command, NULL};
+
+        execve("/bin/sh", argv, environ);
+        _exit(127);
+    }
+
+    int status;
+
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR)
+            return -1;
+    }
+
+    return status;
 }
 
 char* getenv(const char* name) {

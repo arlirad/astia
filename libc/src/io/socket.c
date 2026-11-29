@@ -13,6 +13,8 @@ long __astia_fio_socket(int, int, int);
 long __astia_fio_bind(int, const void*, uint32_t);
 long __astia_fio_socketpair(int, int, int, int[2]);
 long __astia_fio_getsockopt(int, int, int, void*, uint32_t, uint32_t*);
+long __astia_fio_getsockname(int, void*, uint32_t);
+long __astia_fio_getpeername(int, void*, uint32_t);
 long __astia_fio_shutdown(int, int);
 long __astia_fio_listen(int, int);
 long __astia_fio_accept(int, void*, uint32_t*);
@@ -124,30 +126,51 @@ int setsockopt(int fd, int level, int option, const void* value, socklen_t lengt
     return -1;
 }
 
-/* Address reporting arrives with the AF_INET socket layer (#387). */
+static unsigned int fill_address(const astia_sockaddr* in, struct sockaddr* out,
+                                 unsigned int capacity);
+
+static int socket_address(int fd, struct sockaddr* address, socklen_t* length, int peer) {
+    if (address == NULL || length == NULL) {
+        errno = EFAULT;
+
+        return -1;
+    }
+
+    astia_sockaddr value;
+
+    memset(&value, 0, sizeof value);
+
+    value.len = sizeof value;
+
+    long rc;
+
+    if (peer)
+        rc = __astia_fio_getpeername(fd, &value, sizeof value);
+    else
+        rc = __astia_fio_getsockname(fd, &value, sizeof value);
+
+    if (rc < 0) {
+        errno = (int) -rc;
+
+        return -1;
+    }
+
+    *length = fill_address(&value, address, *length);
+
+    return 0;
+}
+
 int getsockname(int fd, struct sockaddr* address, socklen_t* length) {
-    (void) fd;
-    (void) address;
-    (void) length;
-
-    errno = EOPNOTSUPP;
-
-    return -1;
+    return socket_address(fd, address, length, 0);
 }
 
 int getpeername(int fd, struct sockaddr* address, socklen_t* length) {
-    (void) fd;
-    (void) address;
-    (void) length;
-
-    errno = ENOTCONN;
-
-    return -1;
+    return socket_address(fd, address, length, 1);
 }
 
 static int addr(const struct sockaddr* in, unsigned int n, astia_sockaddr* out) {
-    if (!in || n < 2 || n > 2 + sizeof(out->data)) {
-        errno = EINVAL;
+    if (in == NULL) {
+        errno = EFAULT;
 
         return -1;
     }
@@ -167,7 +190,47 @@ static int addr(const struct sockaddr* in, unsigned int n, astia_sockaddr* out) 
     memset(out, 0, sizeof *out);
 
     out->family = in->sa_family;
-    out->len    = n;
+
+    if (in->sa_family == AF_UNIX) {
+        if (n < 3 || n > 110) {
+            errno = EINVAL;
+
+            return -1;
+        }
+
+        out->len = n;
+
+        memcpy(out->data, ((const unsigned char*) in) + 2, n - 2);
+
+        return 0;
+    }
+
+    if (in->sa_family == AF_INET) {
+        const struct sockaddr_in* address = (const struct sockaddr_in*) in;
+
+        if (n < sizeof *address) {
+            errno = EINVAL;
+
+            return -1;
+        }
+
+        /* The kernel ABI carries the IPv4 payload without sockaddr framing:
+         * sin_port then sin_addr, both in network byte order. */
+        out->len = 8;
+
+        memcpy(out->data, &address->sin_port, 2);
+        memcpy(out->data + 2, &address->sin_addr, 4);
+
+        return 0;
+    }
+
+    if (n < 2 || n > 2 + sizeof(out->data)) {
+        errno = EINVAL;
+
+        return -1;
+    }
+
+    out->len = n;
 
     memcpy(out->data, ((const unsigned char*) in) + 2, n - 2);
 
@@ -177,6 +240,31 @@ static int addr(const struct sockaddr* in, unsigned int n, astia_sockaddr* out) 
 static unsigned int fill_address(const astia_sockaddr* in, struct sockaddr* out,
                                  unsigned int capacity) {
     unsigned int path;
+
+    if (in->family == AF_INET) {
+        struct sockaddr_in address;
+
+        if (in->len < 8)
+            return in->len;
+
+        memset(&address, 0, sizeof address);
+
+        address.sin_family = AF_INET;
+
+        memcpy(&address.sin_port, in->data, 2);
+        memcpy(&address.sin_addr, in->data + 2, 4);
+
+        if (out != NULL && capacity > 0) {
+            unsigned int copied = sizeof address;
+
+            if (copied > capacity)
+                copied = capacity;
+
+            memcpy(out, &address, copied);
+        }
+
+        return sizeof address;
+    }
 
     if (in->len < 2)
         return in->len;

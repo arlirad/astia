@@ -101,25 +101,26 @@ static int run_command(char* const argv[]) {
 }
 
 int main(void) {
-    char* const test_argv[]   = {"/usr/sbin/sshd", "-t", "-f", "/etc/ssh/sshd_config",
-                                 NULL};
+    char* const test_argv[]   = {"/usr/sbin/sshd",       "-t", "-e", "-f",
+                                 "/etc/ssh/sshd_config", NULL};
     char* const daemon_argv[] = {"/usr/sbin/sshd",       "-D", "-e", "-f",
                                  "/etc/ssh/sshd_config", NULL};
 
     int status;
 
-    if (configure_interface() < 0) {
-        puts("openssh-sshd-init: network configuration failed");
-
-        return 1;
-    }
+    if (configure_interface() < 0)
+        puts("openssh-sshd-init: interface setup skipped; using the kernel address");
+    else
+        puts("openssh-sshd-init: interface configured");
 
     puts("openssh-sshd-init: network ready");
+
+    puts("openssh-sshd-init: checking configuration");
 
     status = run_command(test_argv);
 
     if (status < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-        puts("openssh-sshd-init: sshd -t failed");
+        printf("openssh-sshd-init: sshd -t failed status=%d\n", status);
 
         return 1;
     }

@@ -42,6 +42,10 @@ struct sockaddr_in6 {
     uint32_t        sin6_scope_id;
 };
 
+/* Ports below this value require privilege. */
+#define IPPORT_RESERVED 1024
+#define IPPORT_USERRESERVED 5000
+
 #define INET_ADDRSTRLEN 16
 #define INET6_ADDRSTRLEN 46
 

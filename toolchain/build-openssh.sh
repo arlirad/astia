@@ -9,6 +9,7 @@ crt0=${ASTIA_CRT0:-$build/astia/image/crt0.o}
 clang=${CLANG:-clang}
 target=${ASTIA_TARGET:-x86_64-unknown-elf}
 jobs=${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}
+targets=${OPENSSH_TARGETS:-"ssh sshd sshd-session ssh-keygen"}
 clang_path=$(command -v "$clang")
 openssh_version=V_9_9_P2
 openssh_commit=d76b2675116617394cd355a3437b4963a562b64d
@@ -49,7 +50,7 @@ source_revision=$(
 )
 
 openssh_source=$source
-if [ ! -x "$source/configure" ]; then
+if [ ! -x "$source/configure" ] || [ "$source/configure.ac" -nt "$source/configure" ]; then
     openssh_source=$build/source
     source_stamp="$openssh_source/.astia-source-revision"
     if [ ! -f "$source_stamp" ] || [ "$(cat "$source_stamp")" != "$source_revision" ] ||
@@ -71,8 +72,14 @@ if [ ! -f "$sysroot/lib/libastia_libc.a" ] || [ ! -f "$crt0" ]; then
         "$root/toolchain/build-init-libc.sh"
 fi
 
+prerequisite_mode=client
+case " $targets " in
+    *" sshd "* | *" sshd-session "*) prerequisite_mode=sshd ;;
+esac
+
 if ! ASTIA_SYSROOT="$sysroot" ASTIA_CRT0="$crt0" \
-    "$root/toolchain/openssh/check-prerequisites.sh" "$sysroot"; then
+    "$root/toolchain/openssh/check-prerequisites.sh" "$sysroot" \
+    "$prerequisite_mode"; then
     exit 3
 fi
 
@@ -93,7 +100,7 @@ ln -sfn "$crt0" "$config_compat_dir/crt0.o"
 ln -sfn "$builtins" "$config_compat_dir/libclang_rt.builtins.a"
 ln -sfn "$sysroot/lib/libastia_libc.a" "$config_compat_dir/libastia_libc.a"
 ln -sfn "$sysroot/lib/libc.so" "$config_compat_dir/libc.so"
-for stub in crypt util resolv nsl dl pthread; do
+for stub in crypt util resolv nsl dl pthread md; do
     ar rcs "$config_compat_dir/lib$stub.a"
 done
 cat > "$build/astia-cc" <<EOF
@@ -145,6 +152,9 @@ ac_cv_func_setproctitle=no
 ac_cv_func_setresgid=yes
 ac_cv_func_setresuid=yes
 ac_cv_func_setrlimit=yes
+ac_cv_func_SHA256Update=no
+ac_cv_func_SHA384Update=no
+ac_cv_func_SHA512Update=no
 ac_cv_func_sigaction=yes
 ac_cv_func_snprintf=yes
 ac_cv_func_strsep=yes
@@ -176,6 +186,7 @@ config_key=$(printf '%s\n' "$openssh_source" "$source_revision" \
     "$toolchain_revision" "$sysroot" "$crt0" "$builtins" \
     "$compiler_launcher" "$config_compat_dir" |
     sha256sum | awk '{print $1}')
+reconfigured=0
 if [ ! -f "$build/Makefile" ] || [ ! -f "$build/.astia-config-key" ] ||
     [ "$(cat "$build/.astia-config-key")" != "$config_key" ]; then
     CONFIG_SITE="$build/config.site" \
@@ -211,15 +222,24 @@ if [ ! -f "$build/Makefile" ] || [ ! -f "$build/.astia-config-key" ] ||
         --disable-etc-default-login \
         --disable-strip \
         CC="$compiler_launcher" \
-        CFLAGS='-O0' \
+        CFLAGS='-O0 -ftls-model=initial-exec' \
         LDFLAGS="-nostdlib -Wl,-Bdynamic -Wl,-pie -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld.astia.so -Wl,-rpath-link,$sysroot/lib -L$config_compat_dir" \
         LIBS="$config_compat_dir/crt0.o $config_compat_dir/libclang_rt.builtins.a $sysroot/lib/libc.so"
     printf '%s\n' "$config_key" >"$build/.astia-config-key"
+    reconfigured=1
 fi
 
-make -C "$build" -j "$jobs" ssh sshd sshd-session ssh-keygen
+if [ "$reconfigured" -eq 1 ]; then
+    # Reconfigured flags (CFLAGS, LDFLAGS, feature defines) do not make the
+    # existing objects stale on their own, so drop them explicitly.
+    make -C "$build" clean >/dev/null 2>&1 || true
+fi
 
-for binary in ssh sshd sshd-session ssh-keygen; do
+# shellcheck disable=SC2086
+make -C "$build" -j "$jobs" $targets
+
+# shellcheck disable=SC2086
+for binary in $targets; do
     if [ ! -f "$build/$binary" ]; then
         echo "openssh: expected build output missing: $build/$binary" >&2
         exit 1
@@ -228,9 +248,11 @@ for binary in ssh sshd sshd-session ssh-keygen; do
 done
 cp "$root/toolchain/openssh/sshd_config" "$build/etc/sshd_config"
 
-file "$build/output/ssh" "$build/output/sshd" "$build/output/sshd-session" \
-    "$build/output/ssh-keygen"
-if command -v readelf >/dev/null 2>&1; then
+for binary in $targets; do
+    file "$build/output/$binary"
+done
+
+if [ -f "$build/output/sshd" ] && command -v readelf >/dev/null 2>&1; then
     readelf -d "$build/output/sshd" | grep -q 'NEEDED.*libc\.so' || {
         echo "openssh: sshd is not linked against libc.so" >&2
         exit 1

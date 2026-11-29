@@ -481,6 +481,52 @@ int getnameinfo(const struct sockaddr* address, socklen_t address_length, char* 
 
 int h_errno;
 
+static struct servent servent_result;
+static char*          servent_aliases[1];
+
+static struct servent* servent_for(const struct service_entry* entry, uint16_t port,
+                                   const char* protocol) {
+    servent_result.s_name    = (char*) entry->name;
+    servent_result.s_aliases = servent_aliases;
+    servent_result.s_port    = (int) htons(port);
+    servent_result.s_proto   = (char*) protocol;
+
+    servent_aliases[0] = NULL;
+
+    return &servent_result;
+}
+
+struct servent* getservbyname(const char* name, const char* protocol) {
+    if (name == NULL)
+        return NULL;
+
+    if (protocol != NULL && !equal_ignore_case(protocol, "tcp") &&
+        !equal_ignore_case(protocol, "udp"))
+        return NULL;
+
+    for (size_t i = 0; i < sizeof services / sizeof services[0]; ++i) {
+        if (equal_ignore_case(name, services[i].name))
+            return servent_for(&services[i], services[i].port,
+                               protocol != NULL ? protocol : "tcp");
+    }
+
+    return NULL;
+}
+
+struct servent* getservbyport(int port, const char* protocol) {
+    if (protocol != NULL && !equal_ignore_case(protocol, "tcp") &&
+        !equal_ignore_case(protocol, "udp"))
+        return NULL;
+
+    for (size_t i = 0; i < sizeof services / sizeof services[0]; ++i) {
+        if (services[i].port == (uint16_t) ntohs((uint16_t) port))
+            return servent_for(&services[i], services[i].port,
+                               protocol != NULL ? protocol : "tcp");
+    }
+
+    return NULL;
+}
+
 struct hostent* gethostbyname(const char* name) {
     static _Thread_local char           address_storage[16];
     static _Thread_local char*          address_list[2];

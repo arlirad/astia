@@ -307,6 +307,27 @@ int close(int fd) {
     return (int) rc;
 }
 
+int truncate(const char* path, off_t length) {
+    if (path == NULL) {
+        errno = EFAULT;
+
+        return -1;
+    }
+
+    const int fd = open(path, O_WRONLY);
+    if (fd < 0)
+        return -1;
+
+    const int rc    = ftruncate(fd, length);
+    const int saved = errno;
+
+    close(fd);
+
+    errno = saved;
+
+    return rc;
+}
+
 int ftruncate(int fd, off_t length) {
     if (fd < 0) {
         errno = EBADF;

@@ -17,7 +17,7 @@
  * just not in the order the program was imagining.
  *
  * Limits, both owned by the kernel rather than this layer: one call is
- * at most the port's per-call ceiling in total, and at most eight
+ * at most the port's per-call ceiling in total, and at most ASTIA_IOV_MAX
  * entries (mm::iovec::max_segments).  A list past either limit is
  * refused whole with EINVAL, and every entry must lie in the caller's
  * address space — there is no short-call masking of a bad pointer.  A

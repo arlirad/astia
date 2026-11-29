@@ -257,6 +257,14 @@ int setregid(unsigned int real_gid, unsigned int effective_gid) {
     return process_result(astia_setregid(real_gid, effective_gid));
 }
 
+int setresuid(unsigned int real_uid, unsigned int effective_uid, unsigned int saved_uid) {
+    return process_result(astia_setresuid(real_uid, effective_uid, saved_uid));
+}
+
+int setresgid(unsigned int real_gid, unsigned int effective_gid, unsigned int saved_gid) {
+    return process_result(astia_setresgid(real_gid, effective_gid, saved_gid));
+}
+
 int atexit(void (*function)(void)) {
     struct atexit_entry* entry;
 

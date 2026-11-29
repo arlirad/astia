@@ -72,6 +72,8 @@ class GenerateTest(unittest.TestCase):
         'setegid': 'kernel/src/proc/process.hpp',
         'setreuid': 'kernel/src/proc/process.hpp',
         'setregid': 'kernel/src/proc/process.hpp',
+        'setresuid': 'kernel/src/proc/process.hpp',
+        'setresgid': 'kernel/src/proc/process.hpp',
         'getgroups': 'kernel/src/proc/process.hpp',
         'setgroups': 'kernel/src/proc/process.hpp',
         'process_snapshot': 'kernel/src/proc/proc.cpp',
@@ -155,6 +157,8 @@ class GenerateTest(unittest.TestCase):
         'setegid': ('proc', 'process'),
         'setreuid': ('proc', 'process'),
         'setregid': ('proc', 'process'),
+        'setresuid': ('proc', 'process'),
+        'setresgid': ('proc', 'process'),
         'getgroups': ('proc', 'process'),
         'setgroups': ('proc', 'process'),
         'process_snapshot': ('proc', 'process'),
@@ -194,7 +198,7 @@ class GenerateTest(unittest.TestCase):
     }
     EXPECTED_SHARED_SOURCES = {
         'kernel/include/astia/api/syscalls.h': 27,
-        'kernel/src/proc/process.hpp': 8,
+        'kernel/src/proc/process.hpp': 10,
         'kernel/src/proc/proc.cpp': 2,
     }
     EXPECTED_SECTION7 = {
@@ -224,7 +228,7 @@ class GenerateTest(unittest.TestCase):
         }
         self.assertEqual([(page["id"], page["name"]) for page in docs.section2], canonical)
         self.assertEqual(docs.section2[0]["id"], 0)
-        self.assertEqual(docs.section2[-1]["id"], 80)
+        self.assertEqual(docs.section2[-1]["id"], 82)
         slugs = [page["slug"] for page in docs.section2]
         self.assertEqual(len(slugs), len(set(slugs)))
         for page in docs.section2:
@@ -290,7 +294,7 @@ class GenerateTest(unittest.TestCase):
         self.assertEqual(shared, self.EXPECTED_SHARED_SOURCES)
         self.assertEqual(set(counts), set(self.EXPECTED_SOURCES.values()))
         self.assertEqual(len(set(self.EXPECTED_SOURCES.values())), 47)
-        self.assertEqual(len(docs.section2), 81)
+        self.assertEqual(len(docs.section2), 83)
 
     def test_section7_authored_pages_and_aliases_are_exact(self):
         docs = docs_manifest.load_authored_docs(REPO_ROOT)
@@ -395,7 +399,7 @@ class GenerateTest(unittest.TestCase):
                 ("proc", "core"): 11,
                 ("proc", "ipc"): 1,
                 ("proc", "memory"): 2,
-                ("proc", "process"): 19,
+                ("proc", "process"): 21,
                 ("proc", "signal"): 4,
                 ("proc", "thread"): 6,
             }),
@@ -421,7 +425,7 @@ class GenerateTest(unittest.TestCase):
                 "proc/thread",
             },
         )
-        self.assertEqual(len({page["sourcePath"] for page in docs.section2}), 81)
+        self.assertEqual(len({page["sourcePath"] for page in docs.section2}), 83)
 
     def test_manifest_has_no_markdown_bodies(self):
         manifest = json.loads((REPO_ROOT / "docs/manifest.json").read_text())
@@ -513,7 +517,7 @@ class GenerateTest(unittest.TestCase):
             )
             manifest = json.loads((root / "section2/manifest.json").read_text())
             docs = docs_manifest.load_authored_docs(REPO_ROOT)
-            self.assertEqual(manifest["count"], 81)
+            self.assertEqual(manifest["count"], 83)
             for page in docs.section2:
                 exported = (root / "section2" / f"{page['slug']}.md").read_text()
                 authored = (REPO_ROOT / page["sourcePath"]).read_text()
@@ -615,14 +619,14 @@ class GenerateTest(unittest.TestCase):
                 "core": 11,
                 "ipc": 1,
                 "memory": 2,
-                "process": 19,
+                "process": 21,
                 "signal": 4,
                 "thread": 6,
             }
             for category, count in expected.items():
                 self.assertEqual(parser.parents[category], ("proc",), category)
                 self.assertEqual(parser.links[category], count, category)
-            self.assertEqual(sum(expected.values()), 43)
+            self.assertEqual(sum(expected.values()), 45)
             self.assertEqual(parser.parents["proc"], ())
             self.assertEqual(parser.parents["fs"], ())
             self.assertEqual(parser.parents["abi"], ())

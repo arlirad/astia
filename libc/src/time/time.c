@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 const char* const __astia_time_weekday_names[7]      = {"Sun", "Mon", "Tue", "Wed",
                                                         "Thu", "Fri", "Sat"};
@@ -670,3 +671,63 @@ size_t strftime(char* dst, size_t cap, const char* format, const struct tm* valu
 }
 
 void tzset(void) {}
+
+int futimes(int fd, const struct timeval times[2]) {
+    (void) fd;
+    (void) times;
+
+    errno = ENOSYS;
+
+    return -1;
+}
+
+int getitimer(int which, struct itimerval* value) {
+    (void) which;
+
+    if (value == NULL) {
+        errno = EFAULT;
+
+        return -1;
+    }
+
+    value->it_interval.tv_sec  = 0;
+    value->it_interval.tv_usec = 0;
+    value->it_value.tv_sec     = 0;
+    value->it_value.tv_usec    = 0;
+
+    return 0;
+}
+
+int setitimer(int which, const struct itimerval* value, struct itimerval* old_value) {
+    if (value == NULL) {
+        errno = EFAULT;
+
+        return -1;
+    }
+
+    if (old_value != NULL) {
+        old_value->it_interval.tv_sec  = 0;
+        old_value->it_interval.tv_usec = 0;
+        old_value->it_value.tv_sec     = 0;
+        old_value->it_value.tv_usec    = 0;
+    }
+
+    if (which != ITIMER_REAL) {
+        errno = EINVAL;
+
+        return -1;
+    }
+
+    long long seconds = value->it_value.tv_sec;
+
+    if (value->it_value.tv_usec > 0)
+        ++seconds;
+
+    if (seconds < 0 || seconds > 0xffffffffLL) {
+        errno = EINVAL;
+
+        return -1;
+    }
+
+    return alarm((unsigned int) seconds) < 0 ? -1 : 0;
+}
