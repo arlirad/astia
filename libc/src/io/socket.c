@@ -13,6 +13,7 @@ long __astia_fio_socket(int, int, int);
 long __astia_fio_bind(int, const void*, uint32_t);
 long __astia_fio_socketpair(int, int, int, int[2]);
 long __astia_fio_getsockopt(int, int, int, void*, uint32_t, uint32_t*);
+long __astia_fio_setsockopt(int, int, int, const void*, uint32_t);
 long __astia_fio_getsockname(int, void*, uint32_t);
 long __astia_fio_getpeername(int, void*, uint32_t);
 long __astia_fio_shutdown(int, int);
@@ -91,13 +92,18 @@ int setsockopt(int fd, int level, int option, const void* value, socklen_t lengt
         return -1;
     }
 
-    (void) length;
+    if (length != sizeof(int)) {
+        errno = EINVAL;
+
+        return -1;
+    }
 
     if (level == SOL_SOCKET) {
         switch (option) {
+        case SO_KEEPALIVE:
+            return r(__astia_fio_setsockopt(fd, level, option, value, sizeof(int)));
         case SO_REUSEADDR:
         case SO_REUSEPORT:
-        case SO_KEEPALIVE:
         case SO_BROADCAST:
         case SO_RCVBUF:
         case SO_SNDBUF:
@@ -111,10 +117,11 @@ int setsockopt(int fd, int level, int option, const void* value, socklen_t lengt
     }
     else if (level == IPPROTO_TCP) {
         switch (option) {
-        case TCP_NODELAY:
         case TCP_KEEPIDLE:
         case TCP_KEEPINTVL:
         case TCP_KEEPCNT:
+            return r(__astia_fio_setsockopt(fd, level, option, value, sizeof(int)));
+        case TCP_NODELAY:
             return 0;
         default:
             break;
