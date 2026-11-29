@@ -1384,6 +1384,18 @@
         "source": "kernel/src/proc/process.hpp",
         "synopsisKind": "public",
         "synopsis": "long astia_setresgid(uint32_t r, uint32_t e, uint32_t s);"
+      },
+      {
+        "id": 83,
+        "name": "times",
+        "slug": "syscall-83-times",
+        "title": "times(2)",
+        "subsystem": "proc",
+        "category": "process",
+        "sourcePath": "docs/2/proc/process/times.md",
+        "source": "kernel/include/astia/api/syscalls.h",
+        "synopsisKind": "public",
+        "synopsis": "long astia_times(astia_tms* output);"
       }
     ]
   },
