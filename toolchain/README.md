@@ -88,9 +88,11 @@ Downloads are cached in `build/userspace/cache` (override with
 together when updating the trust store, and never point a build at the mutable
 `https://curl.se/ca/cacert.pem` URL.
 
-The curl and wget ports currently configure `--without-ssl`/`--with-ssl=no`,
-so the bundle is installed for the TLS client that lands next rather than
-consumed by those builds today.
+The `dev_initrd` target installs the same bundle at
+`/etc/ssl/certs/ca-certificates.crt`, so the development image already has the
+trust-store path in place.  The curl and wget ports currently configure
+`--without-ssl`/`--with-ssl=no`, so nothing consumes it there yet; the bundle
+is installed for the TLS client that lands next.
 
 ## Build zsh
 
