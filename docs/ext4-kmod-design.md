@@ -49,12 +49,24 @@ vtables that a live mount still points at.
   indexes on insertion (hash probe, leaf split, interior-node split, root
   growth and `dx_tail` checksums), spills entries into new blocks for linear
   directories, and writes checksum tails on metadata_csum directories.
+  `set_parent` rewrites the `..` record in place whether the directory is an
+  HTree root or a linear directory whose `..` was split by an insertion.
 - `journal` implements JBD2 open, replay, checksum upgrade, transactions, and
   checkpointing.
 - `mount` and `file` are the VFS adapter: open/create, read/write,
   mkdir/rmdir, unlink, rename, link, symlink/readlink, chmod/chown/touch,
   truncate, directory enumeration, stat metadata, and sync, with POSIX
-  deferred-free semantics and a bounded table of 64 open inodes.
+  deferred-free semantics and a bounded table of 64 open inodes. `rename`
+  inserts and replaces names in HTree-indexed parents through `directory::add`
+  and `directory::remove`, and `node_path` walks the directory tree from inode
+  2 with a bounded depth and entry budget, so `openat` through a renamed
+  directory descriptor and `getcwd`/`fchdir` resolve mount-relative paths.
+  A rename is one journal transaction on a journaled mount: the mount defers
+  journal auto-commit for its whole body, so a change that cannot fit fails
+  the metadata write and aborts the transaction instead of committing the
+  destination insert and the source removal separately. Replacing an empty
+  directory deletes it, so the shared parent loses exactly one link whether
+  the rename stays in that parent or crosses to it.
 
 ## On-disk guarantees
 
@@ -78,7 +90,16 @@ volume records it and refuses all later writes, commits and syncs with `-EIO`
 while reads continue. A journaled transaction is then aborted or replayed on
 the next mount; an ext2 image has no rollback path, so an interrupted update is
 left for `e2fsck`, exactly as ext2 itself leaves it, and the mount stops
-writing immediately to bound the damage. Bigalloc filesystems accept
+writing immediately to bound the damage. A rename is a single journal
+transaction: `mount::rename` holds a deferred-commit guard, so `journal::stage`
+returns failure instead of auto-committing when the tag buffer or journal ring
+cannot take another block. The rename then returns the error and
+`mount::finish` aborts the still-open transaction, so no part of the rename
+reaches its home block; `finish(0)` commits normally while the guard is held.
+Every other writer keeps the unguarded auto-commit behaviour. On a
+non-journaled image there is no transaction to abort and an interrupted rename
+is left for `e2fsck` like any other failed metadata write. Bigalloc filesystems
+accept
 `RO_COMPAT_BIGALLOC` and mount read-write after the journal is replayed when
 the device is writable; `s_log_cluster_size` must not be smaller than
 `s_log_block_size`, the cluster ratio must not exceed 2^16,
@@ -279,8 +300,14 @@ aborts instead of writing a partially updated tree. Name lookup reuses that
 probe, scans the selected leaf, and also scans the following leaf when the
 hash equals the following index entry's separator (a split collision range);
 a miss, an unsupported hash, or a bad probe result falls back to the linear
-block scan. Enumeration and removal stay linear. Root growth is implemented but
-no fixture forces it. No xattr, ACL, inline-data, or encryption support exists.
+block scan. Rename into an indexed parent reuses the insertion path: the
+destination name is removed first (and restored on failure), the source name is
+inserted by hash, and moving a directory rewrites its `..` and both parents'
+link counts. A linear directory's `..` record can have been split by an earlier
+insertion, so `set_parent` matches the fixed dirent instead of assuming the
+record spans the block. Enumeration and removal stay linear. Root growth is
+implemented but no fixture forces it. No xattr, ACL, inline-data, or encryption
+support exists.
 
 ## Concurrency and lifetime
 
@@ -316,7 +343,10 @@ is full fails.
 - `ext4_dir_test` exercises directory iteration, insertion, removal and
   checksum tails.
 - `ext4_journal_test` exercises journal open, transaction staging, commit and
-  replay.
+  replay. A defer phase stages more distinct blocks than the transaction tag
+  capacity with auto-commit deferred: staging fails, the transaction aborts and
+  the home blocks are unchanged; without the guard the same sequence
+  auto-commits and writes every home block.
 - `astia_ext4_vfs_test` registers the module with the kernel VFS and covers
   mount, lookup, readdir, symlink, and journal/read-only handling.
 - `astia_ext4_rw_vfs_test` mounts a real `mkfs.ext4` image through the VFS,
