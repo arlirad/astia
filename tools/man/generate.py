@@ -1689,6 +1689,8 @@ def main() -> int:
     pages: dict[tuple[str, int], tuple[str, str]] = {}
     sources: dict[tuple[str, int], Path] = {}
     metadata: dict[str, dict] = {}
+    for record in authored.section1:
+        pages[(record["name"], 1)] = (record["markdown"], "command")
     for record in authored.section2:
         group = taxonomy_group(record["subsystem"], record["category"])
         pages[(record["name"], 2)] = (record["markdown"], group)
@@ -1723,6 +1725,7 @@ def main() -> int:
 
     grouped_parts = []
     section_labels = {
+        1: "MAN 1 - COMMANDS",
         2: "MAN 2 - SYSTEM CALLS",
         3: "MAN 3 - LIBC APIs",
         7: "MAN 7 - OVERVIEWS",
@@ -1780,7 +1783,7 @@ def main() -> int:
             output.write_atomic(
                 page_name,
                 render_markdown_page(name, body, section, stylesheet)
-                if section == 2
+                if section in (1, 2)
                 else render(name, body, section, stylesheet),
             )
         for name, title, body in overviews:

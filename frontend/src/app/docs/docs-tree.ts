@@ -14,7 +14,7 @@ export const DOC_CATEGORY_ORDER = [
   'abi',
   'dl',
 ] as const;
-const DOC_GROUP_ORDER = ['Guide', 'Manual page', 'Design note'] as const;
+const DOC_GROUP_ORDER = ['Guide', 'Command (1)', 'Manual page', 'Design note'] as const;
 
 export interface DocTreePageNode {
   readonly kind: 'page';

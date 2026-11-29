@@ -104,14 +104,23 @@ describe('DocsBrowser taxonomy', () => {
     expect(topLevel.map(rowLabel)).toEqual([
       'Syscalls (2)',
       'Guide',
+      'Commands (1)',
       'Design (7)',
       'Design note',
     ]);
-    expect(topLevel.map(rowCount)).toEqual(['81', '6', '7', '17']);
+    const groupCount = (group: DocPage['group']): string =>
+      String(DOC_PAGES.filter((page) => page.group === group).length);
+    expect(topLevel.map(rowCount)).toEqual([
+      String(SYSCALL_PAGES.length),
+      groupCount('Guide'),
+      groupCount('Command (1)'),
+      groupCount('Manual page'),
+      groupCount('Design note'),
+    ]);
     expect(topLevel[0].getAttribute('aria-expanded')).toBe('false');
-    expect(topLevel[0].getAttribute('aria-setsize')).toBe('4');
+    expect(topLevel[0].getAttribute('aria-setsize')).toBe(String(topLevel.length));
     expect(topLevel[0].getAttribute('aria-posinset')).toBe('1');
-    expect(element.querySelectorAll('[role="treeitem"]').length).toBe(4);
+    expect(element.querySelectorAll('[role="treeitem"]').length).toBe(topLevel.length);
     expect(element.querySelectorAll('.docs-index-link').length).toBe(0);
     expect(element.querySelector('.docs-count')?.textContent).toContain(
       `${DOC_PAGES.length} pages`,
@@ -155,7 +164,13 @@ describe('DocsBrowser taxonomy', () => {
       ...element.querySelectorAll<HTMLElement>('[data-tree-key^="taxonomy:"][aria-level="2"]'),
     ];
     expect(subsystems.map(rowLabel)).toEqual(['proc', 'fs', 'abi', 'dl', 'mod']);
-    expect(subsystems.map(rowCount)).toEqual(['42', '6', '26', '2', '4']);
+    expect(subsystems.map(rowCount)).toEqual([
+      String(SUBSYSTEM_COUNTS['proc']),
+      String(SUBSYSTEM_COUNTS['fs']),
+      String(SUBSYSTEM_COUNTS['abi']),
+      String(SUBSYSTEM_COUNTS['dl']),
+      String(SUBSYSTEM_COUNTS['mod']),
+    ]);
     for (const subsystem of subsystems) {
       expect(subsystem.getAttribute('aria-expanded')).toBe('false');
     }
@@ -176,7 +191,14 @@ describe('DocsBrowser taxonomy', () => {
       'signal',
       'thread',
     ]);
-    expect(categories.map(rowCount)).toEqual(['10', '1', '2', '19', '4', '6']);
+    expect(categories.map(rowCount)).toEqual([
+      String(CATEGORY_COUNTS['core']),
+      String(CATEGORY_COUNTS['ipc']),
+      String(CATEGORY_COUNTS['memory']),
+      String(CATEGORY_COUNTS['process']),
+      String(CATEGORY_COUNTS['signal']),
+      String(CATEGORY_COUNTS['thread']),
+    ]);
     for (const category of categories) {
       expect(category.getAttribute('aria-level')).toBe('3');
       expect(category.getAttribute('aria-expanded')).toBe('false');
@@ -186,22 +208,30 @@ describe('DocsBrowser taxonomy', () => {
     row(element, 'taxonomy:proc/process')?.click();
     fixture.detectChanges();
 
-    expect(element.querySelectorAll('.docs-index-link').length).toBe(19);
+    expect(element.querySelectorAll('.docs-index-link').length).toBe(
+      CATEGORY_COUNTS['process'],
+    );
     expect(row(element, 'page:syscall-70-uname')?.getAttribute('aria-level')).toBe('4');
-    expect(row(element, 'page:syscall-70-uname')?.getAttribute('aria-setsize')).toBe('19');
+    expect(row(element, 'page:syscall-70-uname')?.getAttribute('aria-setsize')).toBe(
+      String(CATEGORY_COUNTS['process']),
+    );
 
     row(element, 'taxonomy:fs')?.click();
     fixture.detectChanges();
 
     expect(row(element, 'taxonomy:fs')?.getAttribute('aria-expanded')).toBe('true');
-    expect(element.querySelectorAll('.docs-index-link').length).toBe(24);
+    expect(element.querySelectorAll('.docs-index-link').length).toBe(
+      CATEGORY_COUNTS['process'] + CATEGORY_COUNTS['fs'],
+    );
     expect(row(element, 'page:syscall-0-io-setup')?.getAttribute('aria-level')).toBe('3');
 
     row(element, 'taxonomy:proc')?.click();
     fixture.detectChanges();
 
     expect(row(element, 'taxonomy:proc')?.getAttribute('aria-expanded')).toBe('false');
-    expect(element.querySelectorAll('.docs-index-link').length).toBe(6);
+    expect(element.querySelectorAll('.docs-index-link').length).toBe(
+      CATEGORY_COUNTS['fs'],
+    );
     expect(row(element, 'page:syscall-70-uname')).toBeNull();
 
     syscalls?.click();
@@ -217,7 +247,7 @@ describe('DocsBrowser taxonomy', () => {
     const input = element.querySelector<HTMLInputElement>('.docs-filter input');
 
     if (input) {
-      input.value = 'uname';
+      input.value = 'uname(2)';
       input.dispatchEvent(new Event('input', { bubbles: true }));
     }
     await settle(fixture);
@@ -290,7 +320,7 @@ describe('DocsBrowser taxonomy', () => {
     const input = element.querySelector<HTMLInputElement>('.docs-filter input');
 
     if (input) {
-      input.value = 'uname';
+      input.value = 'uname(2)';
       input.dispatchEvent(new Event('input', { bubbles: true }));
     }
     fixture.detectChanges();
