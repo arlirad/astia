@@ -296,8 +296,14 @@ export class DocsBrowser {
       return;
     }
     event.preventDefault();
-    destination.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    this.focusDestination(destination);
     history.replaceState(null, '', `${location.pathname}${location.search}${href}`);
+  }
+
+  private focusDestination(destination: HTMLElement): void {
+    destination.setAttribute('tabindex', '-1');
+    destination.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    destination.focus({ preventScroll: true });
   }
 
   private adjacentPage(direction: -1 | 1): DocPage | null {

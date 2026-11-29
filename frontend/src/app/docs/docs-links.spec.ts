@@ -94,6 +94,58 @@ describe('Runtime documentation links', () => {
     expect(replace.calls.mostRecent().args[2] as string).toContain('#doc-build-and-run');
   });
 
+  it('moves focus to the destination heading after an in-page activation', async () => {
+    const { element } = await render();
+    const anchor = element.querySelector<HTMLAnchorElement>(
+      '.doc-markdown a[href="#doc-build-and-run"]',
+    );
+    const heading = element.querySelector<HTMLElement>('h2#doc-build-and-run');
+    spyOn(Element.prototype, 'scrollIntoView');
+    spyOn(history, 'replaceState');
+
+    expect(heading?.getAttribute('tabindex')).toBeNull();
+
+    anchor?.focus();
+    anchor?.click();
+
+    expect(document.activeElement).toBe(heading);
+    expect(heading?.getAttribute('tabindex')).toBe('-1');
+  });
+
+  it('moves focus for keyboard activation as it does for a mouse click', async () => {
+    const { element } = await render();
+    const anchor = element.querySelector<HTMLAnchorElement>(
+      '.doc-markdown a[href="#doc-build-and-run"]',
+    );
+    const heading = element.querySelector<HTMLElement>('h2#doc-build-and-run');
+    spyOn(Element.prototype, 'scrollIntoView');
+    spyOn(history, 'replaceState');
+
+    anchor?.focus();
+    anchor?.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }),
+    );
+
+    expect(document.activeElement).toBe(heading);
+    expect(heading?.getAttribute('tabindex')).toBe('-1');
+  });
+
+  it('scrolls to a deep-linked heading without taking focus on initial render', async () => {
+    const scroll = spyOn(Element.prototype, 'scrollIntoView');
+    history.replaceState(null, '', `${location.pathname}${location.search}#doc-build-and-run`);
+
+    try {
+      const { element } = await render();
+      const heading = element.querySelector<HTMLElement>('h2#doc-build-and-run');
+
+      expect(scroll.calls.all().some((call) => call.object === heading)).toBeTrue();
+      expect(document.activeElement).not.toBe(heading);
+      expect(heading?.getAttribute('tabindex')).toBeNull();
+    } finally {
+      history.replaceState(null, '', `${location.pathname}${location.search}`);
+    }
+  });
+
   it('keeps the manifest free of Markdown body snapshots', () => {
     for (const page of DOC_PAGES) {
       expect('content' in page).toBeFalse();
