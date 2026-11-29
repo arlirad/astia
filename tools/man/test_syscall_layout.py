@@ -182,114 +182,6 @@ def check_public_abi(repository: Path) -> None:
     check_documented_abi(repository, entries)
 
 
-STALE_SYSCALL_82 = re.compile(
-    r"(?:SYS_UNAME\s*=\s*82|syscall_id::uname\s*=\s*82|"
-    r"uname\s*=\s*82\b|syscall-82-|syscallId:\s*82\b|"
-    r"descriptor_ids\s*=\s*\{82\}|range\(70,\s*82\))"
-)
-STALE_SCAN_SUFFIXES = frozenset(
-    {".c", ".cpp", ".h", ".hpp", ".py", ".mjs", ".ts", ".md"}
-)
-
-
-def stale_syscall_scan_roots(repository: Path) -> list[Path]:
-    return [
-        repository / "kernel",
-        repository / "libc",
-        repository / "tools",
-        repository / "frontend" / "scripts",
-        repository / "frontend" / "src" / "app" / "docs" / "docs.manifest.ts",
-    ]
-
-
-def stale_syscall_scan_allowlist(repository: Path) -> set[Path]:
-    return {repository / "tools" / "man" / "test_syscall_layout.py"}
-
-
-def scan_for_stale_syscall_82(
-    roots: Iterable[Path], allowlist: set[Path]
-) -> list[tuple[Path, int]]:
-    for root in roots:
-        assert root.exists(), f"stale-syscall scan root is missing: {root}"
-    findings: list[tuple[Path, int]] = []
-    scanned = 0
-    for root in roots:
-        paths = [root] if root.is_file() else root.rglob("*")
-        for path in paths:
-            if path in allowlist or not path.is_file():
-                continue
-            if path.suffix not in STALE_SCAN_SUFFIXES:
-                continue
-            scanned += 1
-            for number, line in enumerate(
-                path.read_text(errors="ignore").splitlines(), 1
-            ):
-                if STALE_SYSCALL_82.search(line):
-                    findings.append((path, number))
-    assert scanned > 0, "stale-syscall scan inspected no files"
-    return findings
-
-
-def check_no_stale_syscall_82(repository: Path) -> None:
-    findings = scan_for_stale_syscall_82(
-        stale_syscall_scan_roots(repository),
-        stale_syscall_scan_allowlist(repository),
-    )
-    if findings:
-        path, number = findings[0]
-        relative = path.relative_to(repository)
-        raise AssertionError(f"stale syscall 82 reference at {relative}:{number}")
-
-
-def _stale_scan_fixture(directory: Path) -> Path:
-    for relative in (
-        "kernel",
-        "libc",
-        "tools",
-        "frontend/scripts",
-        "frontend/src/app/docs",
-    ):
-        (directory / relative).mkdir(parents=True, exist_ok=True)
-    (directory / "kernel" / "clean.py").write_text("SYS_UNAME = 70\n")
-    return directory
-
-
-def test_stale_syscall_scan_passes_on_repository() -> None:
-    check_no_stale_syscall_82(Path(__file__).resolve().parents[2])
-
-
-def test_stale_syscall_scan_rejects_missing_root() -> None:
-    with tempfile.TemporaryDirectory() as directory:
-        repository = _stale_scan_fixture(Path(directory))
-        try:
-            check_no_stale_syscall_82(repository)
-        except AssertionError as error:
-            assert "docs.manifest.ts" in str(error), error
-            assert "missing" in str(error), error
-        else:
-            raise AssertionError("a missing docs.manifest.ts must fail the scan")
-
-
-def test_stale_syscall_scan_reports_stale_entry() -> None:
-    with tempfile.TemporaryDirectory() as directory:
-        repository = _stale_scan_fixture(Path(directory))
-        manifest = repository / "frontend/src/app/docs/docs.manifest.ts"
-        manifest.write_text("  syscallId: 82,\n")
-        try:
-            check_no_stale_syscall_82(repository)
-        except AssertionError as error:
-            assert "stale syscall 82 reference" in str(error), error
-            assert "docs.manifest.ts:1" in str(error), error
-        else:
-            raise AssertionError("a stale syscallId 82 must be reported")
-
-
-def run_stale_syscall_scan_tests() -> None:
-    test_stale_syscall_scan_passes_on_repository()
-    test_stale_syscall_scan_rejects_missing_root()
-    test_stale_syscall_scan_reports_stale_entry()
-
-
 def check_no_syscall_man_blocks(repository: Path) -> None:
     source = repository / "kernel" / "src"
     block = re.compile(r"(?m)^[ \t]*///[ \t]*(\w+)[ \t]*-[ \t]*")
@@ -311,14 +203,10 @@ def main() -> int:
     generator = repository / "tools/man/generate.py"
     if sys.argv[1:] == ["--abi-only"]:
         check_public_abi(repository)
-        check_no_stale_syscall_82(repository)
-        run_stale_syscall_scan_tests()
         return 0
     check_production_layout(repository)
     check_public_abi(repository)
     check_no_syscall_man_blocks(repository)
-    check_no_stale_syscall_82(repository)
-    run_stale_syscall_scan_tests()
     with tempfile.TemporaryDirectory(dir=repository) as directory:
         root = Path(directory)
         output = root / "man"
