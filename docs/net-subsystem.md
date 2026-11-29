@@ -75,9 +75,10 @@ one reply per record from a dump.  The AIO `ioctl` fence accepts the legacy
 require effective UID 0.
 
 Network devices name themselves through `netdev::set_name`, exactly like the
-other `dev::device` objects.  The RTL8139 driver uses the shared
-`core::name_number_increment("eth%")` generator (the same counter mechanism as
-`/dev/nvme%` and `/dev/vblk%`), and the registry rejects a duplicate name.  `ifindex` is derived from the device's position in
+other `dev::device` objects.  The RTL8139 driver uses the typed shared
+allocator `core::name::get_network<core::name::network::ethernet>()` (the same
+counter mechanism as the `/dev/nvme%` and `/dev/vblk%` paths), and the registry
+rejects a duplicate name.  `ifindex` is derived from the device's position in
 the registry (one-based), not stored on the device, so it follows the live
 table rather than a separate counter.  Protocol addresses carry a prefix
 length; `link_up` remains the driver's carrier flag while `link_admin_up` is

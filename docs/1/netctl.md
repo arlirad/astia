@@ -45,7 +45,8 @@ as the netlink messages.  Mutation ioctls require effective UID 0.
 ## Interface names
 
 Drivers name network devices the same way other devices are named: the
-`rtl8139` driver uses the shared `core::name_number_increment("eth%")`
-allocator, the same counter mechanism as `/dev/nvme%` and `/dev/vblk%`.  The
-registry rejects a duplicate name.  `ifindex` is the device's one-based position in the live registry,
+`rtl8139` driver uses the typed shared allocator
+`core::name::get_network<core::name::network::ethernet>()`, the same counter
+mechanism as `/dev/nvme%` and `/dev/vblk%`.  The registry rejects a duplicate
+name.  `ifindex` is the device's one-based position in the live registry,
 derived on demand rather than stored on the device.
