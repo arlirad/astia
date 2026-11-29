@@ -24,7 +24,13 @@ npm run test:ci
 
 ## Documentation content
 
-The in-app docs browser fetches public Markdown and syscall source files from GitHub at runtime. Repository, ref, and host settings live in `DEFAULT_DOCS_REPOSITORY_CONFIG` in `src/app/docs/docs.repository.ts`; changing `ref` there switches the documentation source for every page.
+The in-app docs browser fetches public Markdown and syscall source files from GitHub at runtime. The documentation revision is pinned at build time: `scripts/generate-build-info.mjs` runs `tools/astia_version.py` and writes the ignored `src/app/docs/docs.build.generated.ts` file. `npm run build`, `npm run test:ci`, `npm start`, and the test runners regenerate it automatically.
+
+* A clean Git checkout uses the full `HEAD` commit SHA for every Markdown fetch, source link, directory link, and image URL.
+* A dirty working tree still uses the last commit SHA; the docs source link is marked `dirty` and explains that uncommitted changes may not exist at that revision.
+* Without Git metadata (an exported source tree, or a forced `ASTIA_VERSION_OVERRIDE`) the ref falls back to `main`, which is also the explicit local-development default in `DEFAULT_DOCS_REPOSITORY_CONFIG`.
+
+Repository, ref, and host settings live in `DEFAULT_DOCS_REPOSITORY_CONFIG` in `src/app/docs/docs.repository.ts`; the application bootstrap overrides `ref` (and `dirty`) with the generated build information.
 
 `npm run docs:generate` writes the tracked `src/app/docs/docs.manifest.ts` metadata index. The manifest contains page IDs, slugs, titles, groups, summaries, source paths, content kinds, syscall IDs, categories, synopsis kinds, and public synopsis signatures. It never contains Markdown bodies. The runtime uses this metadata for navigation and fetches each page body from `raw.githubusercontent.com`.
 

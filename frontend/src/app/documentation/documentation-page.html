@@ -11,6 +11,8 @@
       [status]="status()"
       [errorMessage]="errorMessage()"
       [sourceUrl]="sourceUrl()"
+      [sourceRef]="sourceRef"
+      [sourceDirty]="sourceDirty"
       (pageSelected)="openPage($event)"
       (indexSelected)="openIndex()"
       (retryRequested)="reload()"

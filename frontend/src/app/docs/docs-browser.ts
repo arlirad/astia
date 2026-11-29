@@ -35,6 +35,8 @@ export class DocsBrowser {
   readonly status = input<DocsLoadStatus>('idle');
   readonly errorMessage = input<string | null>(null);
   readonly sourceUrl = input<string | null>(null);
+  readonly sourceRef = input<string | null>(null);
+  readonly sourceDirty = input(false);
   readonly pageSelected = output<string>();
   readonly indexSelected = output<void>();
   readonly retryRequested = output<void>();
