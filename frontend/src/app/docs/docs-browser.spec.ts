@@ -304,6 +304,20 @@ describe('DocsBrowser', () => {
     expect(section?.textContent).toContain('Steps');
   });
 
+  it('assigns unique ids to duplicate headings after rendering', async () => {
+    const { fixture, element } = render('guide');
+    fixture.componentRef.setInput(
+      'renderedContent',
+      '<h2>Usage</h2><h2>Usage</h2><h2>Usage 1</h2>',
+    );
+    await settle(fixture);
+
+    const ids = [...element.querySelectorAll<HTMLElement>('.doc-markdown h2')].map(
+      (heading) => heading.id,
+    );
+    expect(ids).toEqual(['doc-usage', 'doc-usage-1', 'doc-usage-1-1']);
+  });
+
   it('reveals matching ancestors and exact counts when filtering', async () => {
     const { fixture, element } = render();
     const input = element.querySelector<HTMLInputElement>('.docs-filter input');

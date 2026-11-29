@@ -20,7 +20,7 @@ import {
   pageMatches,
   type DocTreeRow,
 } from './docs-tree';
-import { slugify } from './docs-utils';
+import { HeadingIds } from './docs-utils';
 
 @Component({
   selector: 'app-docs-browser',
@@ -323,8 +323,9 @@ export class DocsBrowser {
     if (!root) {
       return;
     }
+    const headingIds = new HeadingIds();
     for (const heading of root.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')) {
-      heading.id = `doc-${slugify(heading.textContent ?? '')}`;
+      heading.id = headingIds.next(heading.textContent ?? '');
     }
     const hash = location.hash.slice(1);
     if (hash) {
