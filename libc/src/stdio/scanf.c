@@ -215,15 +215,71 @@ static int conversion_width(const char** format) {
     return width;
 }
 
-static int scan_token(struct scan_input* in, char* token, size_t cap, int width,
+struct scan_token {
+    char   local[SCAN_TOKEN_CAP];
+    char*  text;
+    size_t len;
+    size_t cap;
+};
+
+static void scan_token_init(struct scan_token* token) {
+    token->text    = token->local;
+    token->len     = 0;
+    token->cap     = sizeof token->local;
+    token->text[0] = '\0';
+}
+
+static void scan_token_free(struct scan_token* token) {
+    if (token->text != token->local)
+        free(token->text);
+}
+
+static int scan_token_grow(struct scan_token* token) {
+    size_t cap = token->cap * 2;
+
+    if (cap > token->cap) {
+        char* text;
+
+        if (token->text == token->local) {
+            text = malloc(cap);
+            if (text != NULL)
+                memcpy(text, token->local, token->len + 1);
+        }
+        else {
+            text = realloc(token->text, cap);
+        }
+
+        if (text != NULL) {
+            token->text = text;
+            token->cap  = cap;
+
+            return 1;
+        }
+    }
+
+    errno = ENOMEM;
+
+    return 0;
+}
+
+static int scan_token_append(struct scan_token* token, char c) {
+    if (token->len + 1 == token->cap && !scan_token_grow(token))
+        return 0;
+
+    token->text[token->len++] = c;
+    token->text[token->len]   = '\0';
+
+    return 1;
+}
+
+static int scan_token(struct scan_input* in, struct scan_token* token, int width,
                       int (*accept)(int), int skip_space) {
-    size_t n = 0;
-    int    c;
+    int c;
 
     if (skip_space)
         skip_input_space(in);
 
-    while (width == 0 || (int) n < width) {
+    while (width == 0 || (int) token->len < width) {
         c = scan_get(in);
 
         if (c == EOF || !accept(c)) {
@@ -231,13 +287,14 @@ static int scan_token(struct scan_input* in, char* token, size_t cap, int width,
             break;
         }
 
-        if (n + 1 < cap)
-            token[n++] = (char) c;
+        if (!scan_token_append(token, (char) c)) {
+            scan_unget(in, c);
+
+            return -1;
+        }
     }
 
-    token[n] = '\0';
-
-    return n != 0;
+    return token->len != 0;
 }
 
 static int integer_char(int c) {
@@ -323,8 +380,12 @@ static int scan_engine(struct scan_input* in, const char* format, va_list ap) {
             int  width;
             char length = 0;
             char spec;
-            char token[SCAN_TOKEN_CAP];
-            int  ok = 0;
+
+            struct scan_token token;
+
+            int ok = 0;
+
+            scan_token_init(&token);
 
             if (*p == '*') {
                 suppress = 1;
@@ -354,12 +415,12 @@ static int scan_engine(struct scan_input* in, const char* format, va_list ap) {
 
                     unsigned long long value;
 
-                    ok = scan_token(in, token, sizeof token, width, integer_char, 1);
+                    ok = scan_token(in, &token, width, integer_char, 1) > 0;
                     if (ok) {
-                        value = strtoull(token, &end, 16);
+                        value = strtoull(token.text, &end, 16);
 
-                        if (end == token) {
-                            scan_push_back(in, token);
+                        if (end == token.text) {
+                            scan_push_back(in, token.text);
 
                             ok = 0;
                         }
@@ -375,14 +436,14 @@ static int scan_engine(struct scan_input* in, const char* format, va_list ap) {
                     long long          signed_value   = 0;
                     unsigned long long unsigned_value = 0;
 
-                    ok = scan_token(in, token, sizeof token, width, integer_char, 1);
+                    ok = scan_token(in, &token, width, integer_char, 1) > 0;
                     if (ok) {
                         const char* end;
 
-                        ok = parse_integer(token, spec, &signed_value, &unsigned_value,
-                                           &end);
+                        ok = parse_integer(token.text, spec, &signed_value,
+                                           &unsigned_value, &end);
 
-                        scan_push_back(in, ok ? end : token);
+                        scan_push_back(in, ok ? end : token.text);
                     }
 
                     if (ok && !suppress) {
@@ -435,28 +496,28 @@ static int scan_engine(struct scan_input* in, const char* format, va_list ap) {
 
                 int converted;
 
-                ok = scan_token(in, token, sizeof token, width, float_char, 1);
+                ok = scan_token(in, &token, width, float_char, 1) > 0;
 
                 if (length == 'L') {
-                    long double value = strtold(token, &end);
+                    long double value = strtold(token.text, &end);
 
-                    converted = ok && end != token;
+                    converted = ok && end != token.text;
 
                     if (converted && !suppress)
                         *va_arg(ap, long double*) = value;
                 }
                 else if (length == 'l') {
-                    double value = strtod(token, &end);
+                    double value = strtod(token.text, &end);
 
-                    converted = ok && end != token;
+                    converted = ok && end != token.text;
 
                     if (converted && !suppress)
                         *va_arg(ap, double*) = value;
                 }
                 else {
-                    float value = strtof(token, &end);
+                    float value = strtof(token.text, &end);
 
-                    converted = ok && end != token;
+                    converted = ok && end != token.text;
 
                     if (converted && !suppress)
                         *va_arg(ap, float*) = value;
@@ -465,7 +526,7 @@ static int scan_engine(struct scan_input* in, const char* format, va_list ap) {
                 if (converted)
                     scan_push_back(in, end);
                 else if (ok)
-                    scan_push_back(in, token);
+                    scan_push_back(in, token.text);
 
                 ok = converted;
             }
@@ -636,6 +697,8 @@ static int scan_engine(struct scan_input* in, const char* format, va_list ap) {
                 matched = 0;
             else if (!suppress && spec != 'n')
                 assigned++;
+
+            scan_token_free(&token);
         }
     }
 
