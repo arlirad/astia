@@ -305,6 +305,7 @@ add_custom_command(
         "${CMAKE_SOURCE_DIR}/toolchain/build-zsh.sh"
         "${CMAKE_SOURCE_DIR}/toolchain/build-nano.sh"
         "${CMAKE_SOURCE_DIR}/toolchain/build-init-libc.sh"
+        "${CMAKE_SOURCE_DIR}/toolchain/fetch-ca-bundle.sh"
         "${CMAKE_SOURCE_DIR}/toolchain/astia-x86_64-clang.cmake"
         "${CMAKE_SOURCE_DIR}/toolchain/zsh-runner.c"
         "${CMAKE_SOURCE_DIR}/toolchain/line-reader.c"
