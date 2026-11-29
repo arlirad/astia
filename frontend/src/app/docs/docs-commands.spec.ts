@@ -114,13 +114,13 @@ describe('Section 1 command documentation', () => {
     ).toBeFalse();
   });
 
-  it('orders and filters the command group between guide and design groups', () => {
+  it('orders and filters numbered groups after guide', () => {
     const tree = buildDocTree(DOC_PAGES);
 
     expect(tree.map((node) => node.label)).toEqual([
-      'Syscalls (2)',
       'Guide',
       'Commands (1)',
+      'Syscalls (2)',
       'Design (7)',
       'Design note',
     ]);

@@ -103,24 +103,25 @@ describe('DocsBrowser taxonomy', () => {
       ...element.querySelectorAll<HTMLElement>('[role="treeitem"][aria-level="1"]'),
     ];
     expect(topLevel.map(rowLabel)).toEqual([
-      'Syscalls (2)',
       'Guide',
       'Commands (1)',
+      'Syscalls (2)',
       'Design (7)',
       'Design note',
     ]);
     const groupCount = (group: DocPage['group']): string =>
       String(DOC_PAGES.filter((page) => page.group === group).length);
     expect(topLevel.map(rowCount)).toEqual([
-      String(SYSCALL_PAGES.length),
       groupCount('Guide'),
       groupCount('Command (1)'),
+      String(SYSCALL_PAGES.length),
       groupCount('Manual page'),
       groupCount('Design note'),
     ]);
     expect(topLevel[0].getAttribute('aria-expanded')).toBe('false');
     expect(topLevel[0].getAttribute('aria-setsize')).toBe(String(topLevel.length));
     expect(topLevel[0].getAttribute('aria-posinset')).toBe('1');
+    expect(row(element, DOC_SYSCALLS_KEY)?.getAttribute('aria-posinset')).toBe('3');
     expect(element.querySelectorAll('[role="treeitem"]').length).toBe(topLevel.length);
     expect(element.querySelectorAll('.docs-index-link').length).toBe(0);
     expect(element.querySelector('.docs-count')?.textContent).toContain(
