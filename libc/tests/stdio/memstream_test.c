@@ -68,6 +68,7 @@ static void test_basic(void) {
     CHECK(fflush(f) == 0);
     CHECK(size == 5);
     CHECK(buf != NULL && strcmp(buf, "hello") == 0);
+    CHECK(buf[size] == '\0');
     CHECK(fputs(" world", f) != EOF);
     CHECK(fflush(f) == 0);
     CHECK(size == 11);
@@ -75,7 +76,7 @@ static void test_basic(void) {
     CHECK(fclose(f) == 0);
     CHECK(size == 11);
     CHECK(strcmp(buf, "hello world") == 0);
-    CHECK(buf[11] == '\0');
+    CHECK(buf[size] == '\0');
     free(buf);
 }
 
@@ -96,7 +97,7 @@ static void test_close_without_flush(void) {
     CHECK(fclose(f) == 0);
     CHECK(size == 8);
     CHECK(buf != NULL && strcmp(buf, "implicit") == 0);
-    CHECK(buf[8] == '\0');
+    CHECK(buf[size] == '\0');
     free(buf);
 }
 
@@ -179,12 +180,12 @@ static void test_growth_republishes(void) {
         CHECK(buf != NULL);
         CHECK(buf[0] == 'g');
         CHECK(buf[total - 1] == 'g');
-        CHECK(buf[total] == '\0');
+        CHECK(buf[size] == '\0');
     }
 
     CHECK(fclose(f) == 0);
     CHECK(size == total);
-    CHECK(buf != NULL && buf[total] == '\0');
+    CHECK(buf != NULL && buf[size] == '\0');
     free(buf);
 }
 
@@ -326,6 +327,7 @@ static void test_seek_and_tell(void) {
     CHECK(fwrite("0123456789", 1, 10, f) == 10);
     CHECK(fflush(f) == 0);
     CHECK(size == 10);
+    CHECK(buf[size] == '\0');
     CHECK(fseek(f, 0, SEEK_END) == 0);
     CHECK(ftell(f) == 10);
     CHECK(fseek(f, -3, SEEK_END) == 0);
@@ -335,7 +337,10 @@ static void test_seek_and_tell(void) {
     CHECK(fwrite("XY", 1, 2, f) == 2);
     CHECK(ftell(f) == 5);
     CHECK(fflush(f) == 0);
-    CHECK(size == 5); /* Issue 8: min(current length, position) */
+    /* The overwrite stays inside the existing extent, so the reported size
+       remains the high-water byte count while ftell stays at 5. */
+    CHECK(size == 10);
+    CHECK(ftell(f) == 5);
     CHECK(memcmp(buf, "012XY56789", 10) == 0);
     CHECK(fseek(f, 0, SEEK_END) == 0);
     CHECK(fflush(f) == 0);
@@ -346,6 +351,8 @@ static void test_seek_and_tell(void) {
     CHECK(fwrite("Z", 1, 1, f) == 1);
     CHECK(fflush(f) == 0);
     CHECK(size == 16);
+    CHECK(ftell(f) == 16);
+    CHECK(buf[size] == '\0');
     CHECK(memcmp(buf, "012XY56789", 10) == 0);
 
     for (i = 10; i < 15; i++) {
@@ -372,9 +379,9 @@ static void test_seek_and_tell(void) {
     free(buf);
 }
 
-/* Issue 8: after fflush the reported size is the smaller of the buffer
- * length and the current position; fclose additionally terminates the
- * caller-visible string at that size. */
+/* The size is the high-water byte count, excluding the NUL, and not the
+ * current position: seeking back and flushing keeps every byte reported,
+ * with the terminator at data[*sizep], while ftell follows the write offset. */
 static void test_seek_back_flush(void) {
     char* buf = NULL;
 
@@ -390,13 +397,81 @@ static void test_seek_back_flush(void) {
     CHECK(fwrite("abcdefghij", 1, 10, f) == 10);
     CHECK(fflush(f) == 0);
     CHECK(size == 10);
+    CHECK(ftell(f) == 10);
     CHECK(fseek(f, 3, SEEK_SET) == 0);
+    CHECK(ftell(f) == 3);
     CHECK(fflush(f) == 0);
-    CHECK(size == 3);
+    CHECK(size == 10);
+    CHECK(ftell(f) == 3);
+    CHECK(buf[size] == '\0');
+    CHECK(memcmp(buf, "abcdefghij", 10) == 0);
     CHECK(fclose(f) == 0);
-    CHECK(size == 3);
-    CHECK(buf[3] == '\0');
-    CHECK(memcmp(buf, "abc", 3) == 0);
+    CHECK(size == 10);
+    CHECK(buf[size] == '\0');
+    CHECK(memcmp(buf, "abcdefghij", 10) == 0);
+    free(buf);
+}
+
+static void test_seek_then_extend(void) {
+    char* buf = NULL;
+
+    size_t size = 0;
+
+    FILE* f = open_memstream(&buf, &size);
+
+    CHECK(f != NULL);
+
+    if (f == NULL)
+        return;
+
+    CHECK(fwrite("abcd", 1, 4, f) == 4);
+    CHECK(fflush(f) == 0);
+    CHECK(size == 4);
+    CHECK(fseek(f, 1, SEEK_SET) == 0);
+    CHECK(fwrite("XY", 1, 2, f) == 2);
+    CHECK(fflush(f) == 0);
+    CHECK(size == 4);
+    CHECK(ftell(f) == 3);
+    CHECK(buf[size] == '\0');
+    CHECK(memcmp(buf, "aXYd", 4) == 0);
+    CHECK(fseek(f, 8, SEEK_SET) == 0);
+    CHECK(fwrite("Z", 1, 1, f) == 1);
+    CHECK(fflush(f) == 0);
+    CHECK(size == 9);
+    CHECK(ftell(f) == 9);
+    CHECK(buf[size] == '\0');
+    CHECK(buf[8] == 'Z');
+    CHECK(fclose(f) == 0);
+    CHECK(size == 9);
+    free(buf);
+}
+
+/* Pin the two boundary sizes: an empty stream reports zero written bytes,
+ * and one written byte reports one with the NUL immediately after it. */
+static void test_empty_and_one_byte(void) {
+    char* buf = NULL;
+
+    size_t size = 123;
+
+    FILE* f = open_memstream(&buf, &size);
+
+    CHECK(f != NULL);
+
+    if (f == NULL)
+        return;
+
+    CHECK(size == 0);
+    CHECK(ftell(f) == 0);
+    CHECK(buf != NULL && buf[0] == '\0');
+    CHECK(fwrite("x", 1, 1, f) == 1);
+    CHECK(ftell(f) == 1);
+    CHECK(fflush(f) == 0);
+    CHECK(size == 1);
+    CHECK(buf[0] == 'x');
+    CHECK(buf[size] == '\0');
+    CHECK(fclose(f) == 0);
+    CHECK(size == 1);
+    CHECK(buf[size] == '\0');
     free(buf);
 }
 
@@ -480,6 +555,8 @@ int main(void) {
     test_flush_all();
     test_seek_and_tell();
     test_seek_back_flush();
+    test_seek_then_extend();
+    test_empty_and_one_byte();
     test_read_rejected();
     test_open_errors();
     test_ownership_and_fileno();
