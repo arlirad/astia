@@ -348,6 +348,29 @@ target_include_directories(libc_raise_test PRIVATE
 target_link_libraries(libc_raise_test PRIVATE Threads::Threads)
 add_test(NAME libc_raise_test COMMAND libc_raise_test)
 
+# The handler cache is one atomic word published by sigaction and loaded by the
+# signal-context dispatcher.  A fake kernel seam swaps handlers while host
+# threads deliver into the captured trampoline, including a deterministic
+# window where the kernel has the new action but sigaction has not returned.
+# The shipping translation unit runs directly, so TSan can check it too.
+add_executable(libc_signal_cache_test process/signal_cache_test.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src/process/signal.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src/sys/errno.c)
+target_include_directories(libc_signal_cache_test PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../include
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../kernel/include)
+target_compile_options(libc_signal_cache_test PRIVATE -fvisibility=hidden -fno-stack-protector)
+# The sanitizer runtimes query sigaltstack() during startup, while this test
+# compiles the shipping signal.c into the executable.  Rename our ABI entry
+# point here so the runtime reaches the host's implementation.
+target_compile_definitions(libc_signal_cache_test PRIVATE
+  sigaltstack=astia_signal_cache_test_sigaltstack)
+target_link_libraries(libc_signal_cache_test PRIVATE Threads::Threads)
+astia_apply_host_sanitizers(libc_signal_cache_test)
+add_test(NAME libc_signal_cache_test COMMAND libc_signal_cache_test)
+set_tests_properties(libc_signal_cache_test PROPERTIES TIMEOUT 120)
+
 add_executable(libc_semaphore_test process/semaphore_test.c support/semaphore_host.c support/backend_host.c support/process_host.c support/alarm_host.c support/time_host.c)
 target_link_libraries(libc_semaphore_test PRIVATE astia_libc_host)
 add_test(NAME libc_semaphore_test COMMAND libc_semaphore_test)
@@ -389,3 +412,5 @@ set_tests_properties(libc_pthread_once_test PROPERTIES TIMEOUT 120)
 
 astia_append_test_label("libc;host;deterministic")
 astia_append_test_label("sanitizer-unsupported-libc")
+astia_remove_test_label(libc_signal_cache_test "sanitizer-unsupported-libc")
+astia_add_test_label(libc_signal_cache_test "sanitizer-host")
