@@ -290,6 +290,20 @@ describe('DocsBrowser', () => {
     expect(element.querySelector('.doc-markdown script')).toBeNull();
   });
 
+  it('renders the page title as the only h1, above authored sections', () => {
+    const { element } = render('guide');
+
+    const headings = [...element.querySelectorAll<HTMLElement>('h1')];
+    expect(headings.length).toBe(1);
+    expect(headings[0].classList).toContain('docs-page-title');
+    expect(headings[0].textContent).toContain('Guide');
+    expect(headings[0].tagName).toBe('H1');
+
+    const section = element.querySelector<HTMLElement>('.doc-markdown h2');
+    expect(section?.tagName).toBe('H2');
+    expect(section?.textContent).toContain('Steps');
+  });
+
   it('reveals matching ancestors and exact counts when filtering', async () => {
     const { fixture, element } = render();
     const input = element.querySelector<HTMLInputElement>('.docs-filter input');

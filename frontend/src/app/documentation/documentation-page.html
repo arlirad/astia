@@ -1,7 +1,11 @@
 <section id="documentation" class="section">
   <div class="shell docs-shell">
     <div class="section-head">
-      <h1 class="eyebrow">Documentation</h1>
+      @if (selectedPage()) {
+        <p class="eyebrow">Documentation</p>
+      } @else {
+        <h1 class="eyebrow">Documentation</h1>
+      }
     </div>
 
     <app-docs-browser
