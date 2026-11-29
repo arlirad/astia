@@ -23,6 +23,14 @@ Implementation and review used the official **ACPI Specification, Release 6.5
 - 5.2.5 RSDP, 5.2.6 System Description Table Header, 5.2.7 RSDT, 5.2.8 XSDT,
   and 5.2.9 FADT (including RESET_REG, RESET_VALUE, RESET_REG_SUP, and the
   extended X_PM1a_CNT_BLK / X_PM1b_CNT_BLK GAS fields).
+- PCI Firmware Specification, Revision 3.3 (January 20, 2021), section 4.1.2
+  and Tables 4-2/4-3 for the MCFG table, allocation structure, segment, bus
+  range, reserved fields, and the bus-0-relative ECAM base.
+- PCI Express Base Specification, Revision 6.0, section 7.2.2 and Table 7-1
+  for ECAM address mapping (bus/device/function/register shifts and the 4 KiB
+  per-function window). MCFG is not defined by ACPI 6.5; ACPI 6.5 supplies the
+  generic system description table header and the RSDP/RSDT/XSDT discovery path
+  used to find it.
 - 6.1.5 `_HID` Hardware ID, including numeric compressed EISA IDs and strings.
 - 6.2.12 `_PRS`, 6.2.13 `_PRT` including Table 6.16 mapping fields, and 6.2.16
   `_SRS` for PCI interrupt-link devices.
@@ -112,6 +120,29 @@ which supplies `astia::acpi::rsdp()` = 0 and `shutdown_supported()`/`shutdown()`
 - Raw table bytes and AML contents are never logged; only signature, length,
   revision, and validation outcomes.
 
+## PCI MCFG and ECAM
+
+The kernel validates the first MCFG table discovered through the ACPI table
+store, then installs an ECAM-backed PCI configuration backend when at least one
+segment 0 window is usable. The parser checks the `MCFG` signature, revision 1,
+declared length (`44 + 16 * n`), whole-table checksum, both reserved fields,
+start/end bus ordering, 1 MiB ECAM base alignment, and 64-bit extent overflow.
+Duplicate allocations and overlapping bus or physical windows reject the entire
+table. Malformed firmware never produces a partial window set.
+
+Each accepted window is mapped once through the owning PCI MMIO mapper, retained
+for the kernel lifetime, and released only by an explicit ECAM reset. Reads and
+writes check the bus window, the 4 KiB function window, access width (1, 2, or
+4 bytes), and alignment before touching memory; there is no per-access mapping.
+
+`pci_bdf` carries only bus/device/function, so only segment 0 can be selected by
+the PCI configuration backend. Non-zero-segment MCFG entries are still parsed
+and validated but are not mapped or used, and accesses for those segments fall
+back to the architecture's legacy mechanism. On x86_64 the legacy CF8/CFC path
+remains the fallback when MCFG is absent, rejected, cannot be mapped (for
+example because the ECAM range overlaps an existing write-back alias), or has no
+matching segment 0 window.
+
 ## Supported AML subset
 
 Namespace construction:
@@ -183,7 +214,8 @@ S5 handler. They are not silently guessed or byte-searched:
   reboot unsupported.
 - No general ACPI device enumeration, EC/battery/thermal, wake/resume, or AML
   debugger. `_PRT` is limited to root-bridge routing on the root bus; secondary
-  bus bridge routing is not traversed.
+  bus bridge routing is not traversed. ECAM covers segment 0 only because the
+  public PCI address type has no segment field.
 
 Only real firmware constructs needed for namespace construction and `_S5` are
 claimed. Unsupported platforms must not assume ACPI shutdown works.
@@ -192,7 +224,9 @@ claimed. Unsupported platforms must not assume ACPI shutdown works.
 
 - `acpi_host_test`: synthetic RSDP v1/v2, RSDT/XSDT, checksum/duplicate
   rejection, malformed and oversized MADT lengths, malformed MADT entries,
-  duplicate APIC IDs, and out-of-range table addresses, `_S5` Name and Method,
+  duplicate APIC IDs, and out-of-range table addresses, MCFG valid/duplicate/
+  overlapping/overflow/malformed-header decoding and ECAM address boundaries,
+  `_S5` Name and Method,
   malformed/unsupported AML, FADT legacy and extended GAS plans, invalid SLP
   types, shutdown tier ordering/failure behavior, PM1 read-modify-write
   preservation of non-SLP control bits, PM1 read/write failure handling, FADT
