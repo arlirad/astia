@@ -69,6 +69,9 @@ REFERENCE_DEFINITION = re.compile(
     r"(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)\n]*\)))?[ \t]*$",
     re.M,
 )
+REPOSITORY_BLOB = re.compile(
+    r"https?://github\.com/arlirad/astia/blob/[^/]+/(?P<path>[^#?]+)(?:[#?].*)?"
+)
 REFERENCE_LINK = re.compile(r"(!?)\[([^\]\n]*)\](?:\[([^\]\n]*)\])?")
 HEADING = re.compile(r"^\s*(#{1,6})\s+(.+?)\s*#*\s*$", re.M)
 FENCE = re.compile(r"```c\n(.*?)\n```", re.S)
@@ -215,9 +218,29 @@ def _check_fragment(source: Path, fragment: str, document: Path) -> None:
     )
 
 
+def _require_repository_file(
+    candidate: Path, source: Path, repo_root: Path, target: str
+) -> Path:
+    resolved = candidate.resolve()
+    root = repo_root.resolve()
+    _require(
+        resolved == root or root in resolved.parents,
+        f"{source}: link escapes the repository: {target!r}",
+    )
+    _require(resolved.exists(), f"{source}: link target does not exist: {target!r}")
+    return resolved
+
+
 def _check_link_target(target: str, source: Path, repo_root: Path) -> None:
     target = _definition_destination(target)
-    if target.startswith(("http://", "https://", "mailto:", "tel:")):
+    if target.startswith(("http://", "https://")):
+        repository = REPOSITORY_BLOB.fullmatch(target)
+        if repository is not None:
+            _require_repository_file(
+                repo_root / repository.group("path"), source, repo_root, target
+            )
+        return
+    if target.startswith(("mailto:", "tel:")):
         return
     _require(not target.startswith("//"), f"{source}: unsafe link {target!r}")
     path, separator, fragment = target.partition("#")
@@ -229,12 +252,7 @@ def _check_link_target(target: str, source: Path, repo_root: Path) -> None:
     candidate = (
         repo_root / path.lstrip("/") if path.startswith("/") else source.parent / path
     )
-    resolved = candidate.resolve()
-    _require(
-        resolved == repo_root.resolve() or repo_root.resolve() in resolved.parents,
-        f"{source}: link escapes the repository: {target!r}",
-    )
-    _require(resolved.exists(), f"{source}: link target does not exist: {target!r}")
+    resolved = _require_repository_file(candidate, source, repo_root, target)
     if fragment and resolved.is_file() and resolved.suffix == ".md":
         _check_fragment(source, fragment, resolved)
 
