@@ -3,8 +3,17 @@ set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 sysroot=${1:-${ASTIA_SYSROOT:-}}
+mode=${2:-sshd}
 crt0=${ASTIA_CRT0:-}
 missing=0
+
+case "$mode" in
+    client|sshd) ;;
+    *)
+        echo "openssh: prerequisite mode must be client or sshd" >&2
+        exit 2
+        ;;
+esac
 
 report_missing() {
     printf '  %s\n' "$1" >&2
@@ -29,17 +38,16 @@ require_text() {
 
 if [ -z "$sysroot" ]; then
     echo "openssh: no Astia sysroot supplied" >&2
-    echo "usage: check-prerequisites.sh SYSROOT" >&2
+    echo "usage: check-prerequisites.sh SYSROOT [client|sshd]" >&2
     exit 2
 fi
 
-printf 'openssh: checking prerequisites in %s\n' "$sysroot" >&2
+printf 'openssh: checking %s prerequisites in %s\n' "$mode" "$sysroot" >&2
 
 # Transport and address-family support.
 require_header netinet/in.h "AF_INET transport, #387/#388"
 require_header arpa/inet.h "IPv4 address conversion, #388"
 require_header netdb.h "name resolution, #388"
-require_header net/if.h "interface configuration, #387/#388"
 require_text netinet/in.h 'struct[[:space:]]+sockaddr_in' \
     "IPv4 socket addresses, #388"
 require_header unistd.h "process and credential APIs, #244/#394"
@@ -47,18 +55,21 @@ require_header sys/socket.h "socket descriptors"
 require_text sys/socket.h 'SCM_RIGHTS' "SCM_RIGHTS file-descriptor passing, #389"
 require_text sys/socket.h '\bsendmsg\b' "sendmsg(2), #389"
 require_text sys/socket.h '\brecvmsg\b' "recvmsg(2), #389"
-require_text net/if.h 'struct[[:space:]]+ifreq' "interface configuration, #387/#388"
-require_text net/if.h '\bSIOCSIFADDR\b' "interface address configuration, #387/#388"
-require_text net/if.h '\bSIOCSIFFLAGS\b' "interface flags, #387/#388"
 require_text arpa/inet.h '\binet_pton[[:space:]]*\(' \
     "IPv4 address conversion, #388"
 
-# Daemon and privilege-separation runtime.
-require_header syslog.h "syslog(3), #391"
-require_text syslog.h '\bsyslog[[:space:]]*\(' "syslog(3), #391"
-require_text unistd.h '\bchroot[[:space:]]*\(' "chroot(2), #394"
-require_text unistd.h '\bsetresuid[[:space:]]*\(' "setresuid() saved-set-uid, #244"
-require_text unistd.h '\bsetresgid[[:space:]]*\(' "setresgid() saved-set-gid, #244"
+if [ "$mode" = sshd ]; then
+    # Daemon and privilege-separation runtime.
+    require_header net/if.h "interface configuration, #387/#388"
+    require_text net/if.h 'struct[[:space:]]+ifreq' "interface configuration, #387/#388"
+    require_text net/if.h '\bSIOCSIFADDR\b' "interface address configuration, #387/#388"
+    require_text net/if.h '\bSIOCSIFFLAGS\b' "interface flags, #387/#388"
+    require_header syslog.h "syslog(3), #391"
+    require_text syslog.h '\bsyslog[[:space:]]*\(' "syslog(3), #391"
+    require_text unistd.h '\bchroot[[:space:]]*\(' "chroot(2), #394"
+    require_text unistd.h '\bsetresuid[[:space:]]*\(' "setresuid() saved-set-uid, #244"
+    require_text unistd.h '\bsetresgid[[:space:]]*\(' "setresgid() saved-set-gid, #244"
+fi
 
 # Files, users, and the remaining libc surface.
 require_header pwd.h "account lookup, #319"

@@ -867,6 +867,14 @@ long __astia_fio_getsockopt(int fd, int level, int option, void* value, uint32_t
                     (uint32_t) level, (uint32_t) option);
 }
 
+long __astia_fio_getsockname(int fd, void* address, uint32_t length) {
+    return transact(OP_GETSOCKNAME, fd, 0, address, length, 0, 0);
+}
+
+long __astia_fio_getpeername(int fd, void* address, uint32_t length) {
+    return transact(OP_GETPEERNAME, fd, 0, address, length, 0, 0);
+}
+
 long __astia_fio_shutdown(int fd, int how) {
     return transact(OP_SHUTDOWN, fd, 0, NULL, 0, (uint32_t) how, 0);
 }

@@ -1360,6 +1360,30 @@
         "source": "kernel/include/astia/api/syscalls.h",
         "synopsisKind": "public",
         "synopsis": "long astia_thread_count(void);"
+      },
+      {
+        "id": 81,
+        "name": "setresuid",
+        "slug": "syscall-81-setresuid",
+        "title": "setresuid(2)",
+        "subsystem": "proc",
+        "category": "process",
+        "sourcePath": "docs/2/proc/process/setresuid.md",
+        "source": "kernel/src/proc/process.hpp",
+        "synopsisKind": "public",
+        "synopsis": "long astia_setresuid(uint32_t r, uint32_t e, uint32_t s);"
+      },
+      {
+        "id": 82,
+        "name": "setresgid",
+        "slug": "syscall-82-setresgid",
+        "title": "setresgid(2)",
+        "subsystem": "proc",
+        "category": "process",
+        "sourcePath": "docs/2/proc/process/setresgid.md",
+        "source": "kernel/src/proc/process.hpp",
+        "synopsisKind": "public",
+        "synopsis": "long astia_setresgid(uint32_t r, uint32_t e, uint32_t s);"
       }
     ]
   },

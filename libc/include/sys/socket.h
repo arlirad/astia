@@ -72,6 +72,8 @@ enum {
     SCM_CREDENTIALS = 2
 };
 
+#define AF_MAX 46
+
 #define AF_UNIX AF_LOCAL
 
 #define PF_UNSPEC AF_UNSPEC

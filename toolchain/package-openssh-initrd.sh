@@ -25,7 +25,7 @@ test -f "$base" || {
 mkdir -p "$(dirname -- "$output")"
 (cd "$stage" && "$cpio" -id --quiet --no-absolute-filenames) <"$base"
 
-for binary in ssh sshd sshd-session ssh-keygen; do
+for binary in ssh ssh-keygen; do
     test -f "$openssh_build/output/$binary" || {
         echo "openssh: built binary missing: $openssh_build/output/$binary" >&2
         exit 1
@@ -37,16 +37,33 @@ test -f "$openssh_build/etc/sshd_config" || {
 }
 
 mkdir -p "$stage/usr/bin" "$stage/usr/sbin" "$stage/usr/libexec" \
-    "$stage/etc/ssh" "$stage/var/empty" "$stage/run"
+    "$stage/etc/ssh" "$stage/var/empty" "$stage/run" "$stage/root" "$stage/home/user"
 cp "$openssh_build/output/ssh" "$stage/usr/bin/ssh"
 cp "$openssh_build/output/ssh-keygen" "$stage/usr/bin/ssh-keygen"
-cp "$openssh_build/output/sshd" "$stage/usr/sbin/sshd"
-cp "$openssh_build/output/sshd-session" "$stage/usr/libexec/sshd-session"
+chmod 0755 "$stage/usr/bin/ssh" "$stage/usr/bin/ssh-keygen"
 cp "$openssh_build/etc/sshd_config" "$stage/etc/ssh/sshd_config"
-chmod 0755 "$stage/usr/bin/ssh" "$stage/usr/bin/ssh-keygen" \
-    "$stage/usr/sbin/sshd" "$stage/usr/libexec/sshd-session"
 chmod 0644 "$stage/etc/ssh/sshd_config"
-chmod 0755 "$stage/var/empty" "$stage/run"
+
+for binary in sshd sshd-session; do
+    if [ -f "$openssh_build/output/$binary" ]; then
+        case "$binary" in
+            sshd) cp "$openssh_build/output/$binary" "$stage/usr/sbin/sshd" ;;
+            sshd-session)
+                cp "$openssh_build/output/$binary" "$stage/usr/libexec/sshd-session"
+                ;;
+        esac
+    fi
+done
+chmod 0755 "$stage/usr/bin/ssh" "$stage/usr/bin/ssh-keygen"
+[ ! -f "$stage/usr/sbin/sshd" ] || chmod 0755 "$stage/usr/sbin/sshd"
+[ ! -f "$stage/usr/libexec/sshd-session" ] ||
+    chmod 0755 "$stage/usr/libexec/sshd-session"
+chmod 0755 "$stage/var/empty" "$stage/run" "$stage/root" "$stage/home/user"
+
+if [ -n "${OPENSSH_TEST_TARGET:-}" ]; then
+    printf '%s\n' "$OPENSSH_TEST_TARGET" >"$stage/etc/ssh/target"
+    chmod 0644 "$stage/etc/ssh/target"
+fi
 
 libc_so=${OPENSSH_LIBC_SO:-}
 if [ -z "$libc_so" ] && [ -f "$openssh_build/astia/image/libc.so" ]; then
@@ -63,6 +80,31 @@ if [ -n "$libc_so" ]; then
     mkdir -p "$stage/lib"
     cp "$libc_so" "$stage/lib/libc.so"
     chmod 0755 "$stage/lib/libc.so"
+fi
+
+ld_so=${OPENSSH_LD_SO:-}
+if [ -z "$ld_so" ] && [ -n "$libc_so" ] && [ -f "$(dirname -- "$libc_so")/ld.astia.so" ]; then
+    ld_so=$(dirname -- "$libc_so")/ld.astia.so
+fi
+if [ -n "$ld_so" ]; then
+    test -f "$ld_so" || {
+        echo "openssh: loader missing: $ld_so" >&2
+        exit 1
+    }
+    mkdir -p "$stage/lib"
+    cp "$ld_so" "$stage/lib/ld.astia.so"
+    chmod 0755 "$stage/lib/ld.astia.so"
+fi
+
+if [ -n "${OPENSSH_MODULES:-}" ]; then
+    mkdir -p "$stage/mod"
+    for module in $OPENSSH_MODULES; do
+        test -f "$module" || {
+            echo "openssh: kernel module missing: $module" >&2
+            exit 1
+        }
+        cp "$module" "$stage/mod/"
+    done
 fi
 
 if [ -n "${OPENSSH_SHELL_BINARY:-}" ]; then
@@ -125,12 +167,18 @@ passwd_file=$stage/etc/passwd
 group_file=$stage/etc/group
 mkdir -p "$stage/etc"
 touch "$passwd_file" "$group_file"
+if ! grep -q '^root:' "$passwd_file"; then
+    printf '%s\n' 'root::0:0:root:/root:/bin/zsh' >>"$passwd_file"
+fi
 if ! grep -q '^user:' "$passwd_file"; then
     printf '%s\n' 'user::1000:1000:User:/home/user:/bin/zsh' >>"$passwd_file"
 fi
 if ! grep -q '^sshd:' "$passwd_file"; then
     printf '%s\n' 'sshd:!:74:74:OpenSSH privilege separation:/var/empty:/bin/false' \
         >>"$passwd_file"
+fi
+if ! grep -q '^root:' "$group_file"; then
+    printf '%s\n' 'root::0:' >>"$group_file"
 fi
 if ! grep -q '^users:' "$group_file"; then
     printf '%s\n' 'users::1000:user' >>"$group_file"

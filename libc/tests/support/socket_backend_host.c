@@ -255,3 +255,5 @@ long __astia_fio_sendto(int fd, const void* buffer, unsigned long length, int fl
 }
 
 UNSUPPORTED(__astia_fio_shutdown, (int fd, int how))
+UNSUPPORTED(__astia_fio_getsockname, (int fd, void* address, uint32_t length))
+UNSUPPORTED(__astia_fio_getpeername, (int fd, void* address, uint32_t length))

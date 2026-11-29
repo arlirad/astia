@@ -494,6 +494,32 @@ static const char* strerror_message(int errnum) {
         return "Operation canceled";
     case EILSEQ:
         return "Illegal byte sequence";
+    case ENOTSOCK:
+        return "Socket operation on non-socket";
+    case EPROTOTYPE:
+        return "Protocol wrong type for socket";
+    case ENOPROTOOPT:
+        return "Protocol not available";
+    case EPROTONOSUPPORT:
+        return "Protocol not supported";
+    case EPFNOSUPPORT:
+        return "Protocol family not supported";
+    case EADDRINUSE:
+        return "Address already in use";
+    case ENOTCONN:
+        return "Transport endpoint is not connected";
+    case EISCONN:
+        return "Transport endpoint is already connected";
+    case ECONNABORTED:
+        return "Software caused connection abort";
+    case ECONNRESET:
+        return "Connection reset by peer";
+    case ECONNREFUSED:
+        return "Connection refused";
+    case EINPROGRESS:
+        return "Operation now in progress";
+    case EALREADY:
+        return "Operation already in progress";
     default:
         return "Unknown error";
     }

@@ -43,6 +43,9 @@ void* calloc(size_t nmemb, size_t size);
 void* realloc(void* ptr, size_t size);
 int   posix_memalign(void** memptr, size_t alignment, size_t size);
 
+char* mkdtemp(char* template);
+int   system(const char* command);
+
 /* filesystem */
 char* realpath(const char* path, char* resolved_path);
 

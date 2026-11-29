@@ -16,23 +16,42 @@ out of tree; no upstream file is edited.
 
 ## Prerequisite status
 
-The port consumes the ABI work from the prerequisite issues.  On current
-`main` those dependencies are still open, so `toolchain/build-openssh.sh`
-stops in its prerequisite gate with status 3 and a named list instead of
-starting a configure run that cannot succeed.  The QEMU acceptance tests treat
-status 3 as a skip (`ctest` reports `Skipped`), never as a pass.
+The prerequisite gate has two levels.  A client-only build needs the INET
+socket, address, resolver, select, terminal, and process surface; the server
+adds interface headers, `syslog`, `chroot`, and the saved-set-ID calls.  An
+incomplete sysroot makes `toolchain/build-openssh.sh` stop with status 3 and a
+named list instead of starting a configure run that cannot succeed.  The QEMU
+acceptance tests treat status 3 as a skip (`ctest` reports `Skipped`), never as
+a pass.
+
+The INET/resolver headers and wrappers from #388 now exist for the client path
+(`netinet/in.h`, `arpa/inet.h`, `netdb.h`, `AF_INET` sockaddr marshalling in
+`bind`/`connect`/`sendto`/`recvfrom`), and #244 gained `setresuid`/`setresgid`
+with saved IDs for `sshd`'s privilege drop.  The resolver returns numeric and
+`/etc/hosts` results; DNS itself is still the follow-up tracked by #388.
 
 | Prerequisite | Issue | Gate in `toolchain/openssh/check-prerequisites.sh` |
 | --- | --- | --- |
-| TCP/IP transport and `AF_INET` sockets | #387 | `net/if.h`, `netinet/in.h`, `SIOCSIFADDR`, `ifreq` |
-| INET address and resolver APIs | #388 | `sockaddr_in`, `arpa/inet.h`, `netdb.h`, `inet_pton` |
-| `sendmsg` / `recvmsg` and `SCM_RIGHTS` | #389 | `sys/socket.h` declarations and `SCM_RIGHTS` |
+| TCP/IP transport and `AF_INET` sockets | #387 | `netinet/in.h`, `sockaddr_in`, `SCM_RIGHTS`, `sendmsg`/`recvmsg` (client and server) |
+| Interface configuration header | #387/#388 | `net/if.h`, `ifreq`, `SIOCSIFADDR`, `SIOCSIFFLAGS` (server gate) |
+| INET address and resolver APIs | #388 | `arpa/inet.h`, `netdb.h`, `inet_pton` (client and server) |
+| `sendmsg` / `recvmsg` and `SCM_RIGHTS` | #389 | `sys/socket.h` declarations and `SCM_RIGHTS` (landed) |
 | Kernel entropy | #390 | `getentropy` in `sys/random.h` (landed) |
-| `syslog` | #391 | `syslog.h` and `syslog()` |
-| `chroot(2)` | #394 | `chroot()` in `unistd.h` |
-| Saved-set-ID credentials | #244 | `setresuid()`, `setresgid()` |
+| `syslog` | #391 | `syslog.h` and `syslog()` (server gate) |
+| `chroot(2)` | #394 | `chroot()` in `unistd.h` (server gate) |
+| Saved-set-ID credentials | #244 | `setresuid()`, `setresgid()` (server gate) |
 | Authentication backend | #395 | key-only test image, no password/PAM backend |
 | Crypto backend | #396 | `--without-openssl` internal crypto |
+
+The `sshd` test init no longer programs the interface through ioctls: the
+kernel `ip` module assigns the static guest address when the Ethernet link is
+bound, and the ioctl attempt is reported as skipped.
+
+AF_INET `connect` is asynchronous at the socket contract (`connect_async`), so
+the TCP adapter can await ARP resolution and the handshake instead of guessing
+a route.  The AIO read path caps one pinned request at 64 KiB and the scatter
+list holds 128 segments, which keeps large OpenSSH reads (256 KiB) well inside
+the pin budget on a CoW-fragmented stack.
 
 The account/group parser fixes and the descriptor, signal, process, and
 permission fixes tracked separately remain part of the runtime acceptance
@@ -50,7 +69,10 @@ toolchain/build-openssh.sh
 The default build directory is `build/openssh`, matching the issue's
 validation commands.  Override it with `OPENSSH_BUILD`, the source with
 `OPENSSH_SOURCE`, the Astia sysroot with `ASTIA_SYSROOT`, and the startup
-object with `ASTIA_CRT0`.
+object with `ASTIA_CRT0`.  `OPENSSH_TARGETS` selects the programs to build;
+the default is `ssh sshd sshd-session ssh-keygen`, and a space-separated
+list such as `ssh ssh-keygen` builds only the client and lowers the
+prerequisite gate to client scope.
 
 The script builds the Astia sysroot through `toolchain/build-init-libc.sh`
 when it is missing, then runs the prerequisite gate.  It produces:
@@ -107,11 +129,17 @@ adds the test-only layout:
 /etc/ssh/ssh_host_ed25519_key{,.pub}
 /etc/ssh/test_client_key{,.pub}
 /etc/ssh/authorized_keys
-/etc/passwd          (user plus locked sshd privsep account)
-/etc/group           (users plus sshd privsep group)
+/etc/ssh/target      (optional host:port for the client test init)
+/etc/passwd          (root, user, plus the locked sshd privsep account)
+/etc/group           (root, users, plus the sshd privsep group)
 /var/empty           root-owned, mode 0755
 /run
+/mod/*.km            (optional kernel modules supplied by the runner)
 ```
+
+The initrd filesystem preserves the cpio permission bits for regular files,
+so the host key stays mode 0600 and `sshd` accepts it.  The packaging script
+does not require the server binaries when only the client is built.
 
 The packaging script generates throwaway Ed25519 host and client keys in the
 ignored build tree (`build/openssh/test` by default), or copies keys supplied
@@ -176,6 +204,17 @@ clean exit.  A guest shell is required for command execution; set
 `OPENSSH_SHELL_BINARY` (or `ASTIA_OPENSSH_SHELL` for CTest) to a built Astia
 zsh.  Without a shell the test skips instead of claiming coverage.
 
+`toolchain/openssh/run-qemu-lan.sh` is the network acceptance test for the
+client milestone.  It boots two guests with the same kernel and module set:
+the server runs `sshd` behind a host-forwarded TCP port, and the client runs
+`/usr/bin/ssh` against the QEMU user-net gateway (`10.0.2.2` by default) with
+the throwaway test key.  `OPENSSH_GUEST_NET` (for example
+`192.168.0.0/24`) matches a non-default static guest address, and
+`OPENSSH_MODULES` overrides the kernel module list.  The runner waits for
+`openssh-sshd-init: ready`, performs a host-side preflight with the same key,
+then requires the client log to contain the remote command output and
+`openssh-ssh-init: ok`.
+
 When the prerequisite gate reports missing APIs the tests exit 77 with the
 missing list.  A booted image that fails to configure the interface, fails
 `sshd -t`, or never accepts the test key exits non-zero with the serial log;
@@ -187,7 +226,8 @@ the runner has a bounded boot timeout and never waits indefinitely.
   until #395.
 - Internal crypto only; OpenSSL, zlib, FIDO, and PKCS#11 are disabled until
   #396 selects a backend.
-- IPv4 only.  IPv6 and DNS resolution follow #388.
+- IPv4 only.  The resolver handles numeric hosts and `/etc/hosts`; full DNS
+  (A/AAAA, search domains, `/etc/resolv.conf`) remains #388.
 - No `scp`, `sftp`, `ssh-agent`, agent forwarding, port forwarding, or X11
   forwarding in this milestone.
 - The test configuration and host key are throwaway artifacts.  Production

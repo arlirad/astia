@@ -15,7 +15,8 @@ for script in \
     "$root/toolchain/build-openssh.sh" \
     "$root/toolchain/package-openssh-initrd.sh" \
     "$root/toolchain/openssh/check-prerequisites.sh" \
-    "$root/toolchain/openssh/run-qemu.sh"; do
+    "$root/toolchain/openssh/run-qemu.sh" \
+    "$root/toolchain/openssh/run-qemu-lan.sh"; do
     test -f "$script" || fail "missing script: $script"
     sh -n "$script" || fail "syntax error: $script"
 done
@@ -35,6 +36,18 @@ grep -q 'sshd-session' "$build_script" ||
     fail "build script does not build the sshd-session helper"
 grep -q 'check-prerequisites.sh' "$build_script" ||
     fail "build script does not run the prerequisite gate"
+grep -q 'OPENSSH_TARGETS' "$build_script" ||
+    fail "build script does not expose the target list"
+grep -q 'prerequisite_mode=sshd' "$build_script" ||
+    fail "build script does not raise the gate for server targets"
+grep -q 'package-openssh-initrd.sh' "$root/toolchain/openssh/run-qemu-lan.sh" ||
+    fail "LAN runner does not package an initrd"
+grep -q 'OPENSSH_MODULES' "$root/toolchain/package-openssh-initrd.sh" ||
+    fail "packaging cannot install kernel modules"
+grep -q 'OPENSSH_TEST_TARGET' "$root/toolchain/package-openssh-initrd.sh" ||
+    fail "packaging cannot record the client target"
+test -f "$root/toolchain/openssh/openssh-ssh-init.c" ||
+    fail "missing the client test init"
 
 config=$root/toolchain/openssh/sshd_config
 for directive in \
@@ -74,6 +87,18 @@ for missing in netinet/in.h syslog.h chroot setresuid; do
     grep -q "$missing" "$tmp/prerequisites.out" ||
         fail "prerequisite output does not name $missing"
 done
+
+set +e
+ASTIA_SYSROOT="$empty_sysroot" \
+    "$root/toolchain/openssh/check-prerequisites.sh" "$empty_sysroot" client \
+    >"$tmp/client-prerequisites.out" 2>&1
+client_status=$?
+set -e
+[ "$client_status" -eq 3 ] ||
+    fail "client prerequisite gate did not fail with status 3 (got $client_status)"
+if grep -q 'net/if.h' "$tmp/client-prerequisites.out"; then
+    fail "client prerequisite gate requires the sshd interface header"
+fi
 
 base_stage=$tmp/base
 mkdir -p "$base_stage/etc" "$base_stage/bin" "$base_stage/sbin"

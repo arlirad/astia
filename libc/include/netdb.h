@@ -25,6 +25,16 @@ struct hostent {
 
 extern int h_errno;
 
+struct servent {
+    char*  s_name;
+    char** s_aliases;
+    int    s_port;
+    char*  s_proto;
+};
+
+struct servent* getservbyname(const char* name, const char* protocol);
+struct servent* getservbyport(int port, const char* protocol);
+
 struct addrinfo {
     int              ai_flags;
     int              ai_family;

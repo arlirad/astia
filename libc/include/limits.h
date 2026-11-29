@@ -9,6 +9,7 @@
 #define LONG_MAX 0x7fffffffffffffffL
 #define LONG_MIN (-LONG_MAX - 1L)
 #define ULONG_MAX 0xffffffffffffffffUL
+#define SSIZE_MAX 0x7fffffffffffffffL
 #define LLONG_MAX 0x7fffffffffffffffLL
 #define LLONG_MIN (-LLONG_MAX - 1LL)
 #define ULLONG_MAX 0xffffffffffffffffULL
