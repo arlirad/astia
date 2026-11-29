@@ -5,6 +5,7 @@
 _Static_assert(IOV_MAX == ASTIA_IOV_MAX, "IOV_MAX must mirror the kernel ABI cap");
 
 #include "internal/aio_cq.h"
+#include "internal/aio_ring_port.h"
 #include "internal/file_port.h"
 #include "internal/process_port.h"
 #include "internal/socket_wire.h"
@@ -118,7 +119,7 @@ static long ring_ensure(void) {
     if (g_ring == NULL) {
         astia_rings* r = NULL;
 
-        long rc = astia_io_setup(RING_ENTRIES, 0, &r);
+        long rc = FIO_RING_SETUP(RING_ENTRIES, &r);
         if (rc < 0)
             return rc;
 
@@ -560,12 +561,31 @@ long __astia_fio_read(int fd, uint64_t off, void* buf, size_t n) {
     return transact(OP_READ, fd, off, buf, (uint32_t) n, 0, 0);
 }
 
-long __astia_fio_read_batch(struct astia_fio_batch_read* requests, size_t count) {
-    struct fio_cq_state* state = cq_state();
-    astia_rings*         r;
+static void batch_unpublish(astia_rings* r, size_t entries) {
+    astia_sq_ring* sq   = astia_rings_sq(r);
+    uint32_t       tail = __atomic_load_n(&sq->tail, __ATOMIC_RELAXED);
 
-    size_t submitted = 0;
+    __atomic_store_n(&sq->tail, tail - (uint32_t) entries, __ATOMIC_RELEASE);
+}
+
+long __astia_fio_read_batch(struct astia_fio_batch_read* requests, size_t count) {
+    struct fio_cq_state* state;
+    astia_rings*         r;
+    astia_sq_ring*       sq;
+
+    unsigned char outstanding[RING_ENTRIES];
+
+    uint64_t first;
+    uint32_t head;
+    uint32_t tail;
+    uint32_t queued;
+    uint32_t free_slots;
+
+    size_t submitted;
+    size_t accepted;
     size_t completed = 0;
+
+    long rc;
 
     if (count == 0)
         return 0;
@@ -579,87 +599,147 @@ long __astia_fio_read_batch(struct astia_fio_batch_read* requests, size_t count)
     for (size_t i = 0; i < count; ++i) {
         if (requests[i].length > UINT32_MAX)
             return -EINVAL;
+
+        requests[i].result = -EAGAIN;
     }
 
-    if (ring_ensure() < 0)
-        return -EIO;
-
-    r = g_ring;
+    rc = ring_ensure();
+    if (rc < 0)
+        return rc;
 
     if (g_inflight != 0) {
-        long rc = settle();
+        rc = settle();
         if (rc < 0)
             return rc;
     }
 
-    while (submitted < count) {
+    state = cq_state();
+    r     = g_ring;
+    sq    = astia_rings_sq(r);
+
+    tail = __atomic_load_n(&sq->tail, __ATOMIC_RELAXED);
+    head = __atomic_load_n(&sq->head, __ATOMIC_ACQUIRE);
+
+    if (tail - head > sq->entries)
+        return -EINVAL;
+
+    queued     = tail - head;
+    free_slots = sq->entries - queued;
+
+    if (free_slots == 0)
+        return -EAGAIN;
+
+    submitted = count < free_slots ? count : free_slots;
+    first     = g_tag + 1;
+
+    for (size_t i = 0; i < submitted; ++i) {
         astia_sqe* s = astia_sqe_slot(r);
-        if (s == NULL)
-            return -EBUSY;
+        if (s == NULL) {
+            submitted = i;
+
+            break;
+        }
 
         memset(s, 0, sizeof *s);
 
-        s->op                      = OP_READ;
-        s->fd                      = requests[submitted].fd;
-        s->offset                  = requests[submitted].offset;
-        s->address                 = (uint64_t) (uintptr_t) requests[submitted].buffer;
-        s->length                  = (uint32_t) requests[submitted].length;
-        s->user_data               = ++g_tag;
-        requests[submitted].result = -EAGAIN;
+        s->op        = OP_READ;
+        s->fd        = requests[i].fd;
+        s->offset    = requests[i].offset;
+        s->address   = (uint64_t) (uintptr_t) requests[i].buffer;
+        s->length    = (uint32_t) requests[i].length;
+        s->user_data = ++g_tag;
 
-        ++submitted;
         astia_sq_publish(r, 1);
     }
 
-    long rc = astia_io_submit(r, (uint32_t) count);
-    if (rc < 0)
-        return rc;
+    if (submitted == 0)
+        return -EAGAIN;
 
-    while (completed < count) {
+    rc = FIO_RING_SUBMIT(r, queued + (uint32_t) submitted);
+    if (rc < 0) {
+        batch_unpublish(r, submitted);
+
+        return rc;
+    }
+
+    if ((uint32_t) rc <= queued) {
+        batch_unpublish(r, submitted);
+
+        return -EAGAIN;
+    }
+
+    accepted = (size_t) rc - queued;
+    if (accepted > submitted)
+        accepted = submitted;
+
+    if (accepted < submitted)
+        batch_unpublish(r, submitted - accepted);
+
+    memset(outstanding, 1, accepted);
+
+    while (completed < accepted) {
         astia_cqe* c;
         uint64_t   tag;
-        uint64_t   first = g_tag - count + 1;
+
+        long   result;
+        size_t index = 0;
+        int    ours  = 0;
 
         fio_cq_lock(state);
+
+        for (size_t i = 0; i < accepted; ++i) {
+            if (!outstanding[i] || !fio_deferred_take(state, r, first + i, &result))
+                continue;
+
+            requests[i].result = result;
+            outstanding[i]     = 0;
+
+            ++completed;
+        }
+
+        if (completed == accepted) {
+            fio_cq_unlock(state);
+
+            break;
+        }
 
         c = astia_cq_peek(r);
         if (c == NULL) {
             fio_cq_unlock(state);
 
-            rc = astia_io_submit(r, 0);
+            rc = FIO_RING_SUBMIT(r, 0);
             if (rc < 0)
                 return rc;
 
-            (void) astia_yield();
+            (void) FIO_RING_YIELD();
+
             continue;
         }
 
         tag = c->user_data;
 
-        /* Tags are allocated in submission order; the batch has no other
-           producer, so map the completion by its monotonic tag. */
-        if (tag >= first && tag <= g_tag) {
-            requests[tag - first].result = c->result;
+        if (tag >= first && tag - first < accepted) {
+            index = (size_t) (tag - first);
+            ours  = outstanding[index];
+        }
+
+        if (ours) {
+            requests[index].result = c->result;
+            outstanding[index]     = 0;
+
+            ++completed;
         }
         else if (!fio_deferred_put(state, r, tag, c->result)) {
             fio_cq_unlock(state);
 
-            rc = astia_io_submit(r, 0);
-            if (rc < 0)
-                return rc;
-
-            (void) astia_yield();
-            continue;
+            return -EAGAIN;
         }
 
         astia_cq_consume(r, 1);
         fio_cq_unlock(state);
-
-        if (tag >= first && tag <= g_tag)
-            ++completed;
     }
 
-    return 0;
+    return (long) accepted;
 }
 
 /* POSIX: a write to a pipe or connected socket with no reader fails with
@@ -1339,3 +1419,43 @@ void __astia_fio_after_fork(void) {
 
     __astia_aio_after_fork();
 }
+
+#ifdef ASTIA_FIO_RING_TEST
+
+size_t __astia_fio_test_deferred_count(void) {
+    struct fio_cq_state* state = &g_cq_state;
+
+    size_t count;
+
+    fio_cq_lock(state);
+
+    count = state->count;
+
+    fio_cq_unlock(state);
+
+    return count;
+}
+
+int __astia_fio_test_deferred_take(astia_rings* ring, uint64_t tag, long* result) {
+    struct fio_cq_state* state = &g_cq_state;
+
+    int taken;
+
+    fio_cq_lock(state);
+
+    taken = fio_deferred_take(state, ring, tag, result);
+
+    fio_cq_unlock(state);
+
+    return taken;
+}
+
+void __astia_fio_test_deferred_reset(void) {
+    fio_cq_lock(&g_cq_state);
+
+    g_cq_state.count = 0;
+
+    fio_cq_unlock(&g_cq_state);
+}
+
+#endif
