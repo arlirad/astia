@@ -3,15 +3,13 @@ import { DOC_PAGES } from '../content';
 import { DocsBrowser } from './docs-browser';
 import { DocsMarkdownRenderer } from './docs-markdown';
 import type { DocPage } from './docs.model';
+import { CANONICAL_SYSCALL_IDS } from './docs.manifest';
 import {
   DEFAULT_DOCS_REPOSITORY_CONFIG,
   GitHubDocsSource,
 } from './docs.repository';
 
 const SYSCALL_PAGES = DOC_PAGES.filter((page) => page.group === 'Syscall (2)');
-const CANONICAL_SYSCALL_IDS = [
-  ...Array.from({ length: 81 }, (_, index) => index),
-];
 
 describe('Runtime section-2 syscall docs', () => {
   beforeEach(async () => {
@@ -61,7 +59,7 @@ describe('Runtime section-2 syscall docs', () => {
     return { page, element, headings };
   }
 
-  it('contains all 81 canonical syscall pages with stable IDs and slugs', () => {
+  it(`contains all ${CANONICAL_SYSCALL_IDS.length} canonical syscall pages with stable IDs and slugs`, () => {
     expect(SYSCALL_PAGES.length).toBe(CANONICAL_SYSCALL_IDS.length);
     expect(
       SYSCALL_PAGES.map((page) => page.syscallId).sort((a, b) => (a ?? 0) - (b ?? 0)),
@@ -144,11 +142,13 @@ describe('Runtime section-2 syscall docs', () => {
     const shared = Object.fromEntries([...counts].filter(([, count]) => count > 1));
 
     expect(shared).toEqual({
-      'kernel/include/astia/api/syscalls.h': 27,
-      'kernel/src/proc/process.hpp': 8,
+      'kernel/include/astia/api/syscalls.h': 28,
+      'kernel/src/proc/process.hpp': 10,
       'kernel/src/proc/proc.cpp': 2,
     });
-    expect(new Set(SYSCALL_PAGES.map((page) => page.sourcePath)).size).toBe(81);
+    expect(new Set(SYSCALL_PAGES.map((page) => page.sourcePath)).size).toBe(
+      CANONICAL_SYSCALL_IDS.length,
+    );
     expect(
       new Set(SYSCALL_PAGES.map((page) => page.implementationPath)).size,
     ).toBe(47);
@@ -163,14 +163,14 @@ describe('Runtime section-2 syscall docs', () => {
     );
   });
 
-  it('assigns exact taxonomy and physical paths for all 81 syscall pages', () => {
+  it(`assigns exact taxonomy and physical paths for all ${CANONICAL_SYSCALL_IDS.length} syscall pages`, () => {
     const expected: Record<string, number[]> = {
       'fs/fs': [0, 1, 2, 3, 46, 47],
       'abi/abi': [6, 7, 32, 33, 34, 35, 48, 49, 50, 51, 54, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 80],
       'proc/core': [10, 11, 20, 26, 27, 28, 52, 53, 55, 77, 79],
       'proc/ipc': [12],
       'proc/memory': [4, 5],
-      'proc/process': [8, 13, 14, 15, 24, 30, 31, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 70, 78],
+      'proc/process': [8, 13, 14, 15, 24, 30, 31, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 70, 78, 81, 82, 83],
       'proc/signal': [21, 22, 25, 29],
       'proc/thread': [9, 16, 17, 18, 19, 23],
       'dl/dl': [71, 72],
@@ -182,12 +182,14 @@ describe('Runtime section-2 syscall docs', () => {
       actual.set(key, [...(actual.get(key) ?? []), page.syscallId!]);
     }
     expect(Object.fromEntries(actual)).toEqual(expected);
-    expect(SYSCALL_PAGES.filter((page) => page.subsystem === 'proc').length).toBe(43);
+    expect(SYSCALL_PAGES.filter((page) => page.subsystem === 'proc').length).toBe(46);
     expect(SYSCALL_PAGES.filter((page) => page.subsystem === 'fs').length).toBe(6);
     expect(SYSCALL_PAGES.filter((page) => page.subsystem === 'abi').length).toBe(26);
     expect(SYSCALL_PAGES.filter((page) => page.subsystem === 'dl').length).toBe(2);
     expect(SYSCALL_PAGES.filter((page) => page.subsystem === 'mod').length).toBe(4);
-    expect(new Set(SYSCALL_PAGES.map((page) => page.sourcePath)).size).toBe(81);
+    expect(new Set(SYSCALL_PAGES.map((page) => page.sourcePath)).size).toBe(
+      CANONICAL_SYSCALL_IDS.length,
+    );
     expect(SYSCALL_PAGES.some((page) => /^docs\/2\/[^/]+\.md$/.test(page.sourcePath))).toBeFalse();
     for (const page of SYSCALL_PAGES) {
       expect(page.sourcePath).toBe(

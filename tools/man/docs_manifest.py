@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 from typing import Any
 
-CANONICAL_SYSCALL_IDS = tuple(range(84))
 SECTION1_NAMES = (
     "basename",
     "cat",
@@ -334,9 +333,14 @@ def canonical_syscalls(abi_header: Path) -> list[tuple[int, str]]:
         if match:
             entries.append((int(match.group(2)), match.group(1).lower()))
     entries.sort()
+    expected_ids = list(range(len(entries)))
+    actual_ids = [value for value, _ in entries]
+    missing = sorted(set(expected_ids) - set(actual_ids))
+    extra = sorted(set(actual_ids) - set(expected_ids))
     _require(
-        [value for value, _ in entries] == list(CANONICAL_SYSCALL_IDS),
-        f"{abi_header}: expected canonical syscall IDs 0..83, found {entries}",
+        actual_ids == expected_ids,
+        f"{abi_header}: expected contiguous syscall IDs 0..{len(entries) - 1}, "
+        f"missing {missing}, extra {extra}",
     )
     _require(
         len({name for _, name in entries}) == len(entries),
@@ -427,9 +431,12 @@ def _load_section2(repo_root: Path, docs_root: Path, manifest: dict[str, Any], a
     _require(isinstance(section, dict), "manifest.section2 must be an object")
     pages = section.get("pages")
     _require(isinstance(pages, list), "manifest.section2.pages must be a list")
-    _require(len(pages) == len(CANONICAL_SYSCALL_IDS), "manifest must contain exactly 84 syscall pages")
 
     canonical = canonical_syscalls(abi_header)
+    _require(
+        len(pages) == len(canonical),
+        f"manifest must contain exactly {len(canonical)} syscall pages, found {len(pages)}",
+    )
     expected_names = {syscall_id: name for syscall_id, name in canonical}
     handlers = canonical_handlers(repo_root)
     records: list[dict[str, Any]] = []
@@ -534,8 +541,8 @@ def _load_section2(repo_root: Path, docs_root: Path, manifest: dict[str, Any], a
     )
     records.sort(key=lambda record: record["id"])
     _require(
-        [record["id"] for record in records] == list(CANONICAL_SYSCALL_IDS),
-        "section2 pages must be ordered 0..83",
+        [record["id"] for record in records] == [syscall_id for syscall_id, _ in canonical],
+        "section2 pages must follow the canonical ABI order",
     )
     return tuple(records)
 
