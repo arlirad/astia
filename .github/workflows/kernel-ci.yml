@@ -44,6 +44,9 @@ jobs:
       - name: Check scalar type naming
         run: tools/check_scalar_names.sh
 
+      - name: Test the string naming checker
+        run: tools/test_check_string_naming.sh
+
       - name: Derive and validate release version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
