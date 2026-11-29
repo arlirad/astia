@@ -74,7 +74,7 @@ def custom_command_sources(root: pathlib.Path) -> set[tuple[str, str]]:
         except ValueError:
             continue
         for block in CUSTOM_COMMAND_PATTERN.findall(text):
-            for match in re.finditer(r"[\w.+-]+\.(?:c|cc|cpp)", block):
+            for match in re.finditer(r"[\w.+-]+\.(?:cpp|cc|c)", block):
                 sources.add((directory, match.group(0)))
     _CUSTOM_COMMAND_CACHE[key] = sources
     return sources

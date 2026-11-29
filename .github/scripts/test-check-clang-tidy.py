@@ -307,13 +307,22 @@ def test_custom_command_source_is_skipped():
         "        COMMAND ${CMAKE_C_COMPILER} -c "
         "${CMAKE_CURRENT_SOURCE_DIR}/power_fixture.c\n"
         "        COMMAND ${CMAKE_C_COMPILER} -o ${_fix_dir}/power_fixture "
-        "${_fix_dir}/power_fixture.o)\n",
+        "${_fix_dir}/power_fixture.o)\n"
+        "add_custom_command(\n"
+        "        OUTPUT ${_fix_dir}/uki_fixture\n"
+        "        COMMAND ${CMAKE_C_COMPILER} -c "
+        "${CMAKE_CURRENT_SOURCE_DIR}/uki_fixture.cpp\n"
+        "        COMMAND ${CMAKE_C_COMPILER} -o ${_fix_dir}/uki_fixture "
+        "${_fix_dir}/uki_fixture.o)\n",
         encoding="utf-8",
     )
     src = tests / "power_fixture.c"
+    cpp = tests / "uki_fixture.cpp"
     src.write_text("int x;\n", encoding="utf-8")
+    cpp.write_text("int x;\n", encoding="utf-8")
     base = commit(repo, "base")
     src.write_text("int x;\nint y;\n", encoding="utf-8")
+    cpp.write_text("int x;\nint y;\n", encoding="utf-8")
     head = commit(repo, "change")
     result = check(repo, database(repo, []), base, head, fake_tidy(repo))
     assert result.returncode == 0 and "custom-command source" in result.stdout, (
@@ -580,6 +589,7 @@ def main():
     test_special_paths_and_hunk_content()
     test_mixed_header_source_fails_on_header()
     test_missing_compile_entry_fails()
+    test_custom_command_source_is_skipped()
     test_relative_compile_database_directory()
     test_type_change_analyzed_and_deletion_only_skipped()
     test_rename_only_fails_closed_and_modified_rename_analyzed()
