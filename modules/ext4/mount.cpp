@@ -160,7 +160,6 @@ namespace astia::ext4 {
                 return -EINVAL;
 
             const u32 parent = node.inline_parent();
-
             if (parent == 0)
                 return -EIO;
 
@@ -174,7 +173,6 @@ namespace astia::ext4 {
             node.init_extent_root();
 
             const long rc = directory::initialize(v, alloc, node, node.number, parent);
-
             if (rc < 0)
                 return rc;
 
@@ -189,7 +187,6 @@ namespace astia::ext4 {
 
                 const long add_rc =
                     directory::add(v, alloc, node, name, slot.inode, slot.type);
-
                 if (add_rc < 0)
                     return add_rc;
             }
@@ -1181,9 +1178,10 @@ namespace astia::ext4 {
                 const u64 size = node.size();
                 const u32 in_block =
                     size < inline_file_bytes ? static_cast<u32>(size) : inline_file_bytes;
-                u32       ea_offset = 0;
-                u32       ea_size   = 0;
-                const u8* ea_data   = nullptr;
+                u32 ea_offset = 0;
+                u32 ea_size   = 0;
+
+                const u8* ea_data = nullptr;
 
                 if (size > inline_file_bytes) {
                     if (!node.inline_system_data(ea_offset, ea_size) ||
@@ -1257,7 +1255,6 @@ namespace astia::ext4 {
 
         if (node.is_inline()) {
             const long rc = deinline(node);
-
             if (rc < 0) {
                 (void) reload_inode(node);
 
@@ -1656,7 +1653,6 @@ namespace astia::ext4 {
             }
 
             const long rc = deinline(node);
-
             if (rc < 0) {
                 (void) reload_inode(node);
 
@@ -2231,7 +2227,6 @@ namespace astia::ext4 {
 
         if (parent.is_inline()) {
             rc = deinline(parent);
-
             if (rc < 0)
                 return finish(rc);
         }
@@ -2366,7 +2361,6 @@ namespace astia::ext4 {
 
         if (parent.is_inline()) {
             rc = deinline(parent);
-
             if (rc < 0)
                 return finish(rc);
         }
@@ -2502,14 +2496,12 @@ namespace astia::ext4 {
         // the inline view, and directory::add/remove need classic blocks.
         if (old_parent.is_inline() && !same_parent) {
             rc = deinline(old_parent);
-
             if (rc < 0)
                 return finish(rc);
         }
 
         if (new_parent.is_inline()) {
             rc = deinline(new_parent);
-
             if (rc < 0)
                 return finish(rc);
         }
@@ -2631,7 +2623,6 @@ namespace astia::ext4 {
 
         if (parent.is_inline()) {
             rc = deinline(parent);
-
             if (rc < 0)
                 return finish(rc);
         }
@@ -2680,7 +2671,6 @@ namespace astia::ext4 {
 
         if (parent.is_inline()) {
             rc = deinline(parent);
-
             if (rc < 0)
                 return finish(rc);
         }
