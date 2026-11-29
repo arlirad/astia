@@ -1,7 +1,7 @@
 import { InjectionToken, inject } from '@angular/core';
 import { Marked, type RendererObject, type Token, type Tokens } from 'marked';
 import { DOCS_SOURCE, type DocsLinkResolver } from './docs.repository';
-import { escapeAttribute, escapeHtml, slugify } from './docs-utils';
+import { HEADING_ID_PREFIX, HeadingIds, escapeAttribute, escapeHtml, slugify } from './docs-utils';
 
 const CENTERED_IMAGE_BLOCK =
   /^\s*<p[ \t]+align="center"[ \t]*>\s*<img[ \t]+([^<>]*?)\s*\/?>\s*<\/p>\s*$/i;
@@ -101,16 +101,17 @@ export class DocsMarkdownRenderer {
     const marked = new Marked({ gfm: true });
     const tokens = marked.lexer(markdown.replace(DOCUMENT_TITLE, ''));
     const offset = sectionOffset(tokens);
+    const headingIds = new HeadingIds();
     const renderer: RendererObject = {
       heading({ tokens: headingTokens, depth }) {
         const level = headingLevel(depth, offset);
         const html = this.parser.parseInline(headingTokens);
-        return `<h${level} id="doc-${slugify(html)}">${html}</h${level}>\n`;
+        return `<h${level} id="${headingIds.next(html)}">${html}</h${level}>\n`;
       },
       link({ href, title, tokens }) {
         const html = this.parser.parseInline(tokens);
         const resolved = href.startsWith('#')
-          ? `#doc-${slugify(href.slice(1))}`
+          ? `#${HEADING_ID_PREFIX}${slugify(href.slice(1))}`
           : resolver.resolveLink(href, sourcePath);
         if (!resolved) {
           return html;

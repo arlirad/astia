@@ -24,7 +24,8 @@ jobs:
       contents: read
     env:
       LLVM_VERSION: "18"
-      CLANG_TIDY_TIMEOUT: "120"
+      CLANG_TIDY_TIMEOUT: "420"
+      CLANG_TIDY_TIMEOUT_RETRY: "900"
       CLANG_TIDY_JOBS: "2"
     steps:
       - name: Check out merge/source tree
@@ -183,6 +184,7 @@ jobs:
             --clang-tidy "clang-tidy-${LLVM_VERSION}" \
             --jobs "$CLANG_TIDY_JOBS" \
             --timeout "$CLANG_TIDY_TIMEOUT" \
+            --timeout-retry "$CLANG_TIDY_TIMEOUT_RETRY" \
             2>&1 | tee build-clang-tidy/clang-tidy.log
 
       - name: Upload analysis logs
