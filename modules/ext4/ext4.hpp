@@ -7,7 +7,7 @@
 #include "ext4_space.hpp"
 
 #include <astia/core/spinlock.hpp>
-#include <astia/fs/module.hpp>
+#include <astia/fs/filesystem.hpp>
 #include <astia/fs/open_file.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/mm/shptr.hpp>

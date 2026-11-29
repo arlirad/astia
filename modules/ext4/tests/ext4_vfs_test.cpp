@@ -9,7 +9,7 @@
 #endif
 
 #include <astia/fs.hpp>
-#include <astia/fs/module.hpp>
+#include <astia/fs/filesystem.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/frame_allocator.hpp>
 #include <astia/mm/heap.hpp>

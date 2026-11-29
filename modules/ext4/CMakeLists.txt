@@ -37,7 +37,6 @@ set(ASTIA_EXT4_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/contracts.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/file.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/filesystem.hpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/module.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/mount.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/namespace.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/open_file.hpp

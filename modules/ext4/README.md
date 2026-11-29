@@ -9,8 +9,11 @@ kernel filesystem registry from `module_main.cpp`.
 ## Contract
 
 - `module_main()` calls `astia::ext4::register_filesystem()`, which registers a
-  static `fs::filesystem` instance through `fs::register_type()`. It logs
-  `ext4: ready` on success and returns `enone`.
+  static `fs::filesystem` instance through `fs::register_type()`. The module
+  registers through the public `fs::filesystem` / `fs::mount` interfaces from
+  `<astia/fs/filesystem.hpp>` (first-class VFS headers moved out of `src/fs`);
+  there is no module-specific header. It logs `ext4: ready` on success and
+  returns `enone`.
 - The filesystem factory accepts a block-device source path. `initialize()`
   opens it read-write, retrying read-only, and rejects images whose feature set
   is unsupported or whose block count exceeds the device. Images with the

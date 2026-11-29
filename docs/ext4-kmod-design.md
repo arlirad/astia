@@ -12,9 +12,11 @@ on `boot_info`, `interrupts` and `fs`, so boot modules are loaded after the
 filesystem registry is ready.
 
 `module_main()` calls `register_filesystem()`, which registers one static
-`fs::filesystem` factory through the public `astia/fs/module.hpp` contract using
-`fs::register_type()`. The factory reports the name `ext4`, constructs an
-`ext4::mount` for a source path, and owns and destroys its mounts. A
+`fs::filesystem` factory through the public `fs::filesystem` / `fs::mount`
+interfaces in `<astia/fs/filesystem.hpp>` (first-class VFS headers moved out of
+`src/fs`) using `fs::register_type()`. The factory reports the name `ext4`,
+constructs an `ext4::mount` for a source path, and owns and destroys its
+mounts. A
 `[[gnu::destructor]]` calls `unregister_filesystem()` before unload. If
 `fs::unregister_type()` fails with `-EBUSY` because a mount or an in-flight
 registry operation still references the type, the module logs the failure and
