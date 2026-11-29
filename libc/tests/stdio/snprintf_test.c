@@ -381,6 +381,47 @@ static void test_unsupported(void) {
     CHECK_FMT("1.25", 4, "%.3g", 1.25);
 }
 
+static void test_general_floats(void) {
+    double inf = double_from_bits(UINT64_C(0x7ff0000000000000));
+    double nan = double_from_bits(UINT64_C(0x7ff8000000000000));
+
+    CHECK_FMT("100000", 6, "%g", 100000.0);
+    CHECK_FMT("100", 3, "%.3g", 100.0);
+    CHECK_FMT("50", 2, "%.2g", 50.0);
+    CHECK_FMT("1200", 4, "%.4g", 1200.0);
+    CHECK_FMT("1", 1, "%g", 1.0);
+    CHECK_FMT("123456", 6, "%g", 123456.0);
+    CHECK_FMT("0.0001", 6, "%g", 0.0001);
+    CHECK_FMT("1e-05", 5, "%g", 0.00001);
+    CHECK_FMT("0.00123", 7, "%.3g", 0.00123);
+    CHECK_FMT("0.00012", 7, "%.2g", 0.000123);
+    CHECK_FMT("0.0001", 6, "%.5g", 0.0001);
+    CHECK_FMT("100000.", 7, "%#g", 100000.0);
+    CHECK_FMT("1.00000", 7, "%#g", 1.0);
+    CHECK_FMT("100.", 4, "%#.3g", 100.0);
+    CHECK_FMT("1E-05", 5, "%G", 0.00001);
+    CHECK_FMT("100000", 6, "%G", 100000.0);
+    CHECK_FMT("0", 1, "%g", 0.0);
+    CHECK_FMT("0.00000", 7, "%#g", 0.0);
+    CHECK_FMT("-100000", 7, "%g", -100000.0);
+    CHECK_FMT("-100", 4, "%.3g", -100.0);
+    CHECK_FMT("-0", 2, "%g", -0.0);
+    CHECK_FMT("-inf", 4, "%g", -inf);
+    CHECK_FMT("1e+03", 5, "%.3g", 999.9);
+    CHECK_FMT("10", 2, "%.4g", 9.9999);
+    CHECK_FMT("10", 2, "%.2g", 9.99);
+    CHECK_FMT("0.0001", 6, "%.3g", 0.000099999);
+    CHECK_FMT("1.2e+03", 7, "%.3g", 1200.0);
+    CHECK_FMT("1.235", 5, "%.4g", 1.23456);
+    CHECK_FMT("1234", 4, "%.4g", 1234.5);
+    CHECK_FMT("1e+02", 5, "%.0g", 123.0);
+    CHECK_FMT("1", 1, "%.0g", 1.2);
+    CHECK_FMT("4.94066e-324", 12, "%g", DBL_TRUE_MIN);
+    CHECK_FMT("1.79769e+308", 12, "%g", DBL_MAX);
+    CHECK_FMT("inf", 3, "%g", inf);
+    CHECK_FMT("NAN", 3, "%G", nan);
+}
+
 static void test_float_precision(void) {
     check_float_precision("%.2000f", 1.0, __LINE__);
     check_float_precision("%.2000e", 1.0, __LINE__);
@@ -524,6 +565,7 @@ int main(void) {
     test_pointers();
     test_wide_chars_and_strings();
     test_unsupported();
+    test_general_floats();
     test_float_precision();
     test_hex_floats();
     test_truncation();
