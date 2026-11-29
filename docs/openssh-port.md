@@ -49,9 +49,9 @@ bound, and the ioctl attempt is reported as skipped.
 
 AF_INET `connect` is asynchronous at the socket contract (`connect_async`), so
 the TCP adapter can await ARP resolution and the handshake instead of guessing
-a route.  The AIO read path caps one pinned request at 64 KiB and the scatter
-list holds 128 segments, which keeps large OpenSSH reads (256 KiB) well inside
-the pin budget on a CoW-fragmented stack.
+a route.  The scatter list holds 128 segments (`ASTIA_IOV_MAX`), which keeps
+large OpenSSH reads (256 KiB) inside the pin budget on a CoW-fragmented stack;
+a read is never shortened by a byte cap.
 
 The account/group parser fixes and the descriptor, signal, process, and
 permission fixes tracked separately remain part of the runtime acceptance

@@ -4,6 +4,9 @@
 #define PATH_MAX 4096
 #endif
 #define NAME_MAX 255
+/* Mirrors ASTIA_IOV_MAX in <astia/api/aio.h>: the kernel refuses a
+   readv/writev list past this many entries whole with EINVAL. */
+#define IOV_MAX 128
 #define ARG_MAX 131072
 #define OPEN_MAX 64
 #define LONG_MAX 0x7fffffffffffffffL

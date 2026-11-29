@@ -159,6 +159,7 @@ install(FILES
 set(ASTIA_LIBC_KERNEL_HEADERS
   ${CMAKE_CURRENT_SOURCE_DIR}/../kernel/include/astia/api/aio.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../kernel/include/astia/api/errno.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../kernel/include/astia/api/iovec.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../kernel/include/astia/api/netif.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../kernel/include/astia/api/netlink.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../kernel/include/astia/api/signal.h

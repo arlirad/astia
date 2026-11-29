@@ -1,5 +1,9 @@
 #include <astia/api/aio.h>
 
+#include <limits.h>
+
+_Static_assert(IOV_MAX == ASTIA_IOV_MAX, "IOV_MAX must mirror the kernel ABI cap");
+
 #include "internal/aio_cq.h"
 #include "internal/file_port.h"
 #include "internal/process_port.h"
