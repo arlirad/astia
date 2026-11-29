@@ -223,8 +223,104 @@ static void test_long_double(void) {
     CHECK_FMT("1.500000e+00", 12, "%Le", 1.5L);
     CHECK_FMT("1.50e+00", 8, "%.2Le", 1.5L);
     CHECK_FMT("1.5", 3, "%Lg", 1.5L);
-    CHECK_FMT("0x1.8p+0", 8, "%La", 1.5L);
+    CHECK_FMT("0xcp-3", 6, "%La", 1.5L); /* x87 significand form, as glibc */
     CHECK_FMT("1.500000:42", 11, "%Lf:%d", 1.5L, 42);
+}
+
+/* glibc's snprintf through its fortify entry point: a plain call would
+   reach astia's, so the comparison would be the engine against itself. */
+extern int __snprintf_chk(char* str, size_t maxlen, int flag, size_t slen,
+                          const char* format, ...);
+
+#define LONG_DOUBLE_TEXT_MAX 5200
+
+static void check_long_double_host(const char* format, long double value, size_t index) {
+    char want[LONG_DOUBLE_TEXT_MAX];
+    char got[LONG_DOUBLE_TEXT_MAX];
+    int  want_len;
+    int  got_len;
+
+    want_len = __snprintf_chk(want, sizeof want, 0, sizeof want, format, value);
+    got_len  = snprintf(got, sizeof got, format, value);
+
+    if (got_len < 0 || got_len != want_len || strcmp(got, want) != 0) {
+        printf("FAIL snprintf_test: long double case %zu %s gave %d \"%s\", "
+               "glibc gives %d \"%s\"\n",
+               index, format, got_len, got, want_len, want);
+        fails++;
+    }
+}
+
+static void test_long_double_host_parity(void) {
+    static const struct {
+        const char* format;
+        long double value;
+    } cases[] = {
+        /* finite values outside double's range: the old narrowing printed
+           inf for all of these */
+        {"%Lf", 1e400L},
+        {"%.0Lf", 1e400L},
+        {"%.20Lf", 1e400L},
+        {"%Lf", -1e400L},
+        {"%Le", 1e400L},
+        {"%LE", 1e400L},
+        {"%.20Le", 1e400L},
+        {"%Lg", 1e400L},
+        {"% Lg", 1e400L},
+        {"%Lf", 1e-400L},
+        {"%.20Lf", 1e-400L},
+        {"%Le", 1e-400L},
+        {"%Lg", 1e-400L},
+        {"%Lf", LDBL_MAX},
+        {"%Le", LDBL_MAX},
+        {"%.21Le", LDBL_MAX},
+        {"%Lg", LDBL_MAX},
+        {"%Lf", LDBL_MIN},
+        {"%Le", LDBL_MIN},
+        {"%Lg", LDBL_MIN},
+        {"%Lf", LDBL_TRUE_MIN},
+        {"%Le", LDBL_TRUE_MIN},
+        {"%Lg", LDBL_TRUE_MIN},
+        {"%.21Le", LDBL_TRUE_MIN},
+        /* precision past double's 17 digits */
+        {"%.18Le", 1.234567890123456789L},
+        {"%.21Le", 1.234567890123456789L},
+        {"%.25Le", 1.234567890123456789012345L},
+        {"%.25Lg", 1.234567890123456789012345L},
+        {"%.25Lf", 1.234567890123456789012345L},
+        {"%.30Lf", 1.234567890123456789012345L},
+        {"%.25Lf", 1.0L / 3.0L},
+        {"%.25Lf", -2.0L / 3.0L},
+        {"%.21Lg", 0.1L},
+        /* hexadecimal: the extended significand, not a double's */
+        {"%La", 1e400L},
+        {"%LA", 1e400L},
+        {"%La", -1e400L},
+        {"%La", LDBL_MAX},
+        {"%.0La", LDBL_MAX},
+        {"%La", LDBL_MIN},
+        {"%La", LDBL_TRUE_MIN},
+        {"%.0La", LDBL_TRUE_MIN},
+        {"%.16La", 0.1L},
+        {"%.20La", 1.5L},
+        {"%.0La", 1.5L},
+        {"%#La", 1.5L},
+        {"%+020La", 1.5L},
+        {"%La", 0.0L},
+        {"%La", -0.0L},
+        /* values a double also holds, to pin the shared paths */
+        {"%Lf", 1.5L},
+        {"%-14Le", 1.5L},
+        {"%.9Lg", 1.5L},
+        {"%.17Lg", 0.1L},
+        {"%La", 0.1L},
+    };
+
+    size_t i;
+
+    for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        check_long_double_host(cases[i].format, cases[i].value, i);
+    }
 }
 
 static void test_radices(void) {
@@ -765,6 +861,7 @@ int main(void) {
     test_ints();
     test_length_modifiers();
     test_long_double();
+    test_long_double_host_parity();
     test_radices();
     test_width_and_flags();
     test_zero_precision();

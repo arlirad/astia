@@ -24,10 +24,8 @@
  *
  * Floating output is implemented locally for the decimal and hexadecimal
  * forms (%f/%e/%g/%a and their uppercase variants), including finite
- * values, infinities, NaNs, signs, width and precision.  The L modifier is
- * parsed and consumes a long double at its proper width, then narrows it to
- * double for formatting: this engine is a double formatter, so precision
- * beyond double is not rendered, but the varargs cursor stays synchronized.
+ * values, infinities, NaNs, signs, width and precision.  The L modifier
+ * formats the long double itself, at its own precision and range.
  */
 
 struct sink {
@@ -36,10 +34,6 @@ struct sink {
     size_t len;
 };
 
-#define FLOAT_BODY_LIMIT 1000
-#define FLOAT_BODY_SIZE 1002
-#define FLOAT_EXP_RESERVE 7
-#define FLOAT_HEX_EXP_RESERVE 10
 #define WIDE_CHAR_BUF_SIZE 8
 
 static void sink_putc(struct sink* s, char c) {
@@ -218,12 +212,49 @@ static void emit_reversed(struct sink* s, const char* tmp, size_t n) {
     }
 }
 
-static int float_negative(double value) {
-    uint64_t bits;
+/*
+ * Floating output is exact: the magnitude is split into a 64-bit
+ * significand and a power of two, and the decimal expansion of that
+ * fraction is generated with small integer bignums — base 1e9 for the
+ * integer part, base 2^32 for the fraction.  The L modifier formats the
+ * long double itself: its own 64-bit significand (19 significant digits)
+ * and its full 1e-4951..1e4932 range, with no narrowing step.  %a/%A read
+ * the significand directly, so a long double prints the x87 4-bit-aligned
+ * form (0xcp-3 for 1.5L), matching glibc.
+ */
 
-    memcpy(&bits, &value, sizeof bits);
+#define FLOAT_BODY_LIMIT 1000
+#define FLOAT_BODY_SLACK 8
+#define FLOAT_LDBL_BODY_LIMIT 5100
+#define FLOAT_BODY_SIZE (FLOAT_LDBL_BODY_LIMIT + FLOAT_BODY_SLACK)
+#define FLOAT_EXP_RESERVE 7
+#define FLOAT_HEX_EXP_RESERVE 10
+#define FLOAT_DEC_BASE 1000000000U
+#define FLOAT_HEX_NIBBLES ((LDBL_MANT_DIG - 4) / 4)
 
-    return (bits >> 63) != 0;
+/* Decimal limbs for the integer part: every digit a long double can reach
+   (LDBL_MAX has 4933 of them) fits, with slack for the carry limb. */
+#define FLOAT_DEC_LIMBS ((FLOAT_LDBL_BODY_LIMIT / 9) + 4)
+
+/* Binary words for the fraction: a long double's smallest subnormal sits
+   LDBL_MANT_DIG bits below the minimum exponent, plus a word of slack. */
+#define FLOAT_FRACTION_BITS (-(LDBL_MIN_EXP - LDBL_MANT_DIG) + LDBL_MANT_DIG + 32)
+#define FLOAT_FRACTION_WORDS ((FLOAT_FRACTION_BITS + 31) / 32)
+
+struct float_number {
+    size_t length;
+    int    exponent;
+    int    sticky;
+};
+
+static int float_negative(long double value) {
+    if (value < 0.0L)
+        return 1;
+
+    if (value > 0.0L)
+        return 0;
+
+    return __builtin_signbit(value) != 0;
 }
 
 enum float_class {
@@ -232,119 +263,455 @@ enum float_class {
     FLOAT_NAN,
 };
 
-static enum float_class float_classify(double value) {
-    uint64_t bits;
-    uint64_t exponent;
-    uint64_t fraction;
+static enum float_class float_classify(long double value) {
+    if (value != value)
+        return FLOAT_NAN;
 
-    memcpy(&bits, &value, sizeof bits);
+    if (value > LDBL_MAX || value < -LDBL_MAX)
+        return FLOAT_INFINITE;
 
-    exponent = (bits >> 52) & UINT64_C(0x7ff);
-
-    if (exponent != UINT64_C(0x7ff))
-        return FLOAT_FINITE;
-
-    fraction = bits & UINT64_C(0xfffffffffffff);
-
-    return fraction == 0 ? FLOAT_INFINITE : FLOAT_NAN;
+    return FLOAT_FINITE;
 }
 
-static void float_append(char* out, size_t* n, char c) {
-    if (*n < FLOAT_BODY_LIMIT)
+static void float_append(char* out, size_t* n, size_t limit, char c) {
+    if (*n < limit)
         out[(*n)++] = c;
 }
 
-static void float_round(char* digits, size_t n, int round_up) {
-    size_t i = n;
+/* value = sig * 2^(exponent - 63) with sig in [2^63, 2^64).  Scaling by
+   powers of two is exact, so the split loses nothing. */
+static void float_split(long double magnitude, uint64_t* sig, int* exponent) {
+    long double work = magnitude;
+    int         e    = 0;
 
-    if (!round_up)
+    while (work >= 0x1p64L) {
+        work *= 0x1p-64L;
+        e += 64;
+    }
+
+    while (work < 0x1p-64L) {
+        work *= 0x1p64L;
+        e -= 64;
+    }
+
+    while (work >= 2.0L) {
+        work *= 0.5L;
+
+        e++;
+    }
+
+    while (work < 1.0L) {
+        work *= 2.0L;
+
+        e--;
+    }
+
+    *sig      = (uint64_t) (work * 0x1p63L);
+    *exponent = e;
+}
+
+static size_t decimal_mul_add(uint32_t* limb, size_t count, unsigned factor) {
+    uint64_t carry = 0;
+
+    size_t i;
+
+    for (i = 0; i < count; i++) {
+        uint64_t part = (uint64_t) limb[i] * factor + carry;
+
+        limb[i] = (uint32_t) (part % FLOAT_DEC_BASE);
+        carry   = part / FLOAT_DEC_BASE;
+    }
+
+    if (carry != 0)
+        limb[count++] = (uint32_t) carry;
+
+    return count;
+}
+
+static void decimal_emit(char* out, size_t* n, size_t cap, uint64_t value,
+                         unsigned width) {
+    char     rev[20];
+    unsigned digits = 0;
+    size_t   i;
+
+    do {
+        rev[digits++] = (char) ('0' + (int) (value % 10));
+        value /= 10;
+    } while (value != 0);
+
+    for (i = digits; i < width; i++) {
+        if (*n < cap)
+            out[(*n)++] = '0';
+    }
+
+    while (digits != 0) {
+        digits--;
+
+        if (*n < cap)
+            out[(*n)++] = rev[digits];
+    }
+}
+
+/* Fraction `rest / 2^bits` as a base-2^32 fixed-point array, low word first. */
+static void fraction_load(uint32_t* word, size_t words, uint64_t rest, unsigned bits) {
+    size_t   offset = words * 32 - bits;
+    unsigned k;
+
+    for (k = 0; k < 64; k++) {
+        if (((rest >> k) & UINT64_C(1)) != 0) {
+            size_t   index = (offset + k) / 32;
+            unsigned bit   = (unsigned) ((offset + k) % 32);
+
+            if (index < words)
+                word[index] |= (uint32_t) 1U << bit;
+        }
+    }
+}
+
+static int fraction_zero(const uint32_t* word, size_t words) {
+    size_t i;
+
+    for (i = 0; i < words; i++) {
+        if (word[i] != 0)
+            return 0;
+    }
+
+    return 1;
+}
+
+static unsigned fraction_digit(uint32_t* word, size_t words) {
+    uint64_t carry = 0;
+
+    size_t i;
+
+    for (i = 0; i < words; i++) {
+        uint64_t part = (uint64_t) word[i] * 10 + carry;
+
+        word[i] = (uint32_t) part;
+        carry   = part >> 32;
+    }
+
+    return (unsigned) carry;
+}
+
+/* Exact decimal digits of a nonzero magnitude: `length` significant digits
+   in `out` (leading fraction zeros are counted, not stored) and the decimal
+   exponent of the first digit.  Sticky marks digits left unrendered. */
+static void float_expand(char* out, size_t cap, long double magnitude,
+                         struct float_number* num) {
+    union {
+        uint32_t limb[FLOAT_DEC_LIMBS];
+        uint32_t word[FLOAT_FRACTION_WORDS];
+    } work;
+
+    uint64_t sig;
+
+    int    e;
+    int    binary;
+    size_t n = 0;
+
+    float_split(magnitude, &sig, &e);
+
+    num->length = 0;
+    num->sticky = 0;
+
+    binary = e - 63;
+
+    if (binary >= 0) {
+        uint64_t rest = sig;
+
+        int    step  = binary;
+        size_t count = 0;
+        size_t top;
+
+        uint32_t lead;
+
+        unsigned width = 1;
+        size_t   i;
+
+        do {
+            work.limb[count++] = (uint32_t) (rest % FLOAT_DEC_BASE);
+            rest /= FLOAT_DEC_BASE;
+        } while (rest != 0);
+
+        while (step > 0) {
+            unsigned chunk = step > 29 ? 29U : (unsigned) step;
+
+            step -= (int) chunk;
+            count = decimal_mul_add(work.limb, count, 1U << chunk);
+        }
+
+        top  = count - 1;
+        lead = work.limb[top];
+
+        while (lead >= 10) {
+            lead /= 10;
+
+            width++;
+        }
+
+        num->exponent = (int) (9 * top + width) - 1;
+
+        for (i = top + 1; i-- > 0;) {
+            decimal_emit(out, &n, cap, work.limb[i], i == top ? width : 9);
+        }
+
+        num->length = n;
+        num->sticky = n < (size_t) num->exponent + 1;
+
         return;
+    }
 
-    while (i != 0) {
-        i--;
+    {
+        unsigned bits = (unsigned) (-binary);
 
-        if (digits[i] != '9') {
-            digits[i]++;
+        uint64_t whole = 0;
+        uint64_t rest  = sig;
+
+        size_t words = (bits + 31) / 32;
+        size_t zeros = 0;
+        int    started;
+        int    spent = 0;
+
+        if (bits < 64) {
+            whole = sig >> bits;
+            rest  = sig & ((UINT64_C(1) << bits) - 1);
+        }
+
+        started = whole != 0;
+        if (started) {
+            uint64_t v = whole;
+
+            unsigned width = 1;
+
+            while (v >= 10) {
+                v /= 10;
+
+                width++;
+            }
+
+            num->exponent = (int) width - 1;
+
+            decimal_emit(out, &n, cap, whole, width);
+        }
+
+        if (rest == 0) {
+            num->length = n;
 
             return;
         }
 
-        digits[i] = '0';
+        memset(work.word, 0, words * sizeof work.word[0]);
+        fraction_load(work.word, words, rest, bits);
+
+        while (n < cap) {
+            unsigned digit = fraction_digit(work.word, words);
+
+            spent = fraction_zero(work.word, words);
+
+            if (!started) {
+                if (digit == 0) {
+                    if (spent)
+                        break;
+
+                    zeros++;
+
+                    continue;
+                }
+
+                started       = 1;
+                num->exponent = -(int) zeros - 1;
+            }
+
+            out[n++] = (char) ('0' + (int) digit);
+
+            if (spent)
+                break;
+        }
+
+        num->length = n;
+        num->sticky = spent ? 0 : 1;
     }
 }
 
-static size_t float_exp_body(char* out, double value, size_t precision, int alternate) {
-    long double x        = (long double) value;
-    int         exponent = 0;
-    size_t      n        = 0;
-    size_t      i;
-    char        digits[FLOAT_BODY_SIZE];
-    int         next;
+static int float_tail_nonzero(const char* text, size_t length, size_t from, int sticky) {
+    size_t i;
 
-    if (precision > FLOAT_BODY_LIMIT - FLOAT_EXP_RESERVE)
-        precision = FLOAT_BODY_LIMIT - FLOAT_EXP_RESERVE;
+    for (i = from; i < length; i++) {
+        if (text[i] != '0')
+            return 1;
+    }
 
-    if (x == 0.0L) {
-        float_append(out, &n, '0');
+    return sticky;
+}
 
-        if (precision != 0 || alternate)
-            float_append(out, &n, '.');
+static int float_rounds_up(char digit, char last, int tail) {
+    return digit > '5' || (digit == '5' && (tail || ((last - '0') & 1) != 0));
+}
 
-        for (i = 0; i < precision; i++) {
-            float_append(out, &n, '0');
+static size_t float_fixed_body(char* out, size_t limit, const struct float_number* num,
+                               size_t precision, int alternate) {
+    size_t    integer = num->exponent >= 0 ? (size_t) num->exponent + 1 : 1;
+    size_t    zeros   = num->exponent < 0 ? (size_t) (-num->exponent - 1) : 0;
+    long long round_at;
+    size_t    n = 0;
+    size_t    i;
+    int       point    = precision != 0 || alternate;
+    int       round_up = 0;
+
+    if (precision + integer + 1 > limit)
+        precision = limit > integer + 1 ? limit - integer - 1 : 0;
+
+    /* significant index of the first dropped digit */
+    round_at = num->exponent >= 0 ? (long long) num->exponent + 1 + (long long) precision
+                                  : (long long) precision - (long long) zeros;
+
+    if (round_at >= 0 && (size_t) round_at < num->length)
+        round_up = float_rounds_up(
+            out[round_at], round_at != 0 ? out[round_at - 1] : '0',
+            float_tail_nonzero(out, num->length, (size_t) round_at + 1, num->sticky));
+
+    if (num->exponent >= 0) {
+        size_t available = num->length > integer ? num->length - integer : 0;
+        size_t emit      = available < precision ? available : precision;
+
+        memmove(out + integer + (point ? 1 : 0), out + integer, emit);
+
+        if (point)
+            out[integer] = '.';
+
+        n = integer + (point ? 1 : 0) + emit;
+
+        for (i = emit; i < precision; i++) {
+            out[n++] = '0';
         }
-
-        exponent = 0;
+    }
+    else if (!point) {
+        out[0] = '0';
+        n      = 1;
     }
     else {
-        while (x >= 10.0L && exponent < 400) {
-            x /= 10.0L;
+        size_t leading = zeros < precision ? zeros : precision;
+        size_t want    = precision - leading;
+        size_t emit    = want < num->length ? want : num->length;
 
-            exponent++;
+        memmove(out + leading + 2, out, emit);
+
+        out[0] = '0';
+        out[1] = '.';
+
+        for (i = 0; i < leading; i++) {
+            out[2 + i] = '0';
         }
 
-        while (x < 1.0L && exponent > -400) {
-            x *= 10.0L;
+        n = leading + 2 + emit;
 
-            exponent--;
-        }
-
-        digits[0] = (char) ('0' + (int) x);
-        x         = (x - (long double) (digits[0] - '0')) * 10.0L;
-
-        for (i = 1; i <= precision; i++) {
-            digits[i] = (char) ('0' + (int) x);
-            x         = (x - (long double) (digits[i] - '0')) * 10.0L;
-        }
-
-        next = (int) x;
-
-        float_round(digits, precision + 1, next >= 5);
-
-        if (digits[0] == '0') {
-            digits[0] = '1';
-
-            exponent++;
-        }
-
-        float_append(out, &n, digits[0]);
-
-        if (precision != 0 || alternate)
-            float_append(out, &n, '.');
-
-        for (i = 1; i <= precision; i++) {
-            float_append(out, &n, digits[i]);
+        for (i = emit; i < want; i++) {
+            out[n++] = '0';
         }
     }
 
-    float_append(out, &n, 'e');
-    float_append(out, &n, exponent < 0 ? '-' : '+');
+    if (round_up) {
+        i = n;
+
+        while (i != 0) {
+            i--;
+
+            if (out[i] == '.')
+                continue;
+
+            if (out[i] != '9') {
+                out[i]++;
+                break;
+            }
+
+            out[i] = '0';
+        }
+
+        if (i == 0 && out[0] == '0') {
+            memmove(out + 1, out, n);
+
+            out[0] = '1';
+
+            n++;
+        }
+    }
+
+    out[n] = '\0';
+
+    return n;
+}
+
+static size_t float_exp_body(char* out, size_t limit, const struct float_number* num,
+                             size_t precision, int alternate) {
+    int    exponent = num->exponent;
+    size_t n        = 0;
+    size_t i;
+    int    point    = precision != 0 || alternate;
+    int    round_up = 0;
+
+    if (precision + 1 + FLOAT_EXP_RESERVE > limit)
+        precision = limit > FLOAT_EXP_RESERVE + 1 ? limit - FLOAT_EXP_RESERVE - 1 : 0;
+
+    if (precision + 1 < num->length)
+        round_up = float_rounds_up(
+            out[precision + 1], out[precision],
+            float_tail_nonzero(out, num->length, precision + 2, num->sticky));
+
+    if (point) {
+        size_t available = num->length > 1 ? num->length - 1 : 0;
+        size_t emit      = available < precision ? available : precision;
+
+        memmove(out + 2, out + 1, emit);
+
+        out[1] = '.';
+        n      = 2 + emit;
+
+        for (i = emit; i < precision; i++) {
+            out[n++] = '0';
+        }
+    }
+    else {
+        n = 1;
+    }
+
+    if (round_up) {
+        int overflow = 1;
+
+        i = n;
+
+        while (i != 0) {
+            i--;
+
+            if (out[i] == '.')
+                continue;
+
+            if (out[i] != '9') {
+                out[i]++;
+
+                overflow = 0;
+
+                break;
+            }
+
+            out[i] = '0';
+        }
+
+        if (overflow) {
+            exponent++;
+
+            out[0] = '1';
+        }
+    }
+
+    out[n++] = 'e';
+    out[n++] = exponent < 0 ? '-' : '+';
 
     if (exponent < 0)
         exponent = -exponent;
 
     if (exponent < 10)
-        float_append(out, &n, '0');
+        out[n++] = '0';
 
     {
         char   rev[8];
@@ -356,7 +723,7 @@ static size_t float_exp_body(char* out, double value, size_t precision, int alte
         } while (exponent != 0);
 
         while (rn != 0) {
-            float_append(out, &n, rev[--rn]);
+            out[n++] = rev[--rn];
         }
     }
 
@@ -365,189 +732,28 @@ static size_t float_exp_body(char* out, double value, size_t precision, int alte
     return n;
 }
 
-static size_t float_fixed_body(char* out, double value, size_t precision, int alternate) {
-    long double x = (long double) value;
-    long double work;
-    int         exponent = 0;
-    size_t      n        = 0;
-    size_t      i;
-    size_t      integer_digits;
-    size_t      zeros = 0;
-    char        digits[FLOAT_BODY_SIZE];
-    int         next;
-    int         have_point;
-    size_t      at;
-
-    if (x == 0.0L) {
-        if (precision > FLOAT_BODY_LIMIT - 2)
-            precision = FLOAT_BODY_LIMIT - 2;
-
-        float_append(out, &n, '0');
-
-        if (precision != 0 || alternate)
-            float_append(out, &n, '.');
-
-        for (i = 0; i < precision; i++) {
-            float_append(out, &n, '0');
-        }
-
-        out[n] = '\0';
-
-        return n;
-    }
-
-    work = x;
-
-    while (work >= 10.0L && exponent < 400) {
-        work /= 10.0L;
-
-        exponent++;
-    }
-
-    while (work < 1.0L && exponent > -400) {
-        work *= 10.0L;
-
-        exponent--;
-    }
-
-    if (exponent >= 0) {
-        integer_digits = (size_t) exponent + 1;
-
-        for (i = 0; i < integer_digits; i++) {
-            digits[i] = (char) ('0' + (int) work);
-            work      = (work - (long double) (digits[i] - '0')) * 10.0L;
-        }
-    }
-    else {
-        integer_digits = 1;
-        digits[0]      = '0';
-        zeros          = (size_t) (-exponent - 1);
-    }
-
-    have_point = precision != 0 || alternate;
-
-    if (have_point)
-        digits[integer_digits] = '.';
-
-    at = integer_digits + (have_point ? 1 : 0);
-
-    if (precision > FLOAT_BODY_LIMIT - 1 - at)
-        precision = FLOAT_BODY_LIMIT - 1 - at;
-
-    if (exponent < 0) {
-        size_t written = zeros < precision ? zeros : precision;
-
-        for (i = 0; i < written; i++) {
-            digits[at + i] = '0';
-        }
-
-        if (zeros > precision) {
-            next = 0;
-        }
-        else if (zeros == precision) {
-            next = (int) work;
-        }
-        else {
-            for (i = 0; written + i < precision; i++) {
-                int digit = (int) work;
-
-                digits[at + written + i] = (char) ('0' + digit);
-                work                     = (work - (long double) digit) * 10.0L;
-            }
-
-            next = (int) work;
-        }
-    }
-    else {
-        for (i = 0; i < precision; i++) {
-            int digit = (int) work;
-
-            digits[at + i] = (char) ('0' + digit);
-            work           = (work - (long double) digit) * 10.0L;
-        }
-
-        next = (int) work;
-    }
-
-    {
-        size_t total = at + precision;
-        size_t j     = total;
-
-        if (next >= 5) {
-            while (j != 0) {
-                j--;
-
-                if (digits[j] == '.')
-                    continue;
-
-                if (digits[j] != '9') {
-                    digits[j]++;
-                    break;
-                }
-
-                digits[j] = '0';
-            }
-
-            if (j == 0 && digits[0] == '0') {
-                memmove(digits + 1, digits, total);
-
-                digits[0] = '1';
-
-                total++;
-            }
-        }
-
-        for (i = 0; i < total; i++) {
-            float_append(out, &n, digits[i]);
-        }
-    }
-
-    out[n] = '\0';
-
-    return n;
-}
-
-static size_t float_hex_body(char* out, double value, size_t precision, int precision_set,
+static size_t float_hex_emit(char* out, size_t limit, uint64_t sig, unsigned nibbles,
+                             int exponent, size_t precision, int precision_set,
                              int alternate) {
-    uint64_t bits;
-    uint64_t fraction;
-    uint64_t sig;
-
-    unsigned exponent_bits;
-    int      exponent;
-    unsigned int_digit;
-    size_t   n = 0;
+    unsigned nibble[FLOAT_HEX_NIBBLES];
+    unsigned lead;
     size_t   digits;
+    size_t   n = 0;
     size_t   i;
-    unsigned nibble[13];
 
-    memcpy(&bits, &value, sizeof bits);
-
-    fraction      = bits & UINT64_C(0xfffffffffffff);
-    exponent_bits = (unsigned) ((bits >> 52) & UINT64_C(0x7ff));
-
-    if (exponent_bits == 0) {
-        exponent  = fraction == 0 ? 0 : -1022;
-        int_digit = 0;
-    }
-    else {
-        exponent  = (int) exponent_bits - 1023;
-        int_digit = 1;
+    for (i = 0; i < nibbles; i++) {
+        nibble[i] = (unsigned) ((sig >> (4 * (nibbles - 1 - i))) & 0xfU);
     }
 
-    sig = ((uint64_t) int_digit << 52) | fraction;
-
-    for (i = 0; i < 13; i++) {
-        nibble[i] = (unsigned) ((fraction >> (48U - 4U * (unsigned) i)) & 0xfU);
-    }
+    lead = (unsigned) (sig >> (4 * nibbles));
 
     if (precision_set) {
-        if (precision > FLOAT_BODY_LIMIT - FLOAT_HEX_EXP_RESERVE)
-            precision = FLOAT_BODY_LIMIT - FLOAT_HEX_EXP_RESERVE;
+        if (precision > limit - FLOAT_HEX_EXP_RESERVE)
+            precision = limit - FLOAT_HEX_EXP_RESERVE;
 
         digits = precision;
-        if (digits < 13) {
-            unsigned drop = (unsigned) (52 - 4 * digits);
+        if (digits < nibbles) {
+            unsigned drop = (unsigned) (4 * (nibbles - digits));
 
             uint64_t kept = sig >> drop;
             uint64_t half = UINT64_C(1) << (drop - 1);
@@ -556,7 +762,7 @@ static size_t float_hex_body(char* out, double value, size_t precision, int prec
             if (rest > half || (rest == half && (kept & 1U) != 0))
                 kept++;
 
-            int_digit = (unsigned) (kept >> (4 * digits));
+            lead = (unsigned) (kept >> (4 * digits));
 
             for (i = 0; i < digits; i++) {
                 nibble[i] = (unsigned) ((kept >> (4 * (digits - 1 - i))) & 0xfU);
@@ -564,41 +770,46 @@ static size_t float_hex_body(char* out, double value, size_t precision, int prec
         }
     }
     else {
-        digits = 13;
+        digits = nibbles;
     }
 
-    float_append(out, &n, '0');
-    float_append(out, &n, 'x');
-    float_append(out, &n, "0123456789abcdef"[int_digit]);
+    if (lead >= 16) {
+        /* the carry made the significand 2^4: glibc folds it into the
+           exponent instead of printing a fifth hex digit */
+        lead = 1;
+        exponent += 4;
+    }
+
+    float_append(out, &n, limit, '0');
+    float_append(out, &n, limit, 'x');
+    float_append(out, &n, limit, "0123456789abcdef"[lead]);
 
     if (precision_set) {
         if (digits != 0 || alternate)
-            float_append(out, &n, '.');
+            float_append(out, &n, limit, '.');
 
         for (i = 0; i < digits; i++) {
-            unsigned digit = i < 13 ? nibble[i] : 0U;
-
-            float_append(out, &n, "0123456789abcdef"[digit]);
+            float_append(out, &n, limit, "0123456789abcdef"[i < nibbles ? nibble[i] : 0]);
         }
     }
     else {
-        size_t last = 13;
+        size_t last = nibbles;
 
         while (last != 0 && nibble[last - 1] == 0) {
             last--;
         }
 
         if (last != 0 || alternate) {
-            float_append(out, &n, '.');
+            float_append(out, &n, limit, '.');
 
             for (i = 0; i < last; i++) {
-                float_append(out, &n, "0123456789abcdef"[nibble[i]]);
+                float_append(out, &n, limit, "0123456789abcdef"[nibble[i]]);
             }
         }
     }
 
-    float_append(out, &n, 'p');
-    float_append(out, &n, exponent < 0 ? '-' : '+');
+    float_append(out, &n, limit, 'p');
+    float_append(out, &n, limit, exponent < 0 ? '-' : '+');
 
     if (exponent < 0)
         exponent = -exponent;
@@ -613,13 +824,64 @@ static size_t float_hex_body(char* out, double value, size_t precision, int prec
         } while (exponent != 0);
 
         while (rn != 0) {
-            float_append(out, &n, rev[--rn]);
+            float_append(out, &n, limit, rev[--rn]);
         }
     }
 
     out[n] = '\0';
 
     return n;
+}
+
+static size_t float_hex_body(char* out, size_t limit, double value, size_t precision,
+                             int precision_set, int alternate) {
+    uint64_t bits;
+    uint64_t fraction;
+
+    unsigned exponent_bits;
+    int      exponent;
+
+    uint64_t sig;
+
+    memcpy(&bits, &value, sizeof bits);
+
+    fraction      = bits & UINT64_C(0xfffffffffffff);
+    exponent_bits = (unsigned) ((bits >> 52) & UINT64_C(0x7ff));
+
+    if (exponent_bits == 0)
+        exponent = fraction == 0 ? 0 : -1022;
+    else
+        exponent = (int) exponent_bits - 1023;
+
+    sig = ((uint64_t) (exponent_bits != 0 ? 1 : 0) << 52) | fraction;
+
+    return float_hex_emit(out, limit, sig, 13, exponent, precision, precision_set,
+                          alternate);
+}
+
+static size_t float_hex_long_body(char* out, size_t limit, long double value,
+                                  size_t precision, int precision_set, int alternate) {
+    uint64_t sig = 0;
+
+    int exponent = 0;
+
+    if (value != 0.0L) {
+        int e;
+
+        float_split(value, &sig, &e);
+
+        exponent = e - 3;
+
+        if (exponent < LDBL_MIN_EXP - 4) {
+            unsigned drop = (unsigned) (LDBL_MIN_EXP - 4 - exponent);
+
+            exponent = LDBL_MIN_EXP - 4;
+            sig      = drop < 64 ? sig >> drop : 0;
+        }
+    }
+
+    return float_hex_emit(out, limit, sig, FLOAT_HEX_NIBBLES, exponent, precision,
+                          precision_set, alternate);
 }
 
 static size_t trim_general_exponent(char* out, size_t n) {
@@ -673,42 +935,52 @@ static size_t trim_general_exponent(char* out, size_t n) {
     return n;
 }
 
-static int float_general_exponent(const char* text, size_t length) {
-    int    exponent = 0;
-    int    negative = 0;
-    size_t i        = 0;
+static int float_round_carries(const char* text, const struct float_number* num,
+                               size_t keep) {
+    size_t i;
 
-    while (i < length && text[i] != 'e' && text[i] != 'E') {
-        i++;
-    }
-
-    if (i == length)
+    if (keep == 0 || keep >= num->length)
         return 0;
 
-    i++;
+    if (!float_rounds_up(text[keep], text[keep - 1],
+                         float_tail_nonzero(text, num->length, keep + 1, num->sticky)))
+        return 0;
 
-    if (i < length && (text[i] == '-' || text[i] == '+')) {
-        negative = text[i] == '-';
-
-        i++;
+    for (i = 0; i < keep; i++) {
+        if (text[i] != '9')
+            return 0;
     }
 
-    while (i < length && text[i] >= '0' && text[i] <= '9') {
-        exponent = exponent * 10 + (text[i] - '0');
-
-        i++;
-    }
-
-    return negative ? -exponent : exponent;
+    return 1;
 }
 
-static size_t float_body(char* out, double value, char spec, size_t precision,
-                         int precision_set, int alternate) {
-    size_t i;
+static size_t float_general_body(char* out, size_t limit, const struct float_number* num,
+                                 size_t precision, int alternate) {
+    size_t digits   = precision == 0 ? 1 : precision;
+    int    exponent = num->exponent + float_round_carries(out, num, digits);
     size_t n;
-    int    classify;
 
-    classify = float_classify(value);
+    if (exponent < -4 || exponent >= (int) digits) {
+        n = float_exp_body(out, limit, num, digits - 1, alternate);
+    }
+    else {
+        size_t fixed_precision =
+            (int) digits > exponent + 1 ? digits - (size_t) (exponent + 1) : 0;
+
+        n = float_fixed_body(out, limit, num, fixed_precision, alternate);
+    }
+
+    if (!alternate)
+        n = trim_general_exponent(out, n);
+
+    return n;
+}
+
+static size_t float_body(char* out, size_t limit, long double value, int wide, char spec,
+                         size_t precision, int precision_set, int alternate) {
+    struct float_number num;
+
+    enum float_class classify = float_classify(value);
 
     if (classify != FLOAT_FINITE) {
         const char* text =
@@ -718,60 +990,51 @@ static size_t float_body(char* out, double value, char spec, size_t precision,
 
         memcpy(out, text, 4);
 
-        out[3] = '\0';
-
         return 3;
+    }
+
+    if (spec == 'a' || spec == 'A') {
+        if (wide)
+            return float_hex_long_body(out, limit, value, precision, precision_set,
+                                       alternate);
+
+        return float_hex_body(out, limit, (double) value, precision, precision_set,
+                              alternate);
     }
 
     if (!precision_set)
         precision = 6;
 
-    if (spec == 'a' || spec == 'A')
-        return float_hex_body(out, value, precision, precision_set, alternate);
+    if (value == 0.0L) {
+        out[0]       = '0';
+        num.length   = 1;
+        num.exponent = 0;
+        num.sticky   = 0;
+    }
+    else {
+        size_t cap = limit + FLOAT_BODY_SLACK;
+
+        if (spec == 'e' || spec == 'E' || spec == 'g' || spec == 'G') {
+            if (precision > limit - FLOAT_EXP_RESERVE)
+                precision = limit > FLOAT_EXP_RESERVE ? limit - FLOAT_EXP_RESERVE : 0;
+
+            if (cap > precision + FLOAT_BODY_SLACK)
+                cap = precision + FLOAT_BODY_SLACK;
+        }
+        else if (precision > limit - 2) {
+            precision = limit > 2 ? limit - 2 : 0;
+        }
+
+        float_expand(out, cap, value, &num);
+    }
 
     if (spec == 'f' || spec == 'F')
-        return float_fixed_body(out, value, precision, alternate);
+        return float_fixed_body(out, limit, &num, precision, alternate);
 
-    if (spec == 'e' || spec == 'E') {
-        n = float_exp_body(out, value, precision, alternate);
+    if (spec == 'e' || spec == 'E')
+        return float_exp_body(out, limit, &num, precision, alternate);
 
-        if (spec == 'E') {
-            for (i = 0; i < n; i++) {
-                if (out[i] == 'e')
-                    out[i] = 'E';
-            }
-        }
-
-        return n;
-    }
-
-    if (precision == 0)
-        precision = 1;
-
-    {
-        char   exp_buf[FLOAT_BODY_SIZE];
-        size_t exp_len  = float_exp_body(exp_buf, value, precision - 1, alternate);
-        int    exponent = float_general_exponent(exp_buf, exp_len);
-
-        if (exponent < -4 || exponent >= (int) precision) {
-            memcpy(out, exp_buf, exp_len + 1);
-
-            n = exp_len;
-        }
-        else {
-            size_t fixed_precision = 0;
-
-            if (exponent + 1 < (int) precision)
-                fixed_precision = precision - (size_t) (exponent + 1);
-
-            n = float_fixed_body(out, value, fixed_precision, alternate);
-        }
-
-        if (!alternate)
-            n = trim_general_exponent(out, n);
-
-        return n;
-    }
+    return float_general_body(out, limit, &num, precision, alternate);
 }
 
 int vsnprintf(char* str, size_t size, const char* fmt, va_list ap) {
@@ -1194,21 +1457,26 @@ int vsnprintf(char* str, size_t size, const char* fmt, va_list ap) {
         }
         else if (spec == 'a' || spec == 'A' || spec == 'e' || spec == 'E' ||
                  spec == 'f' || spec == 'F' || spec == 'g' || spec == 'G') {
-            char   body_buf[FLOAT_BODY_SIZE];
-            double value;
-            size_t body_len;
-            size_t prefix_len;
-            size_t body_pad;
-            size_t i;
-            int    negative;
-            int    upper;
-            int    zero_pad;
-            int    pad_after_prefix;
+            char        body_buf[FLOAT_BODY_SIZE];
+            long double value;
+            size_t      limit;
+            size_t      body_len;
+            size_t      prefix_len;
+            size_t      body_pad;
+            size_t      i;
+            int         negative;
+            int         upper;
+            int         zero_pad;
+            int         pad_after_prefix;
 
-            if (len_mod == 8)
-                value = (double) va_arg(ap, long double);
-            else
+            if (len_mod == 8) {
+                value = va_arg(ap, long double);
+                limit = FLOAT_LDBL_BODY_LIMIT;
+            }
+            else {
                 value = va_arg(ap, double);
+                limit = FLOAT_BODY_LIMIT;
+            }
 
             negative = float_negative(value);
             upper    = spec == 'A' || spec == 'E' || spec == 'F' || spec == 'G';
@@ -1216,7 +1484,8 @@ int vsnprintf(char* str, size_t size, const char* fmt, va_list ap) {
             if (negative)
                 value = -value;
 
-            body_len   = float_body(body_buf, value, spec, prec, prec_set, alt);
+            body_len   = float_body(body_buf, limit, value, len_mod == 8, spec, prec,
+                                    prec_set, alt);
             prefix_len = (negative || sign != 0) ? 1 : 0;
             body_pad   = ((size_t) width > prefix_len + body_len)
                              ? (size_t) width - prefix_len - body_len
