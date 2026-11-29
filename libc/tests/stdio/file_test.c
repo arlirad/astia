@@ -10,6 +10,7 @@
  * assertions distinguish "in the buffer" from "on the device".
  */
 
+#include <sys/stat.h>  /* mkdir: the remove() directory case */
 #include <sys/types.h> /* ssize_t/off_t: ours now, `long` like the host's */
 
 #include <errno.h>
@@ -201,6 +202,74 @@ static void test_setvbuf(void) {
     CHECK(fclose(f) == 0);
     CHECK(probe(P1, buf, sizeof buf) == 20);
     CHECK(memcmp(buf, "0123456789abcdefghij", 20) == 0);
+}
+
+static void test_setbuf(void) {
+    char ubuf[BUFSIZ];
+
+    FILE* f;
+
+    /* NULL selects unbuffered mode, the same contract as setvbuf(_IONBF). */
+    f = fopen(P1, "w");
+
+    CHECK(f != NULL);
+
+    if (!f)
+        return;
+
+    setbuf(f, NULL);
+    CHECK(fwrite("raw", 1, 3, f) == 3);
+
+    {
+        unsigned char buf[8];
+
+        CHECK(probe(P1, buf, sizeof buf) == 3);
+    }
+
+    CHECK(fclose(f) == 0);
+
+    /* a caller buffer becomes the full-buffered storage. */
+    f = fopen(P1, "w");
+
+    CHECK(f != NULL);
+
+    if (!f)
+        return;
+
+    setbuf(f, ubuf);
+    CHECK(fwrite("buffered", 1, 8, f) == 8);
+
+    {
+        unsigned char buf[16];
+
+        CHECK(probe(P1, buf, sizeof buf) == 0);
+    }
+
+    CHECK(fclose(f) == 0); /* fclose flushes, never frees ubuf */
+}
+
+static void test_remove(void) {
+    FILE* f = fopen(P1, "w");
+
+    CHECK(f != NULL);
+
+    if (!f)
+        return;
+
+    CHECK(fputs("gone", f) >= 0);
+    CHECK(fclose(f) == 0);
+
+    CHECK(remove(P1) == 0);
+    CHECK(probe(P1, NULL, 0) == -1);
+
+    errno = 0;
+
+    CHECK(remove(PM) != 0);
+    CHECK(errno == ENOENT);
+
+    CHECK(mkdir("/tmp/astia_file_test_dir", 0755) == 0);
+    CHECK(remove("/tmp/astia_file_test_dir") == 0);
+    CHECK(probe("/tmp/astia_file_test_dir", NULL, 0) == -1);
 }
 
 static void test_seek_and_overwrite(void) {
@@ -1227,6 +1296,8 @@ int main(void) {
     test_roundtrip();
     test_buffering_and_flush();
     test_setvbuf();
+    test_setbuf();
+    test_remove();
     test_seek_and_overwrite();
     test_seek_end_sees_pending();
     test_fseeko_ftello();
