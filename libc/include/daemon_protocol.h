@@ -13,4 +13,8 @@
 #define DAEMON_SOCKET_FALLBACK "/tmp/daemon.sock"
 #endif
 #define DAEMON_PROTOCOL_MAX 128
-#define DAEMON_RESPONSE_MAX 512
+/* The hard upper bound on a reply, in bytes including its terminator.  A
+ * supervisor that cannot fit a reply rejects it with ERR instead of clipping;
+ * a client reads until the peer closes and fails when the next byte would
+ * exceed this bound. */
+#define DAEMON_RESPONSE_MAX 4096
