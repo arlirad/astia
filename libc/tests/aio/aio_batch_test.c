@@ -1,3 +1,8 @@
+/* The only consumer of __astia_fio_read_batch: no libc, utils, daemond or
+   kernel code calls it.  These cases are therefore the contract a future
+   caller inherits; see the note on the declaration in internal/file_port.h
+   before changing either side. */
+
 #define _POSIX_C_SOURCE 200809L
 
 #include <astia/api/aio.h>

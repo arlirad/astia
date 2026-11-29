@@ -76,7 +76,30 @@ struct astia_fio_batch_read {
 
 /* Submit as many reads as the ring has free entries for, wait for exactly
    the accepted subset, and return its size.  Requests left unsubmitted keep
-   result -EAGAIN; a ring with no free entry returns -EAGAIN without waiting. */
+   result -EAGAIN; a ring with no free entry returns -EAGAIN without waiting.
+
+   Internal entry point with no in-tree caller.  The only consumer today is
+   libc/tests/aio/aio_batch_test.c, which pins the contract below; nothing in
+   libc, utils, daemond or the kernel calls it, so it is exercised by unit
+   tests only.  It is kept because it is the substrate a buffered read path
+   (for example fread) needs, and removing it would discard a tested contract
+   that is expensive to re-derive.  A future caller must respect:
+
+   - count == 0 returns 0; count > 64 (the ring's entry count) or any
+     length > UINT32_MAX returns -EINVAL; a NULL table returns -EFAULT;
+   - every result is preset to -EAGAIN, so an unsubmitted tail is always
+     distinguishable from a completed read;
+   - the return value is the accepted subset, which can be smaller than
+     count; the caller must resubmit the -EAGAIN tail itself and must not
+     assume all requests were issued;
+   - the call waits for exactly the accepted subset, so a caller that wants
+     non-blocking behaviour must keep count within the free slots it has
+     observed, not merely below 64;
+   - -EAGAIN from the call itself means no slot could be submitted at all.
+
+   Keep this comment with the definition: if a real caller appears, this is
+   the contract it is expected to satisfy, and the batch test should be
+   extended rather than duplicated. */
 long __astia_fio_read_batch(struct astia_fio_batch_read* requests, size_t count);
 void __astia_fio_prepare_exec(void);
 void __astia_fio_prepare_fork(void);
