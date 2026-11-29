@@ -29,20 +29,27 @@ int tcsetattr(int fd, int actions, const struct termios* termios_p) {
 }
 
 int tcsendbreak(int fd, int duration) {
-    (void) fd;
-    (void) duration;
+    int request = duration != 0 ? duration : 1;
 
-    errno = ENOSYS;
+    if (fd < 0) {
+        errno = EBADF;
 
-    return -1;
+        return -1;
+    }
+
+    return ioctl(fd, TCSBRK, &request);
 }
 
 int tcdrain(int fd) {
-    (void) fd;
+    int request = 0;
 
-    errno = ENOSYS;
+    if (fd < 0) {
+        errno = EBADF;
 
-    return -1;
+        return -1;
+    }
+
+    return ioctl(fd, TCSBRK, &request);
 }
 
 int tcflush(int fd, int queue_selector) {
@@ -63,12 +70,21 @@ int tcflush(int fd, int queue_selector) {
 }
 
 int tcflow(int fd, int action) {
-    (void) fd;
-    (void) action;
+    int request = action;
 
-    errno = ENOSYS;
+    if (fd < 0) {
+        errno = EBADF;
 
-    return -1;
+        return -1;
+    }
+
+    if (action != TCOOFF && action != TCOON && action != TCIOFF && action != TCION) {
+        errno = EINVAL;
+
+        return -1;
+    }
+
+    return ioctl(fd, TCXONC, &request);
 }
 
 speed_t cfgetispeed(const struct termios* termios_p) {
