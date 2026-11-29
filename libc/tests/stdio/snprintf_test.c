@@ -172,6 +172,61 @@ static void test_ints(void) {
     CHECK_FMT("7", 1, "%i", 7);
 }
 
+static void test_length_modifiers(void) {
+    intmax_t jm;
+
+    ptrdiff_t tn;
+
+    CHECK_FMT("42", 2, "%jd", (intmax_t) 42);
+    CHECK_FMT("-42", 3, "%jd", (intmax_t) -42);
+    CHECK_FMT("9223372036854775807", 19, "%jd", INTMAX_MAX);
+    CHECK_FMT("-9223372036854775808", 20, "%jd", INTMAX_MIN);
+    CHECK_FMT("18446744073709551615", 20, "%ju", UINTMAX_MAX);
+    CHECK_FMT("7fffffffffffffff", 16, "%jx", (uintmax_t) INTMAX_MAX);
+    CHECK_FMT("ffffffffffffffff", 16, "%jx", UINTMAX_MAX);
+    CHECK_FMT("0x2a", 4, "%#jx", (uintmax_t) 42);
+    CHECK_FMT("+42", 3, "%+jd", (intmax_t) 42);
+    CHECK_FMT("-0000042", 8, "%08jd", (intmax_t) -42);
+    CHECK_FMT("00042", 5, "%.5jd", (intmax_t) 42);
+    CHECK_FMT("     0042", 9, "%9.4jd", (intmax_t) 42);
+
+    CHECK_FMT("-7", 2, "%td", (ptrdiff_t) -7);
+    CHECK_FMT("9223372036854775807", 19, "%td", PTRDIFF_MAX);
+    CHECK_FMT("-9223372036854775808", 20, "%td", PTRDIFF_MIN);
+    CHECK_FMT("7", 1, "%tu", (size_t) 7);
+    CHECK_FMT("9223372036854775807", 19, "%tu", (size_t) PTRDIFF_MAX);
+    CHECK_FMT("2a", 2, "%tx", (size_t) 0x2a);
+    CHECK_FMT("7fffffffffffffff", 16, "%tx", (size_t) PTRDIFF_MAX);
+    CHECK_FMT("ffffffffffffffff", 16, "%tx", (size_t) -1);
+    CHECK_FMT("42   ", 5, "%-5td", (ptrdiff_t) 42);
+
+    CHECK_FMT("-123", 4, "%ld", (long) -123);
+    CHECK_FMT("44", 2, "%hhd", 300);
+
+    jm = -1;
+    tn = -1;
+
+    CHECK(snprintf(NULL, 0, "%jd%tn", (intmax_t) 42, &tn) == 2);
+    CHECK(tn == 2);
+
+    CHECK(snprintf(NULL, 0, "%jn", &jm) == 0);
+    CHECK(jm == 0);
+}
+
+static void test_long_double(void) {
+    CHECK_FMT("1.500000", 8, "%Lf", 1.5L);
+    CHECK_FMT("-1.500000", 9, "%Lf", -1.5L);
+    CHECK_FMT("1.50", 4, "%.2Lf", 1.5L);
+    CHECK_FMT("    1.500000", 12, "%12Lf", 1.5L);
+    CHECK_FMT("1.500000    ", 12, "%-12Lf", 1.5L);
+    CHECK_FMT("00001.500000", 12, "%012Lf", 1.5L);
+    CHECK_FMT("1.500000e+00", 12, "%Le", 1.5L);
+    CHECK_FMT("1.50e+00", 8, "%.2Le", 1.5L);
+    CHECK_FMT("1.5", 3, "%Lg", 1.5L);
+    CHECK_FMT("0x1.8p+0", 8, "%La", 1.5L);
+    CHECK_FMT("1.500000:42", 11, "%Lf:%d", 1.5L, 42);
+}
+
 static void test_radices(void) {
     CHECK_FMT("ff", 2, "%x", 255);
     CHECK_FMT("FF", 2, "%X", 255);
@@ -616,6 +671,8 @@ static void test_long(void) {
 
 int main(void) {
     test_ints();
+    test_length_modifiers();
+    test_long_double();
     test_radices();
     test_width_and_flags();
     test_zero_precision();

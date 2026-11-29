@@ -2,6 +2,8 @@
 #include <float.h>
 #include <limits.h>
 #include <locale.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -114,6 +116,12 @@ static void test_printf_family(void) {
     CHECK(strcmp(buf, "12.5") == 0);
     CHECK(snprintf(buf, sizeof buf, "%a", 1.5) == 8);
     CHECK(strcmp(buf, "0x1.8p+0") == 0);
+    CHECK(snprintf(buf, sizeof buf, "%jd", INTMAX_MAX) == 19);
+    CHECK(strcmp(buf, "9223372036854775807") == 0);
+    CHECK(snprintf(buf, sizeof buf, "%td", (ptrdiff_t) -1) == 2);
+    CHECK(strcmp(buf, "-1") == 0);
+    CHECK(snprintf(buf, sizeof buf, "%Lf", 1.5L) == 8);
+    CHECK(strcmp(buf, "1.500000") == 0);
     CHECK(strtod("0x1.8p+1", &end) == 3.0 && *end == '\0');
 
     value = strtod("-3.125e2x", &end);
