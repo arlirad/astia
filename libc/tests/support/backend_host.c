@@ -448,8 +448,8 @@ long __astia_fio_link(const char* old_path, const char* new_path) {
 }
 
 long __astia_fio_linkat(int olddirfd, const char* old_path, int newdirfd,
-                        const char* new_path) {
-    long rc = syscall(SYS_linkat, olddirfd, old_path, newdirfd, new_path, 0);
+                        const char* new_path, int flags) {
+    long rc = syscall(SYS_linkat, olddirfd, old_path, newdirfd, new_path, flags);
 
     return rc < 0 ? -HOST_ERRNO : 0;
 }
