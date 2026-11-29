@@ -76,12 +76,171 @@ static int duplicate_ready_sets_count(void) {
 
     ready = select(pair[0] + 1, &read_set, &write_set, NULL, &immediate);
 
-    if (ready == 2 && FD_ISSET(pair[0], &read_set) && FD_ISSET(pair[0], &write_set))
+    if (ready == 1 && FD_ISSET(pair[0], &read_set) && FD_ISSET(pair[0], &write_set))
         result = 0;
 
 out:
     close(pair[0]);
     close(pair[1]);
+
+    return result;
+}
+
+static int two_descriptors_one_in_both_sets_counts_two(void) {
+    struct timeval immediate = {0, 0};
+    fd_set         read_set, write_set;
+
+    int result = -1;
+    int dual[2], single[2];
+    int ready, max_fd;
+
+    if (socketpair(AF_UNIX, SOCK_DGRAM, 0, dual) != 0)
+        return -1;
+
+    if (socketpair(AF_UNIX, SOCK_DGRAM, 0, single) != 0) {
+        close(dual[0]);
+        close(dual[1]);
+
+        return -1;
+    }
+
+    if (send(dual[1], "x", 1, 0) != 1 || send(single[1], "x", 1, 0) != 1)
+        goto out;
+
+    FD_ZERO(&read_set);
+    FD_ZERO(&write_set);
+    FD_SET(dual[0], &read_set);
+    FD_SET(dual[0], &write_set);
+    FD_SET(single[0], &read_set);
+
+    max_fd = dual[0] > single[0] ? dual[0] : single[0];
+    ready  = select(max_fd + 1, &read_set, &write_set, NULL, &immediate);
+
+    if (ready == 2 && FD_ISSET(dual[0], &read_set) && FD_ISSET(dual[0], &write_set) &&
+        FD_ISSET(single[0], &read_set) && !FD_ISSET(single[0], &write_set))
+        result = 0;
+
+out:
+    close(dual[0]);
+    close(dual[1]);
+    close(single[0]);
+    close(single[1]);
+
+    return result;
+}
+
+static int exceptional_ready_counts_once_across_sets(void) {
+    struct timeval immediate = {0, 0};
+    fd_set         read_set, write_set, except_set;
+
+    int result = -1;
+    int pair[2];
+    int ready;
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0)
+        return -1;
+
+    if (send(pair[0], "!", 1, MSG_OOB) != 1)
+        goto out;
+
+    FD_ZERO(&read_set);
+    FD_ZERO(&write_set);
+    FD_ZERO(&except_set);
+    FD_SET(pair[1], &read_set);
+    FD_SET(pair[1], &write_set);
+    FD_SET(pair[1], &except_set);
+
+    ready = select(pair[1] + 1, &read_set, &write_set, &except_set, &immediate);
+
+    if (ready == 1 && FD_ISSET(pair[1], &write_set) && FD_ISSET(pair[1], &except_set))
+        result = 0;
+
+out:
+    close(pair[0]);
+    close(pair[1]);
+
+    return result;
+}
+
+static int zero_timeout_counts_ready_descriptors(void) {
+    struct timeval immediate = {0, 0};
+    fd_set         read_set;
+
+    int result = -1;
+    int ready_pipe[2], idle_pipe[2];
+    int ready, max_fd;
+
+    if (pipe(ready_pipe) != 0)
+        return -1;
+
+    if (pipe(idle_pipe) != 0) {
+        close(ready_pipe[0]);
+        close(ready_pipe[1]);
+
+        return -1;
+    }
+
+    if (write(ready_pipe[1], "x", 1) != 1)
+        goto out;
+
+    FD_ZERO(&read_set);
+    FD_SET(ready_pipe[0], &read_set);
+    FD_SET(idle_pipe[0], &read_set);
+
+    max_fd = ready_pipe[0] > idle_pipe[0] ? ready_pipe[0] : idle_pipe[0];
+    ready  = select(max_fd + 1, &read_set, NULL, NULL, &immediate);
+
+    if (ready == 1 && FD_ISSET(ready_pipe[0], &read_set) &&
+        !FD_ISSET(idle_pipe[0], &read_set))
+        result = 0;
+
+out:
+    close(ready_pipe[0]);
+    close(ready_pipe[1]);
+    close(idle_pipe[0]);
+    close(idle_pipe[1]);
+
+    return result;
+}
+
+static int hangup_and_input_count_once(void) {
+    struct timeval immediate = {0, 0};
+    fd_set         read_set, write_set, except_set;
+
+    int result = -1;
+    int pipe_fds[2];
+    int ready;
+
+    if (pipe(pipe_fds) != 0)
+        return -1;
+
+    if (write(pipe_fds[1], "x", 1) != 1) {
+        close(pipe_fds[0]);
+        close(pipe_fds[1]);
+
+        return -1;
+    }
+
+    if (close(pipe_fds[1]) != 0) {
+        close(pipe_fds[0]);
+
+        return -1;
+    }
+
+    FD_ZERO(&read_set);
+    FD_ZERO(&write_set);
+    FD_ZERO(&except_set);
+    FD_SET(pipe_fds[0], &read_set);
+    FD_SET(pipe_fds[0], &write_set);
+    FD_SET(pipe_fds[0], &except_set);
+
+    ready = select(pipe_fds[0] + 1, &read_set, &write_set, &except_set, &immediate);
+
+    if (ready == 1 && FD_ISSET(pipe_fds[0], &read_set) &&
+        !FD_ISSET(pipe_fds[0], &write_set) && !FD_ISSET(pipe_fds[0], &except_set))
+        result = 0;
+
+    close(pipe_fds[0]);
 
     return result;
 }
@@ -403,6 +562,18 @@ int main(void) {
 
     if (duplicate_ready_sets_count() != 0)
         return 7;
+
+    if (two_descriptors_one_in_both_sets_counts_two() != 0)
+        return 17;
+
+    if (exceptional_ready_counts_once_across_sets() != 0)
+        return 18;
+
+    if (zero_timeout_counts_ready_descriptors() != 0)
+        return 19;
+
+    if (hangup_and_input_count_once() != 0)
+        return 20;
 
     for (int set_index = 0; set_index < 3; ++set_index) {
         if (closed_descriptor_fails(set_index) != 0)
