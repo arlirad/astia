@@ -49,12 +49,20 @@ source_revision=$(
     fi
 )
 
+needs_bootstrap() {
+    tree=$1
+    [ -x "$tree/configure" ] || return 0
+    [ -n "$(find "$tree" -maxdepth 2 -newer "$tree/configure" \
+        \( -name configure.ac -o -name aclocal.m4 -o \
+        \( -name '*.m4' -path '*/m4/*' \) \) -print -quit)" ]
+}
+
 openssh_source=$source
-if [ ! -x "$source/configure" ] || [ "$source/configure.ac" -nt "$source/configure" ]; then
+if needs_bootstrap "$source"; then
     openssh_source=$build/source
     source_stamp="$openssh_source/.astia-source-revision"
     if [ ! -f "$source_stamp" ] || [ "$(cat "$source_stamp")" != "$source_revision" ] ||
-        [ ! -x "$openssh_source/configure" ]; then
+        needs_bootstrap "$openssh_source"; then
         command -v autoreconf >/dev/null 2>&1 || {
             echo "openssh: autoreconf is required to bootstrap the source" >&2
             exit 1
@@ -63,6 +71,12 @@ if [ ! -x "$source/configure" ] || [ "$source/configure.ac" -nt "$source/configu
         mkdir -p "$openssh_source"
         cp -a "$source"/. "$openssh_source"/
         (cd "$openssh_source" && autoreconf -fi)
+        for generated in aclocal.m4 config.h.in Makefile.in; do
+            if [ -e "$openssh_source/$generated" ]; then
+                touch "$openssh_source/$generated"
+            fi
+        done
+        touch "$openssh_source/configure"
         printf '%s\n' "$source_revision" >"$source_stamp"
     fi
 fi
