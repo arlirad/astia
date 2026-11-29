@@ -1,4 +1,5 @@
 #include "internal/file_port.h"
+#include <sys/stat.h>
 
 #include <dirent.h>
 #include <errno.h>
@@ -46,9 +47,13 @@ DIR* opendir(const char* path) {
 
 DIR* fdopendir(int fd) {
     struct astia_dir* directory;
+    struct stat       status;
 
-    if (fd < 0) {
-        errno = EBADF;
+    if (fstat(fd, &status) < 0)
+        return 0;
+
+    if (!S_ISDIR(status.st_mode)) {
+        errno = ENOTDIR;
 
         return 0;
     }
