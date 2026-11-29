@@ -163,4 +163,74 @@ describe('DocsMarkdownRenderer', () => {
       'long astia_uname(astia_utsname* output);',
     );
   });
+
+  it('starts authored sections at h2 under the page title and keeps nesting order', () => {
+    const html = renderer.render(
+      ['# exec(7)', '', '## DESCRIPTION', '', '### Loading', '', '#### Asynchronous'].join('\n'),
+      'docs/7/exec.md',
+    );
+    const levels = [...html.matchAll(/<h(\d) /g)].map((match) => Number(match[1]));
+
+    expect(levels).toEqual([2, 3, 4]);
+    expect(html).not.toContain('<h1');
+    expect(html).toContain('<h2 id="doc-description">DESCRIPTION</h2>');
+    expect(html).toContain('<h3 id="doc-loading">Loading</h3>');
+    expect(html).toContain('<h4 id="doc-asynchronous">Asynchronous</h4>');
+  });
+
+  it('lifts documents that start below h2 so the outline has no gap', () => {
+    const html = renderer.render(
+      ['### Deep', '', '#### Deeper', '', '##### Deepest'].join('\n'),
+      'docs/example.md',
+    );
+
+    expect(html).not.toContain('<h1');
+    expect(html).toContain('<h2 id="doc-deep">Deep</h2>');
+    expect(html).toContain('<h3 id="doc-deeper">Deeper</h3>');
+    expect(html).toContain('<h4 id="doc-deepest">Deepest</h4>');
+  });
+
+  it('never emits an h1 from a stray second title heading and clamps at h6', () => {
+    const html = renderer.render(
+      ['# Title', '', '# Stray', '', '## Section', '', '###### Deep'].join('\n'),
+      'README.md',
+    );
+
+    expect(html).not.toContain('<h1');
+    expect(html).toContain('<h2 id="doc-stray">Stray</h2>');
+    expect(html).toContain('<h3 id="doc-section">Section</h3>');
+    expect(html).toContain('<h6 id="doc-deep">Deep</h6>');
+  });
+
+  it('keeps heading anchors keyed to the text rather than the rendered level', () => {
+    const html = renderer.render('### Build and run', 'README.md');
+
+    expect(html).toContain('<h2 id="doc-build-and-run">Build and run</h2>');
+  });
+
+  it('normalises headings on both sides of an allowlisted banner block', () => {
+    const html = renderer.render(
+      [
+        '# Project README',
+        '',
+        '### Before banner',
+        '',
+        '<p align="center">',
+        '  <img src="img/banner.png" alt="Astia banner" width="320px">',
+        '</p>',
+        '',
+        '#### After banner',
+      ].join('\n'),
+      'README.md',
+    );
+    const levels = [...html.matchAll(/<h(\d) /g)].map((match) => Number(match[1]));
+
+    expect(levels).toEqual([2, 3]);
+    expect(html).not.toContain('<h1');
+    expect(html).toContain('<h2 id="doc-before-banner">Before banner</h2>');
+    expect(html).toContain(
+      '<p align="center"><img src="https://raw.githubusercontent.com/arlirad/astia/main/img/banner.png" alt="Astia banner" width="320px"></p>',
+    );
+    expect(html).toContain('<h3 id="doc-after-banner">After banner</h3>');
+  });
 });

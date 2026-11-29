@@ -100,6 +100,7 @@ describe('Application routes', () => {
     ).toBe('false');
     expect(element.querySelector('.docs-page-title')).toBeNull();
     expect(element.querySelector('h1.eyebrow')?.textContent).toContain('Documentation');
+    expect(element.querySelectorAll('h1').length).toBe(1);
     expect(element.textContent).not.toContain('Design notes, boundaries, and current limits.');
     expect(element.textContent).not.toContain(
       'Bundled from the repository Markdown sources.',
@@ -124,6 +125,19 @@ describe('Application routes', () => {
       'Asynchronous I/O',
     );
     expect(element.textContent).not.toContain('\u2014');
+  });
+
+  it('gives a documentation page a single h1 with sections below it', async () => {
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/documentation/docs-aio-7', DocumentationPage);
+    await settle(harness);
+    const element = harness.routeNativeElement as HTMLElement;
+    const headings = [...element.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')];
+
+    expect(headings.map((heading) => heading.tagName)).toEqual(['H1', 'H2']);
+    expect(headings[0].classList).toContain('docs-page-title');
+    expect(headings[0].textContent).toContain('Asynchronous I/O');
+    expect(headings[1].textContent).toContain('DESCRIPTION');
   });
 
   it('resolves the new section-7 alias to the stable route page', async () => {

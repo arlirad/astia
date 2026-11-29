@@ -1,5 +1,5 @@
 import { InjectionToken, inject } from '@angular/core';
-import { Marked, type RendererObject } from 'marked';
+import { Marked, type RendererObject, type Token, type Tokens } from 'marked';
 import { DOCS_SOURCE, type DocsLinkResolver } from './docs.repository';
 import { escapeAttribute, escapeHtml, slugify } from './docs-utils';
 
@@ -8,6 +8,14 @@ const CENTERED_IMAGE_BLOCK =
 const IMAGE_ATTRIBUTE = /([a-z][a-z-]*)[ \t]*=[ \t]*"([^"]*)"/gi;
 const CENTERED_IMAGE_ATTRIBUTES = new Set(['src', 'alt', 'width']);
 const CENTERED_IMAGE_WIDTH = /^\d+(?:px)?$/i;
+
+const DOCUMENT_TITLE = /^#\s+[^\r\n]+(?:\r?\n+|$)/;
+
+// The page title renders as the only <h1>, so authored headings are normalised
+// under it: the shallowest heading in the body becomes <h2>, deeper headings keep
+// their relative order, and nothing renders above <h2> or below <h6>.
+const TOP_SECTION_LEVEL = 2;
+const MAX_HEADING_LEVEL = 6;
 
 interface CenteredImage {
   readonly src: string;
@@ -64,15 +72,40 @@ const renderCenteredImage = (
   return `<p align="center"><img src="${escapeAttribute(resolved)}" alt="${escapeAttribute(alt)}"${width}></p>`;
 };
 
+const headingDepths = (tokens: readonly Token[]): number[] =>
+  tokens.flatMap((token) => {
+    if (token.type === 'heading') {
+      return [token.depth];
+    }
+    const nested = (token as Tokens.Generic).tokens ?? [];
+    const items = token.type === 'list' ? (token as Tokens.List).items : [];
+    return [
+      ...headingDepths(nested),
+      ...items.flatMap((item: Tokens.ListItem) => headingDepths(item.tokens)),
+    ];
+  });
+
+const sectionOffset = (tokens: readonly Token[]): number => {
+  const depths = headingDepths(tokens);
+  return depths.length ? TOP_SECTION_LEVEL - Math.min(...depths) : 0;
+};
+
+const headingLevel = (depth: number, offset: number): number =>
+  Math.min(MAX_HEADING_LEVEL, Math.max(TOP_SECTION_LEVEL, depth + offset));
+
 export class DocsMarkdownRenderer {
   constructor(private readonly resolver: DocsLinkResolver) {}
 
   render(markdown: string, sourcePath: string): string {
     const resolver = this.resolver;
+    const marked = new Marked({ gfm: true });
+    const tokens = marked.lexer(markdown.replace(DOCUMENT_TITLE, ''));
+    const offset = sectionOffset(tokens);
     const renderer: RendererObject = {
-      heading({ tokens, depth }) {
-        const html = this.parser.parseInline(tokens);
-        return `<h${depth} id="doc-${slugify(html)}">${html}</h${depth}>\n`;
+      heading({ tokens: headingTokens, depth }) {
+        const level = headingLevel(depth, offset);
+        const html = this.parser.parseInline(headingTokens);
+        return `<h${level} id="doc-${slugify(html)}">${html}</h${level}>\n`;
       },
       link({ href, title, tokens }) {
         const html = this.parser.parseInline(tokens);
@@ -98,9 +131,8 @@ export class DocsMarkdownRenderer {
       },
     };
 
-    const marked = new Marked({ gfm: true });
     marked.use({ renderer });
-    return marked.parse(markdown.replace(/^#\s+.+\n+/, ''), { async: false });
+    return marked.parser(tokens);
   }
 }
 
