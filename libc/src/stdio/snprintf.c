@@ -361,8 +361,11 @@ static size_t float_fixed_body(char* out, double value, size_t precision, int al
     size_t      n        = 0;
     size_t      i;
     size_t      integer_digits;
+    size_t      zeros = 0;
     char        digits[FLOAT_BODY_SIZE];
     int         next;
+    int         have_point;
+    size_t      at;
 
     if (x == 0.0L) {
         if (precision > FLOAT_BODY_LIMIT - 2)
@@ -407,32 +410,44 @@ static size_t float_fixed_body(char* out, double value, size_t precision, int al
     else {
         integer_digits = 1;
         digits[0]      = '0';
+        zeros          = (size_t) (-exponent - 1);
     }
 
-    if (exponent < 0) {
-        size_t zeros = (size_t) (-exponent - 1);
+    have_point = precision != 0 || alternate;
 
-        for (i = 0; i < zeros; i++) {
-            digits[integer_digits + i] = '0';
-        }
-
-        integer_digits += zeros;
-        work = x;
-
-        while (work < 1.0L) {
-            work *= 10.0L;
-        }
-    }
-
-    if (precision != 0 || alternate)
+    if (have_point)
         digits[integer_digits] = '.';
 
-    {
-        size_t at = integer_digits + ((precision != 0 || alternate) ? 1 : 0);
+    at = integer_digits + (have_point ? 1 : 0);
 
-        if (precision > FLOAT_BODY_LIMIT - 1 - at)
-            precision = FLOAT_BODY_LIMIT - 1 - at;
+    if (precision > FLOAT_BODY_LIMIT - 1 - at)
+        precision = FLOAT_BODY_LIMIT - 1 - at;
 
+    if (exponent < 0) {
+        size_t written = zeros < precision ? zeros : precision;
+
+        for (i = 0; i < written; i++) {
+            digits[at + i] = '0';
+        }
+
+        if (zeros > precision) {
+            next = 0;
+        }
+        else if (zeros == precision) {
+            next = (int) work;
+        }
+        else {
+            for (i = 0; written + i < precision; i++) {
+                int digit = (int) work;
+
+                digits[at + written + i] = (char) ('0' + digit);
+                work                     = (work - (long double) digit) * 10.0L;
+            }
+
+            next = (int) work;
+        }
+    }
+    else {
         for (i = 0; i < precision; i++) {
             int digit = (int) work;
 
@@ -441,38 +456,38 @@ static size_t float_fixed_body(char* out, double value, size_t precision, int al
         }
 
         next = (int) work;
+    }
 
-        {
-            size_t total = at + precision;
-            size_t j     = total;
+    {
+        size_t total = at + precision;
+        size_t j     = total;
 
-            if (next >= 5) {
-                while (j != 0) {
-                    j--;
+        if (next >= 5) {
+            while (j != 0) {
+                j--;
 
-                    if (digits[j] == '.')
-                        continue;
+                if (digits[j] == '.')
+                    continue;
 
-                    if (digits[j] != '9') {
-                        digits[j]++;
-                        break;
-                    }
-
-                    digits[j] = '0';
+                if (digits[j] != '9') {
+                    digits[j]++;
+                    break;
                 }
 
-                if (j == 0 && digits[0] == '0') {
-                    memmove(digits + 1, digits, total);
-
-                    digits[0] = '1';
-
-                    total++;
-                }
+                digits[j] = '0';
             }
 
-            for (i = 0; i < total; i++) {
-                float_append(out, &n, digits[i]);
+            if (j == 0 && digits[0] == '0') {
+                memmove(digits + 1, digits, total);
+
+                digits[0] = '1';
+
+                total++;
             }
+        }
+
+        for (i = 0; i < total; i++) {
+            float_append(out, &n, digits[i]);
         }
     }
 
@@ -598,6 +613,7 @@ static size_t float_hex_body(char* out, double value, size_t precision, int prec
 
 static size_t trim_general_exponent(char* out, size_t n) {
     size_t exponent_at = n;
+    size_t point_at    = n;
     size_t mantissa_end;
     size_t i;
 
@@ -609,34 +625,70 @@ static size_t trim_general_exponent(char* out, size_t n) {
         }
     }
 
-    if (exponent_at == n) {
-        mantissa_end = n;
-    }
-    else {
-        mantissa_end = exponent_at;
+    for (i = 0; i < exponent_at; i++) {
+        if (out[i] == '.') {
+            point_at = i;
 
-        while (mantissa_end > 0 && out[mantissa_end - 1] == '0') {
-            mantissa_end--;
+            break;
         }
+    }
 
-        if (mantissa_end > 0 && out[mantissa_end - 1] == '.')
-            mantissa_end--;
+    if (point_at == exponent_at) {
+        out[n] = '\0';
 
+        return n;
+    }
+
+    mantissa_end = exponent_at;
+
+    while (mantissa_end > point_at + 1 && out[mantissa_end - 1] == '0') {
+        mantissa_end--;
+    }
+
+    if (mantissa_end == point_at + 1)
+        mantissa_end = point_at;
+
+    if (exponent_at != n) {
         memmove(out + mantissa_end, out + exponent_at, n - exponent_at);
 
         n = mantissa_end + n - exponent_at;
     }
-
-    while (exponent_at == n && n > 0 && out[n - 1] == '0') {
-        out[--n] = '\0';
+    else {
+        n = mantissa_end;
     }
-
-    if (exponent_at == n && n > 0 && out[n - 1] == '.')
-        out[--n] = '\0';
 
     out[n] = '\0';
 
     return n;
+}
+
+static int float_general_exponent(const char* text, size_t length) {
+    int    exponent = 0;
+    int    negative = 0;
+    size_t i        = 0;
+
+    while (i < length && text[i] != 'e' && text[i] != 'E') {
+        i++;
+    }
+
+    if (i == length)
+        return 0;
+
+    i++;
+
+    if (i < length && (text[i] == '-' || text[i] == '+')) {
+        negative = text[i] == '-';
+
+        i++;
+    }
+
+    while (i < length && text[i] >= '0' && text[i] <= '9') {
+        exponent = exponent * 10 + (text[i] - '0');
+
+        i++;
+    }
+
+    return negative ? -exponent : exponent;
 }
 
 static size_t float_body(char* out, double value, char spec, size_t precision,
@@ -684,28 +736,20 @@ static size_t float_body(char* out, double value, char spec, size_t precision,
         precision = 1;
 
     {
-        long double x        = (long double) value;
-        int         exponent = 0;
-
-        while (x != 0.0L && x >= 10.0L) {
-            x /= 10.0L;
-
-            exponent++;
-        }
-
-        while (x != 0.0L && x < 1.0L) {
-            x *= 10.0L;
-
-            exponent--;
-        }
+        char   exp_buf[FLOAT_BODY_SIZE];
+        size_t exp_len  = float_exp_body(exp_buf, value, precision - 1, alternate);
+        int    exponent = float_general_exponent(exp_buf, exp_len);
 
         if (exponent < -4 || exponent >= (int) precision) {
-            n = float_exp_body(out, value, precision - 1, alternate);
+            memcpy(out, exp_buf, exp_len + 1);
+
+            n = exp_len;
         }
         else {
-            size_t fixed_precision = exponent >= 0 && (size_t) (exponent + 1) < precision
-                                         ? precision - (size_t) (exponent + 1)
-                                         : 0;
+            size_t fixed_precision = 0;
+
+            if (exponent + 1 < (int) precision)
+                fixed_precision = precision - (size_t) (exponent + 1);
 
             n = float_fixed_body(out, value, fixed_precision, alternate);
         }
