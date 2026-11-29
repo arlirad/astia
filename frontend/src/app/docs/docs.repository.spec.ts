@@ -3,6 +3,7 @@ import {
   DEFAULT_DOCS_REPOSITORY_CONFIG,
   DocsFetchError,
   DocsNotFoundError,
+  FILE_LIKE_NAMES,
   GitHubDocsSource,
 } from './docs.repository';
 
@@ -177,6 +178,44 @@ describe('GitHubDocsSource', () => {
     );
     expect(source.resolveLink('docs/ctest.md?plain=1#testing', 'README.md')).toBe(
       'https://github.com/arlirad/astia/blob/main/docs/ctest.md?plain=1#testing',
+    );
+  });
+
+  it('classifies every known extensionless file as a blob URL', () => {
+    const source = new GitHubDocsSource(DEFAULT_DOCS_REPOSITORY_CONFIG);
+
+    for (const name of FILE_LIKE_NAMES) {
+      expect(source.resolveLink(name, 'README.md')).toBe(
+        `https://github.com/arlirad/astia/blob/main/${name}`,
+      );
+      expect(source.resolveLink(`docs/${name}`, 'README.md')).toBe(
+        `https://github.com/arlirad/astia/blob/main/docs/${name}`,
+      );
+    }
+    expect(source.resolveLink('docs/NOTICE', 'README.md')).toBe(
+      'https://github.com/arlirad/astia/blob/main/docs/NOTICE',
+    );
+  });
+
+  it('keeps documentation pages on the blob route and extensionless directories on the tree route', () => {
+    const source = new GitHubDocsSource(DEFAULT_DOCS_REPOSITORY_CONFIG);
+
+    expect(source.resolveLink('docs/ctest.md', 'README.md')).toBe(
+      'https://github.com/arlirad/astia/blob/main/docs/ctest.md',
+    );
+    expect(source.resolveLink('docs/subdir/', 'README.md')).toBe(
+      'https://github.com/arlirad/astia/tree/main/docs/subdir',
+    );
+    expect(source.resolveLink('docs/7', 'README.md')).toBe(
+      'https://github.com/arlirad/astia/tree/main/docs/7',
+    );
+  });
+
+  it('classifies a Markdown resource that is not a documentation page as a blob URL', () => {
+    const source = new GitHubDocsSource(DEFAULT_DOCS_REPOSITORY_CONFIG);
+
+    expect(source.resolveLink('docs/aarch64-virt-boot.md', 'README.md')).toBe(
+      'https://github.com/arlirad/astia/blob/main/docs/aarch64-virt-boot.md',
     );
   });
 
