@@ -108,7 +108,7 @@ long __astia_fio_renameat(int olddirfd, const char* old_path, int newdirfd,
                           const char* new_path);
 long __astia_fio_link(const char* old_path, const char* new_path);
 long __astia_fio_linkat(int olddirfd, const char* old_path, int newdirfd,
-                        const char* new_path);
+                        const char* new_path, int flags);
 long __astia_fio_mkdirat(int dirfd, const char* path, int mode);
 long __astia_fio_mkfifo(const char* path, int mode);
 long __astia_fio_symlink(const char* target, const char* path);
