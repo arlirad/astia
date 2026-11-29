@@ -98,8 +98,66 @@ static int write_file(const char* name, const char* text) {
     return write_data(name, text, strlen(text));
 }
 
+static int write_limit_unit(const char* name, size_t line_length, int newline) {
+    static const char header[] = "exec: /bin/true\n";
+    static const char prefix[] = "description: ";
+
+    char text[400];
+
+    memcpy(text, header, sizeof header - 1);
+    memcpy(text + sizeof header - 1, prefix, sizeof prefix - 1);
+    memset(text + sizeof header - 1 + sizeof prefix - 1, 'x',
+           line_length - (sizeof prefix - 1));
+
+    size_t total = sizeof header - 1 + line_length;
+
+    if (newline)
+        text[total++] = '\n';
+
+    return write_data(name, text, total);
+}
+
 static int load(struct unit* units, int capacity, int* count) {
     return units_load(root, units, capacity, count);
+}
+
+static int load_capturing_stderr(struct unit* units, int capacity, int* count,
+                                 char* captured, size_t captured_capacity) {
+    fflush(stderr);
+
+    FILE* sink = tmpfile();
+    if (!sink)
+        return -1;
+
+    const int saved = dup(fileno(stderr));
+    if (saved < 0) {
+        fclose(sink);
+
+        return -1;
+    }
+
+    if (dup2(fileno(sink), fileno(stderr)) < 0) {
+        close(saved);
+        fclose(sink);
+
+        return -1;
+    }
+
+    const int result = load(units, capacity, count);
+
+    fflush(stderr);
+    (void) dup2(saved, fileno(stderr));
+    close(saved);
+
+    rewind(sink);
+
+    const size_t used = fread(captured, 1, captured_capacity - 1, sink);
+
+    captured[used] = '\0';
+
+    fclose(sink);
+
+    return result;
 }
 
 static void remove_root(void) {
@@ -424,6 +482,61 @@ static void test_final_line_without_newline(void) {
     remove_file("line.yaml");
 }
 
+static void test_final_record_at_limit_without_newline(void) {
+    struct unit units[1];
+
+    int count = 0;
+
+    CHECK(write_limit_unit("limit.yaml", 255, 0) == 0);
+    CHECK(load(units, 1, &count) == 0);
+    CHECK(count == 1 && !strcmp(units[0].name, "limit"));
+    CHECK(count == 1 && !strcmp(units[0].exec, "/bin/true"));
+
+    remove_file("limit.yaml");
+}
+
+static void test_final_record_at_limit_with_newline(void) {
+    struct unit units[1];
+
+    int count = 0;
+
+    CHECK(write_limit_unit("limit.yaml", 255, 1) == 0);
+    CHECK(load(units, 1, &count) == 0);
+    CHECK(count == 1 && !strcmp(units[0].name, "limit"));
+    CHECK(count == 1 && !strcmp(units[0].exec, "/bin/true"));
+
+    remove_file("limit.yaml");
+}
+
+static void test_record_over_limit_rejected(void) {
+    struct unit units[2];
+
+    char captured[512];
+
+    int count = 0;
+
+    CHECK(write_limit_unit("over.yaml", 256, 0) == 0);
+    CHECK(load_capturing_stderr(units, 2, &count, captured, sizeof captured) < 0);
+    CHECK(count == 0);
+    CHECK(strstr(captured, "line too long") != NULL);
+
+    count = 0;
+
+    CHECK(write_limit_unit("over.yaml", 256, 1) == 0);
+    CHECK(load_capturing_stderr(units, 2, &count, captured, sizeof captured) < 0);
+    CHECK(count == 0);
+    CHECK(strstr(captured, "line too long") != NULL);
+
+    count = 0;
+
+    CHECK(write_limit_unit("over.yaml", 300, 1) == 0);
+    CHECK(load_capturing_stderr(units, 2, &count, captured, sizeof captured) < 0);
+    CHECK(count == 0);
+    CHECK(strstr(captured, "line too long") != NULL);
+
+    remove_file("over.yaml");
+}
+
 static void test_empty_file_rejected(void) {
     struct unit units[1];
 
@@ -504,6 +617,9 @@ int main(void) {
 
     test_read_error_rejected();
     test_final_line_without_newline();
+    test_final_record_at_limit_without_newline();
+    test_final_record_at_limit_with_newline();
+    test_record_over_limit_rejected();
     test_empty_file_rejected();
     test_nul_byte_rejected();
 

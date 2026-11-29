@@ -8,7 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { UNIT_LINE_MAX = 512 };
+/* Includes the terminating NUL, so a record may carry at most 255 bytes. */
+enum { UNIT_LINE_MAX = 256 };
 
 enum line_status { LINE_OK, LINE_EOF, LINE_ERROR, LINE_TOO_LONG, LINE_NUL };
 
