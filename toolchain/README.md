@@ -69,6 +69,29 @@ the initializer retries the pinned tag from
 fallback URL and bounds. The fallback is covered by
 `toolchain/tests/run-init-userspace-wget-fallback.sh`.
 
+## Install the root CA bundle
+
+TLS clients need a trust store at `/etc/ssl/certs/ca-certificates.crt`.  Astia
+does not use the build host's bundle: `toolchain/fetch-ca-bundle.sh` downloads
+the dated Mozilla CA extraction published by the curl project and verifies its
+SHA-256 before installing it:
+
+```sh
+toolchain/fetch-ca-bundle.sh build/image/etc/ssl/certs/ca-certificates.crt
+```
+
+The pin is `cacert-2026-11-05.pem` with SHA-256
+`427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285`.
+Downloads are cached in `build/userspace/cache` (override with
+`ASTIA_USERSPACE_CACHE`); the output path defaults to
+`build/ca-certificates/ca-certificates.crt`.  Refresh the date and digest
+together when updating the trust store, and never point a build at the mutable
+`https://curl.se/ca/cacert.pem` URL.
+
+The curl and wget ports currently configure `--without-ssl`/`--with-ssl=no`,
+so the bundle is installed for the TLS client that lands next rather than
+consumed by those builds today.
+
 ## Build zsh
 
 With the pinned checkout:
