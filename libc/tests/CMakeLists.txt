@@ -97,6 +97,11 @@ add_executable(libc_arc4random_test stdlib/arc4random_test.c support/random_host
 target_link_libraries(libc_arc4random_test PRIVATE astia_libc)
 add_test(NAME libc_arc4random_test COMMAND libc_arc4random_test)
 
+add_executable(libc_assert_test stdlib/assert_test.c support/backend_host.c
+  support/process_host.c support/alarm_host.c)
+target_link_libraries(libc_assert_test PRIVATE astia_libc_host)
+add_test(NAME libc_assert_test COMMAND libc_assert_test)
+
 add_executable(libc_poll_select_test io/poll_select_test.c support/backend_host.c
   support/socket_backend_host.c support/time_host.c)
 target_link_libraries(libc_poll_select_test PRIVATE astia_libc Threads::Threads)
