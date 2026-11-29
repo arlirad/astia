@@ -35,11 +35,19 @@ source_revision=$(
     fi
 )
 
-if [ ! -x "$source/configure" ]; then
+needs_bootstrap() {
+    tree=$1
+    [ -x "$tree/configure" ] || return 0
+    [ -n "$(find "$tree" -maxdepth 2 -newer "$tree/configure" \
+        \( -name configure.ac -o -name aclocal.m4 -o \
+        \( -name '*.m4' -path '*/m4/*' \) \) -print -quit)" ]
+}
+
+if needs_bootstrap "$source"; then
     boot=$build/source
     stamp=$boot/.astia-source-revision
-    if [ ! -x "$boot/configure" ] || [ ! -f "$stamp" ] ||
-        [ "$(cat "$stamp")" != "$source_revision" ]; then
+    if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$source_revision" ] ||
+        needs_bootstrap "$boot"; then
         command -v autoreconf >/dev/null 2>&1 || {
             echo "curl: autoreconf is required to bootstrap the git checkout" >&2
             exit 1
@@ -50,6 +58,12 @@ if [ ! -x "$source/configure" ]; then
         printf '/* built-in manual disabled */\n#include "tool_setup.h"\n' \
             >"$boot/src/tool_hugehelp.c"
         (cd "$boot" && autoreconf -fi)
+        for generated in aclocal.m4 config.h.in Makefile.in; do
+            if [ -e "$boot/$generated" ]; then
+                touch "$boot/$generated"
+            fi
+        done
+        touch "$boot/configure"
         printf '%s\n' "$source_revision" >"$stamp"
     fi
     source=$boot
