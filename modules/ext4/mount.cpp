@@ -269,6 +269,9 @@ namespace astia::ext4 {
         if (_writable && !_journal.crashed() && _volume.sync())
             (void) record_unmount(_volume);
 
+        if (_volume.mmp_acquired() && !_journal.crashed())
+            (void) _volume.release_mmp();
+
         _volume.attach_journal(nullptr);
     }
 
@@ -301,6 +304,23 @@ namespace astia::ext4 {
 
         if (!_volume.open(io, requested_writable))
             return false;
+
+        if (_volume.has_mmp()) {
+            if (_volume.writable()) {
+                // Acquire before any journal replay or superblock write: a
+                // foreign active writer must cost this mount nothing.
+                if (!_volume.acquire_mmp(&fs::realtime_now)) {
+                    logs::error("mmp block is held by an active writer or corrupt; "
+                                "refusing mount");
+
+                    return false;
+                }
+            }
+            else {
+                logs::warning("mmp feature present on a read-only source; "
+                              "mounting read-only without acquiring");
+            }
+        }
 
         const bool has_journal   = _volume.has_journal();
         const bool has_filetype  = _volume.has_filetype_feature();
@@ -392,6 +412,13 @@ namespace astia::ext4 {
         }
 
         _writable = writable;
+
+        if (!writable && _volume.mmp_acquired()) {
+            logs::warning("mmp acquired but the mount fell back to read-only; "
+                          "releasing");
+
+            (void) _volume.release_mmp();
+        }
 
         if (_volume.blocks_count() == 0 ||
             _volume.blocks_count() * static_cast<u64>(_volume.block_size()) >

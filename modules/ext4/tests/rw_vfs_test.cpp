@@ -342,6 +342,41 @@ namespace {
         return true;
     }
 
+    bool write_mmp_block(astia::ext4::volume& volume, u32 sequence, u64 seconds) {
+        const u32 block_size = volume.block_size();
+        u8        block[astia::ext4::sector_size_max]{};
+
+        astia::ext4::mmp_encode(block, block_size, sequence, seconds,
+                                astia::ext4::mmp_default_interval, "foreign", "other",
+                                volume.checksum_seed(), volume.metadata_csum());
+
+        return volume.write_home_block(volume.mmp_block(), block);
+    }
+
+    bool dump_mmp_block(astia::ext4::volume& volume) {
+        const u32 block_size = volume.block_size();
+        u8        block[astia::ext4::sector_size_max]{};
+
+        if (!volume.read_home_block(volume.mmp_block(), block))
+            return false;
+
+        std::printf("MMP_BLOCK %llu\n",
+                    static_cast<unsigned long long>(volume.mmp_block()));
+        std::printf("MMP_MAGIC 0x%08x\n", astia::ext4::load32(block));
+        std::printf("MMP_SEQUENCE 0x%08x\n", astia::ext4::load32(block + 4));
+        std::printf("MMP_TIME %llu\n",
+                    static_cast<unsigned long long>(astia::ext4::load64(block + 8)));
+        std::printf("MMP_INTERVAL %u\n", static_cast<unsigned>(astia::ext4::load16(
+                                             block + astia::ext4::mmp_interval_offset)));
+        std::printf("MMP_CHECKSUM %s\n",
+                    astia::ext4::mmp_valid(block, block_size, volume.checksum_seed(),
+                                           volume.metadata_csum())
+                        ? "ok"
+                        : "bad");
+
+        return true;
+    }
+
     bool initialize_runtime(bool writable = true) {
         astia_test::map_arena();
 
@@ -533,6 +568,34 @@ int main(int argc, char** argv) {
         if (!check(open_volume(volume, true), "open volume for orphan corruption") ||
             !check(corrupt_orphan_file(volume), "corrupt orphan file") ||
             !check(fake_device.store(output), "store corrupted orphan fixture"))
+            return 1;
+
+        std::printf("OK\n");
+
+        return 0;
+    }
+
+    if (std::strcmp(mode, "mmp-active") == 0 || std::strcmp(mode, "mmp-clean") == 0 ||
+        std::strcmp(mode, "mmp-dump") == 0) {
+        const bool dump   = std::strcmp(mode, "mmp-dump") == 0;
+        const bool active = std::strcmp(mode, "mmp-active") == 0;
+
+        astia::ext4::volume volume;
+
+        if (!check(open_volume(volume, !dump), "open volume for mmp"))
+            return 1;
+
+        const bool done =
+            dump ? dump_mmp_block(volume)
+                 : (check(volume.has_mmp(), "mmp feature is present") &&
+                    write_mmp_block(volume,
+                                    active ? 0x12345678u : astia::ext4::mmp_seq_clean,
+                                    active ? 0u : 1700000000u));
+
+        if (!check(done, "mmp block operation"))
+            return 1;
+
+        if (!dump && !check(fake_device.store(output), "store mmp image"))
             return 1;
 
         std::printf("OK\n");

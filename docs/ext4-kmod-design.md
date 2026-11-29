@@ -137,6 +137,24 @@ writes the clean `s_state` and a fresh `s_wtime` after the final commit.
 `s_kbytes_written` is increased by the block size in KiB for every filesystem
 block written to its home location, saturating at the field width.
 
+## Multi-mount protection
+
+`INCOMPAT_MMP` filesystems are accepted. A read-write mount reads
+`s_mmp_block`, requires the MMP magic and (with metadata_csum) the CRC32C
+checksum, takes over a `CLEAN` sequence, and refuses a block whose `FSCK`
+sequence or whose timestamp/check interval still marks an active writer.
+Without a wall clock a non-CLEAN sequence is always active. The mount writes a
+new sequence below `EXT4_MMP_SEQ_FSCK`, its time, the `astia`/`ext4` node and
+device names and `s_mmp_update_interval` (5 s when zero), then syncs that home
+block directly instead of journaling it. Each successful commit/sync rewrites
+the block with an incremented sequence and a new time once half the interval
+has elapsed; there is no idle timer because the module owns no scheduler timer,
+so activity-based refresh is the bounded implementation. Unmount writes
+`CLEAN` with the current time and checksum. A read-only source skips
+acquisition and mounts read-only, an MMP filesystem that falls back to
+read-only releases the block, and `s_mmp_block` outside
+`[s_first_data_block, s_blocks_count)` or past the device is rejected.
+
 ## Journaling
 
 Read-write mounts use the in-filesystem JBD2 journal. The journal must have a
@@ -168,7 +186,7 @@ path.
 ## Supported and refused features
 
 `volume::open()` accepts the incompatible features `filetype`, `recover`,
-`extents`, `64bit`, `csum_seed`, `largedir` and `flex_bg`, and the
+`extents`, `64bit`, `csum_seed`, `largedir`, `mmp` and `flex_bg`, and the
 read-only-compatible features `sparse_super`, `large_file`, `huge_file`,
 `gdt_csum`, `dir_nlink`, `extra_isize`, `quota`, `metadata_csum`, `project`,
 `verity` and `orphan_present`.
@@ -348,6 +366,4 @@ that a real VFS replay recovers the committed file contents.
   `e2fsck` after an interrupted update.
 - External journal devices.
 - Quota.
-- fsck-time-only fields such as MMP; `INCOMPAT_MMP` images are rejected as an
-  unsupported feature.
 - Parallel journal transactions; the journal commits one transaction at a time.

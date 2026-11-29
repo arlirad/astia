@@ -25,7 +25,11 @@ kernel filesystem registry from `module_main.cpp`.
   or orphan processing. `inline_data` images are accepted read-only too: small
   files and directories stored in the inode (`i_block` plus the inode-body
   `system.data` attribute) are readable, and every write returns `-EROFS`.
-  A filesystem without `filetype` remains read-only.
+  A filesystem without `filetype` remains read-only. MMP images
+  (`INCOMPAT_MMP`) mount read-write: the mount takes over a clean
+  `s_mmp_block`, refuses an active foreign writer, refreshes the block from
+  filesystem activity (no idle timer) and releases it clean on unmount. A
+  read-only source skips acquisition.
 - Unloading calls `astia::ext4::unregister_filesystem()` (from a destructor),
   which refuses to unregister while any mount or in-flight registry operation
   still references the type.
