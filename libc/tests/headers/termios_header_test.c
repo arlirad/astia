@@ -8,6 +8,13 @@ _Static_assert(ISTRIP == 0x000020, "ISTRIP must match the termios ABI");
 _Static_assert(NOFLSH == 0x000080, "NOFLSH must match the termios ABI");
 _Static_assert(IEXTEN == 0x008000, "IEXTEN must match the termios ABI");
 
+_Static_assert(TCSBRK == 0x5409, "TCSBRK must match the termios ABI");
+_Static_assert(TCXONC == 0x540a, "TCXONC must match the termios ABI");
+_Static_assert(TCOOFF == 0, "TCOOFF must match the termios ABI");
+_Static_assert(TCOON == 1, "TCOON must match the termios ABI");
+_Static_assert(TCIOFF == 2, "TCIOFF must match the termios ABI");
+_Static_assert(TCION == 3, "TCION must match the termios ABI");
+
 _Static_assert(NCCS == 11, "NCCS must match the termios ABI");
 _Static_assert(sizeof(tcflag_t) == 4, "tcflag_t must match the termios ABI");
 _Static_assert(sizeof(cc_t) == 1, "cc_t must match the termios ABI");

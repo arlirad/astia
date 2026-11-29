@@ -38,6 +38,9 @@ int ioctl(int fd, unsigned long request, ...) {
     else if (request == TCFLSH) {
         length = sizeof(int);
     }
+    else if (request == TCSBRK || request == TCXONC) {
+        length = sizeof(int);
+    }
     else if (request == TIOCGWINSZ || request == TIOCSWINSZ) {
         length = sizeof(struct winsize);
     }

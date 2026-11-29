@@ -643,6 +643,31 @@ long __astia_fio_ioctl(int fd, uint64_t request, void* arg, size_t length) {
         return -EINVAL;
     }
 
+    if (request == TCSBRK || request == TCXONC) {
+        int argument;
+
+        if (arg == NULL)
+            return -EFAULT;
+
+        if (!host_is_tty(fd)) {
+            unsigned char storage[256];
+
+            return syscall(SYS_ioctl, fd, TCGETS, storage) < 0 ? -HOST_ERRNO : -ENOTTY;
+        }
+
+        argument = *(int*) arg;
+
+        /* The host PTY mirrors the guest: drain is a no-op, a break has no
+           line to assert, and TCXONC actions are software states. */
+        if (request == TCSBRK)
+            return argument == 0 ? 0 : -ENOTSUP;
+
+        if (argument < TCOOFF || argument > TCION)
+            return -EINVAL;
+
+        return 0;
+    }
+
     return -ENOSYS;
 }
 
