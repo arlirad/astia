@@ -18,7 +18,16 @@ import sys
 import warnings
 from pathlib import Path
 
-from docs_manifest import load_authored_docs
+from docs_manifest import (
+    INLINE_CODE,
+    REFERENCE_DEFINITION,
+    REFERENCE_LINK,
+    _definition_destination,
+    _normalise_reference_label,
+    _reference_definitions,
+    _visible_markdown,
+    load_authored_docs,
+)
 
 
 ROOT = Path(__file__).resolve().parent
@@ -111,9 +120,120 @@ def libc_pages() -> list[tuple[str, str, str, int]]:
     return [(name, f"Synopsis:\n    {synopsis}\n\nDescription:\n{description}\n\nReturn Value:\n{returns}\n\nErrors:\n{errors}\n\nNotes:\n{notes}", "libc/filesystem", 3) for name, (synopsis, description, returns, errors, notes) in LIBC_PAGES.items()]
 
 
-def markdown_inline(text: str) -> str:
-    escaped = html.escape(text, quote=False)
-    return re.sub(r"`([^`\n]+)`", r"<code>\1</code>", escaped)
+INLINE_LINK = re.compile(
+    r"(?P<image>!?)\[(?P<text>[^\]\n]*)\]"
+    r"\(\s*(?P<target><[^<>\n]*>|[^)\s]+)"
+    r"(?:\s+(?P<title>\"[^\"]*\"|'[^']*'|\([^)\n]*\)))?\s*\)"
+)
+AUTOLINK = re.compile(r"<(https?://[^<>\s]+|mailto:[^<>\s]+|tel:[^<>\s]+)>")
+
+
+def code_span_segments(text: str):
+    position = 0
+    for match in INLINE_CODE.finditer(text):
+        yield text[position:match.start()], False
+        yield match.group(2), True
+        position = match.end()
+    yield text[position:], False
+
+
+def title_text(title: str | None) -> str | None:
+    return title[1:-1] if title else None
+
+
+def anchor(text: str, target: str, title: str | None = None) -> str:
+    href = html.escape(_definition_destination(target), quote=True)
+    title_attribute = f' title="{html.escape(title, quote=True)}"' if title else ""
+    return f'<a href="{href}"{title_attribute}>{text}</a>'
+
+
+def image(text: str, target: str, title: str | None = None) -> str:
+    source = html.escape(_definition_destination(target), quote=True)
+    title_attribute = f' title="{html.escape(title, quote=True)}"' if title else ""
+    return (
+        f'<img src="{source}" alt="{html.escape(text, quote=True)}"{title_attribute}>'
+    )
+
+
+def link_text(text: str) -> str:
+    rendered = []
+    for chunk, is_code in code_span_segments(text):
+        rendered.append(
+            f"<code>{html.escape(chunk, quote=False)}</code>"
+            if is_code
+            else html.escape(chunk, quote=False)
+        )
+    return "".join(rendered)
+
+
+def resolved_reference(match: re.Match[str], references: dict[str, str]) -> str | None:
+    text = match.group(2)
+    reference = match.group(3)
+    label = text if reference is None else reference or text
+    return references.get(_normalise_reference_label(label))
+
+
+def earliest(*matches: re.Match[str] | None) -> re.Match[str] | None:
+    available = [match for match in matches if match is not None]
+    return min(available, key=lambda match: match.start()) if available else None
+
+
+def render_links(text: str, references: dict[str, str]) -> str:
+    rendered: list[str] = []
+    position = 0
+    while position < len(text):
+        inline = INLINE_LINK.search(text, position)
+        autolink = AUTOLINK.search(text, position)
+        reference = REFERENCE_LINK.search(text, position)
+        while (
+            reference is not None
+            and text[reference.end():reference.end() + 1] in {"(", ":"}
+        ):
+            reference = REFERENCE_LINK.search(text, reference.start() + 1)
+        match = earliest(inline, autolink, reference)
+        if match is None:
+            break
+        rendered.append(html.escape(text[position:match.start()], quote=False))
+        if match is inline:
+            target = match.group("target")
+            title = title_text(match.group("title"))
+            body = link_text(match.group("text"))
+            rendered.append(
+                image(match.group("text"), target, title)
+                if match.group("image")
+                else anchor(body, target, title)
+            )
+        elif match is autolink:
+            target = match.group(1)
+            rendered.append(anchor(html.escape(target, quote=False), target))
+        else:
+            target = resolved_reference(match, references)
+            rendered.append(
+                html.escape(match.group(0), quote=False)
+                if target is None
+                else image(match.group(2), target)
+                if match.group(1)
+                else anchor(link_text(match.group(2)), target)
+            )
+        position = match.end()
+    rendered.append(html.escape(text[position:], quote=False))
+    return "".join(rendered)
+
+
+def markdown_inline(text: str, references: dict[str, str] | None = None) -> str:
+    references = references or {}
+    rendered = []
+    for chunk, is_code in code_span_segments(text):
+        rendered.append(
+            f"<code>{html.escape(chunk, quote=False)}</code>"
+            if is_code
+            else render_links(chunk, references)
+        )
+    return "".join(rendered)
+
+
+def reference_definitions(text: str) -> dict[str, str]:
+    return _reference_definitions(_visible_markdown(text), Path("<man page>"))
 
 
 TABLE_DELIMITER_CELL = re.compile(r"^:?-+:?$")
@@ -172,11 +292,14 @@ def table_alignments(line: str) -> list[str | None] | None:
 
 
 def render_table(
-    header: list[str], alignments: list[str | None], rows: list[list[str]]
+    header: list[str],
+    alignments: list[str | None],
+    rows: list[list[str]],
+    references: dict[str, str],
 ) -> str:
     def cell(tag: str, text: str, alignment: str | None) -> str:
         style = f' style="text-align: {alignment}"' if alignment else ""
-        return f"<{tag}{style}>{markdown_inline(text)}</{tag}>"
+        return f"<{tag}{style}>{markdown_inline(text, references)}</{tag}>"
 
     head = "".join(
         cell("th", text, alignments[index]) for index, text in enumerate(header)
@@ -196,6 +319,7 @@ def render_table(
 
 def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
     lines = text.splitlines()
+    references = reference_definitions(text)
     title = fallback_title.replace("-", " ").replace("_", " ").title()
     rendered: list[str] = []
     paragraph: list[str] = []
@@ -207,7 +331,9 @@ def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
 
     def flush_paragraph() -> None:
         if paragraph:
-            rendered.append(f"<p>{markdown_inline(' '.join(paragraph))}</p>")
+            rendered.append(
+                f"<p>{markdown_inline(' '.join(paragraph), references)}</p>"
+            )
             paragraph.clear()
 
     def flush_list() -> None:
@@ -241,6 +367,11 @@ def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
             fence_language = fence_match.group(1)
             continue
 
+        if REFERENCE_DEFINITION.fullmatch(line):
+            flush_paragraph()
+            flush_list()
+            continue
+
         heading_match = re.match(r"^\s*(#{1,6})\s+(.+?)\s*#*\s*$", line)
         if heading_match:
             flush_paragraph()
@@ -252,7 +383,9 @@ def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
                 first_heading = False
                 continue
             first_heading = False
-            rendered.append(f"<h{level}>{markdown_inline(heading)}</h{level}>")
+            rendered.append(
+                f"<h{level}>{markdown_inline(heading, references)}</h{level}>"
+            )
             continue
 
         header_cells = table_cells(line)
@@ -269,7 +402,9 @@ def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
                         break
                     rows.append(row)
                     index += 1
-                rendered.append(render_table(header_cells, alignments, rows))
+                rendered.append(
+                    render_table(header_cells, alignments, rows, references)
+                )
                 continue
 
         item_match = re.match(r"^\s*([-+*]|\d+[.)])\s+(.+?)\s*$", line)
@@ -279,11 +414,11 @@ def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
             if list_kind != kind:
                 flush_list()
                 list_kind = kind
-            list_items.append(markdown_inline(item_match.group(2)))
+            list_items.append(markdown_inline(item_match.group(2), references))
             continue
 
         if list_kind is not None and list_items and re.match(r"^\s{2,}\S", line):
-            list_items[-1] += " " + markdown_inline(line.strip())
+            list_items[-1] += " " + markdown_inline(line.strip(), references)
             continue
 
         if not line.strip():
