@@ -14,6 +14,10 @@ netctl addr set IF IP[/PREFIX]
 netctl addr del IF IP[/PREFIX]
 netctl addr gateway set IF GW
 netctl addr gateway del IF
+netctl route
+netctl route show
+netctl route add DST[/PREFIX] [via GW] dev IF [metric N]
+netctl route del DST[/PREFIX] [via GW] dev IF [metric N]
 ```
 
 `show` prints one line per interface with its addresses nested underneath
@@ -28,6 +32,19 @@ gateway carries it as `via GW`:
 `link` prints the interface lines only; `addr` prints the same nested tree.
 `addr gateway set` stores one default gateway per protocol on the interface;
 `addr gateway del` removes it.
+
+`route` prints the routing table, one route per line:
+
+```text
+default via 192.168.0.1 dev eth0 metric 0
+10.10.0.0/16 via 192.168.1.254 dev eth0 metric 0
+192.168.0.0/24 dev eth0 metric 0 onlink
+```
+
+A destination without a prefix defaults to `/32`; `default` means `/0`.  The
+lookup is longest-prefix first, then the lowest metric, then the lowest
+interface index, and it is lock-free for packet paths: the table is published
+as RCU snapshots and writers clone-and-swap.
 
 Mutation requests require effective UID 0.  The kernel answers every request
 with either an acknowledgement (`error == 0`) or an error message carrying the
