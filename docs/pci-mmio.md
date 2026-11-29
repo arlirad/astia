@@ -80,9 +80,30 @@ which first reserves the physical span in the shared table under the same
 lock before any `map_4k`; a concurrent PCI map therefore cannot claim the
 same pages. Fresh generic MMIO-window mappings use
 `arch::mmio_device_page_flags()` (strict PCD+PWT), the same device policy as
-fresh PCI mappings. The MMIO VA cursor advances only after every page maps
-successfully; a partial failure unmaps this call's pages, releases its
-reservation, and leaves the cursor at the failed VA for safe reuse.
+fresh PCI mappings.
+
+The generic window's virtual ranges come from
+`hw::mmio_window_allocator` (`kernel/include/astia/hw/mmio_window.hpp`), a
+first-fit allocator over the window bounds. Live extents are kept sorted by
+base, so an allocation takes the lowest hole that fits and a release makes its
+range immediately reusable; the allocator does not walk a monotonic cursor, so
+repeated map/release cycles reuse the same addresses instead of exhausting the
+window. Extents are page-rounded lengths and their capacity equals the arch
+ownership table's, so every live extent has a matching reservation.
+
+`mmio_mapping::release()` returns the range to the allocator, which makes the
+map/unmap pair symmetric for transient users such as the ACPI physical reader.
+Release is idempotent: releasing an already-released (or default-constructed)
+`mmio_mapping` succeeds and changes nothing, so a double unmap is not an
+error. The allocator only frees an exact base-and-length match, so a stale,
+duplicate, or wrong-length release cannot free a range another live mapping
+owns. A refused release is the one failure case: `release()` returns false
+when the arch ownership table no longer holds the matching generic
+reservation (it still references the range), and in that case the range stays
+allocated and the mapping object stays intact for a retry instead of being
+recycled while it may still be reachable. Every failure path in
+`mmio_mapping::map` — reserve busy/full/invalid and a partial `map_4k`
+rollback — returns the allocated range before reporting the error.
 
 Generic allocation queries ownership and reserves under `mmio_lock` and then
 the shared reservation lock, so the ownership decision and transition are
@@ -103,13 +124,19 @@ or touching a reservation.
 
 ## Verification scope
 
-`kernel/tests/pci_test.cpp` compiles `dev/mmio.cpp` in host mode and replaces
-the real x86 ownership query, arch PCI map/unmap, page map, and config
-backend with deterministic fakes. It exercises the live `hw::pci_bar::map()`
-and `mmio_mapping` control flow, including EBUSY, rollback, release ordering,
-and page-sharing conflicts, but it does not prove the production
-`pci_mmio_borrow_status` implementation, real PTE ordering, or arch lock
-behaviour.
+`kernel/tests/pci_test.cpp` compiles the live `hw/mmio.cpp` in host mode and
+replaces the real x86 ownership query, arch PCI map/unmap, page map, config
+backend, and MMIO-window bounds with deterministic fakes. It exercises the live
+`hw::pci_bar::map()` and `mmio_mapping` control flow, including EBUSY,
+rollback, release ordering, and page-sharing conflicts, and it drives the
+generic window allocator end to end: release returns the range and the
+allocator reports it free, repeated cycles at several times the window capacity
+do not exhaust it, a driver-style set of mappings releases the whole window,
+double release is idempotent, a release the arch layer refuses keeps the range
+allocated, and a stale or wrong-length release is refused. It also unit-tests
+`hw::mmio_window_allocator` directly for lowest-fit reuse, table capacity, and
+release validation. It does not prove the production `pci_mmio_borrow_status`
+implementation, real PTE ordering, or arch lock behaviour.
 
 `kernel/tests/pci_mmio_policy_test.cpp` exercises the pure range/cache policy
 helpers. `kernel/tests/pci_mmio_owner_test.cpp` compiles the real extracted
