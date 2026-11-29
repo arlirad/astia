@@ -7,11 +7,24 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from textwrap import dedent
+from unittest import mock
 
-from astia_version import VersionError, derive, main
+import astia_version
+from astia_version import (
+    VersionError,
+    derive,
+    derive_override,
+    main,
+    write_result,
+)
 
 SCRIPT = Path(__file__).with_name("astia_version.py")
 SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+def payload(result):
+    return (json.dumps(result, sort_keys=True, indent=2) + "\n").encode()
 
 
 def metadata(**updates):
@@ -368,6 +381,124 @@ class VersionTests(unittest.TestCase):
             completed, _, _ = run_cli(source)
             self.assertEqual(completed.returncode, 1)
             self.assertIn("unable to read Git repository metadata", completed.stderr)
+
+    def test_predictable_temporary_symlink_is_not_followed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            output = directory / "version.json"
+            victim = directory / "victim"
+            victim.write_text("attacker-controlled\n")
+            planted = output.with_name(f"{output.name}.tmp")
+            planted.symlink_to(victim)
+            result = derive_override("1.2.3")
+
+            write_result(output, result)
+
+            self.assertEqual(victim.read_text(), "attacker-controlled\n")
+            self.assertTrue(planted.is_symlink())
+            self.assertEqual(output.read_bytes(), payload(result))
+
+    def test_temporary_is_created_beside_destination(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            output = directory / "nested" / "version.json"
+            result = derive_override("1.2.3")
+            recorded = []
+            real_mkstemp = tempfile.mkstemp
+
+            def recording_mkstemp(*args, **kwargs):
+                recorded.append(kwargs)
+                return real_mkstemp(*args, **kwargs)
+
+            with mock.patch.object(
+                astia_version.tempfile, "mkstemp", recording_mkstemp
+            ):
+                write_result(output, result)
+
+            self.assertEqual(len(recorded), 1)
+            self.assertEqual(Path(recorded[0]["dir"]), output.parent)
+            self.assertEqual(output.read_bytes(), payload(result))
+            self.assertEqual(
+                sorted(entry.name for entry in output.parent.iterdir()),
+                ["version.json"],
+            )
+
+    def test_failed_write_leaves_no_partial_file(self):
+        result = derive_override("1.2.3")
+        for stage in ("fsync", "replace"):
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as directory:
+                directory = Path(directory)
+                output = directory / "version.json"
+                with mock.patch.object(
+                    astia_version.os, stage, side_effect=OSError("injected failure")
+                ):
+                    with self.assertRaises(OSError):
+                        write_result(output, result)
+                self.assertFalse(output.exists())
+                self.assertEqual(list(directory.iterdir()), [])
+
+    def test_concurrent_writes_leave_a_complete_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            output = directory / "version.json"
+            versions = ("1.2.3", "1.2.4")
+            processes = [
+                subprocess.Popen(
+                    [
+                        sys.executable,
+                        str(SCRIPT),
+                        "--root",
+                        str(directory),
+                        "--output",
+                        str(output),
+                        "--override",
+                        versions[index % len(versions)],
+                    ],
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                for index in range(8)
+            ]
+            for process in processes:
+                _, stderr = process.communicate(timeout=60)
+                self.assertEqual(process.returncode, 0, stderr)
+
+            expected = {payload(derive_override(version)) for version in versions}
+            self.assertIn(output.read_bytes(), expected)
+            self.assertEqual(
+                sorted(entry.name for entry in directory.iterdir()), ["version.json"]
+            )
+
+    def test_output_bytes_match_previous_serialization(self):
+        expected = dedent(
+            """\
+            {
+              "branch": "",
+              "build": "",
+              "dirty": false,
+              "distance": 0,
+              "major": 1,
+              "minor": 2,
+              "override": true,
+              "package_version": "1.2.3",
+              "patch": 3,
+              "pre_release": "",
+              "release": true,
+              "sha": "",
+              "shallow": false,
+              "source": "override",
+              "tag": "",
+              "version": "1.2.3"
+            }
+            """
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "version.json"
+
+            write_result(output, derive_override("1.2.3"))
+
+            self.assertEqual(output.read_text(), expected)
 
     def test_no_tag_metadata_fixture(self):
         result = derive(metadata())
