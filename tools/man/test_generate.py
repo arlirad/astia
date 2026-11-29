@@ -2709,7 +2709,7 @@ class MarkdownTableTest(unittest.TestCase):
         self.assertIn('<td style="text-align: left"><code>code</code></td>', body)
         self.assertIn(
             '<td style="text-align: center">'
-            "[docs](https://example.test/a_b?x=1&amp;y=2)</td>",
+            '<a href="https://example.test/a_b?x=1&amp;y=2">docs</a></td>',
             body,
         )
         self.assertIn('<td style="text-align: right">plain</td>', body)
@@ -2746,6 +2746,55 @@ class MarkdownTableTest(unittest.TestCase):
         _, body = generate.markdown_page(markdown, "table")
         self.assertNotIn("<table>", body)
         self.assertIn("| A | B |", body)
+
+
+class MarkdownLinkTest(unittest.TestCase):
+    def test_inline_link_renders_text_and_href(self):
+        markdown = "See [the docs](https://example.test/guide) for details.\n"
+        _, body = generate.markdown_page(markdown, "links")
+        self.assertEqual(
+            body,
+            '<p>See <a href="https://example.test/guide">the docs</a> '
+            "for details.</p>",
+        )
+        self.assertNotIn("](https://example.test/guide)", body)
+
+    def test_reference_link_resolves_through_its_definition(self):
+        markdown = "See [the API][api].\n\n[api]: https://example.test/api\n"
+        _, body = generate.markdown_page(markdown, "links")
+        self.assertIn('<a href="https://example.test/api">the API</a>', body)
+        self.assertNotIn("[api]", body)
+
+    def test_link_with_title_keeps_escaped_title_attribute(self):
+        markdown = '[guide](https://example.test "Guide & reference")\n'
+        _, body = generate.markdown_page(markdown, "links")
+        self.assertEqual(
+            body,
+            '<p><a href="https://example.test" '
+            'title="Guide &amp; reference">guide</a></p>',
+        )
+
+    def test_bare_autolink_renders_anchor(self):
+        markdown = "Contact <https://example.test/contact>.\n"
+        _, body = generate.markdown_page(markdown, "links")
+        self.assertEqual(
+            body,
+            '<p>Contact <a href="https://example.test/contact">'
+            "https://example.test/contact</a>.</p>",
+        )
+
+    def test_link_inside_code_fence_stays_literal(self):
+        markdown = "```markdown\n[the docs](https://example.test/guide)\n```\n"
+        _, body = generate.markdown_page(markdown, "links")
+        self.assertIn("[the docs](https://example.test/guide)", body)
+        self.assertNotIn("<a ", body)
+
+    def test_fragment_link_keeps_anchor(self):
+        markdown = "See [details](#usage).\n"
+        _, body = generate.markdown_page(markdown, "links")
+        self.assertEqual(body, '<p>See <a href="#usage">details</a>.</p>')
+
+
 class LinkValidatorTest(unittest.TestCase):
     def setUp(self):
         self._temporary = tempfile.TemporaryDirectory()
