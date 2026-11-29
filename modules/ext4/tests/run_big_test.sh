@@ -6,7 +6,7 @@ work=${2:-${EXT4_BIG_DIR:-${TMPDIR:-/tmp}/astia-ext4-big}}
 
 mkdir -p "${work}"
 
-img="${work}/big.img"
+img=""
 fallback=""
 cleanup() {
     if [ -n "${fallback}" ]; then
@@ -15,17 +15,34 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# A 17 TiB sparse file exceeds the 16 TiB file-size limit of the ext4 build
-# filesystem, so fall back to tmpfs when the work directory cannot hold it.
-if ! truncate -s 17T "${img}" 2>"${work}/truncate.log"; then
-    rm -f "${img}"
-    fallback=${EXT4_BIG_FALLBACK_DIR:-${TMPDIR:-/tmp}/astia-ext4-big}
-    mkdir -p "${fallback}"
-    img="${fallback}/big.img"
-    echo "17 TiB sparse image unsupported in ${work}; using tmpfs fallback ${img}"
+# A 17 TiB sparse file exceeds the 16 TiB file-size limit of ext4, so probe
+# each candidate directory and use the first filesystem that can hold it.
+for candidate in "${work}" "${EXT4_BIG_FALLBACK_DIR:-}" /dev/shm/astia-ext4-big \
+                 "${TMPDIR:-/tmp}/astia-ext4-big"; do
+    if [ -z "${candidate}" ]; then
+        continue
+    fi
+
+    mkdir -p "${candidate}"
+    probe="${candidate}/big.img"
+
+    if truncate -s 17T "${probe}" 2>"${candidate}/truncate.log"; then
+        img="${probe}"
+        break
+    fi
+
+    rm -f "${probe}"
+done
+
+if [ -z "${img}" ]; then
+    echo "no candidate filesystem can hold a 17 TiB sparse image" >&2
+    exit 1
 fi
 
-truncate -s 17T "${img}"
+if [ "${img}" != "${work}/big.img" ]; then
+    fallback=1
+    echo "17 TiB sparse image unsupported in ${work}; using fallback ${img}"
+fi
 
 E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 4096 -N 65536 \
     -J size=4 "${img}"
