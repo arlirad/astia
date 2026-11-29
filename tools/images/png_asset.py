@@ -23,6 +23,9 @@ MAX_DIMENSION = 1 << 14
 MAX_PIXELS = 1 << 24
 MAX_KEYWORD_LENGTH = 79
 MAX_TEXT_LENGTH = 1 << 20
+CRITICAL_CHUNK_TYPES = frozenset({b"IHDR", b"PLTE", b"IDAT", b"IEND"})
+UPPERCASE_BYTES = frozenset(range(ord("A"), ord("Z") + 1))
+LOWERCASE_BYTES = frozenset(range(ord("a"), ord("z") + 1))
 
 
 @dataclass(frozen=True)
@@ -37,6 +40,18 @@ class PngInfo:
     density_unit: int | None
 
 
+def _validate_chunk_type(chunk_type: bytes) -> None:
+    if len(chunk_type) != 4 or any(
+        byte not in UPPERCASE_BYTES and byte not in LOWERCASE_BYTES
+        for byte in chunk_type
+    ):
+        raise ValueError(f"invalid PNG chunk type {chunk_type!r}")
+
+
+def _is_critical_chunk(chunk_type: bytes) -> bool:
+    return chunk_type[0] in UPPERCASE_BYTES
+
+
 def iter_chunks(data: bytes) -> Iterator[tuple[bytes, bytes]]:
     if not data.startswith(PNG_SIGNATURE):
         raise ValueError("not a PNG file")
@@ -46,6 +61,7 @@ def iter_chunks(data: bytes) -> Iterator[tuple[bytes, bytes]]:
             raise ValueError("truncated PNG chunk header")
         length = struct.unpack(">I", data[offset : offset + 4])[0]
         chunk_type = data[offset + 4 : offset + 8]
+        _validate_chunk_type(chunk_type)
         end = offset + 12 + length
         if end > len(data):
             raise ValueError("truncated PNG chunk")
@@ -175,6 +191,11 @@ def read_png_info(data: bytes) -> PngInfo:
             continue
         if saw_iend:
             raise ValueError("PNG chunk after IEND")
+        if chunk_type not in CRITICAL_CHUNK_TYPES and _is_critical_chunk(chunk_type):
+            raise ValueError(
+                "unsupported PNG critical chunk "
+                f"{chunk_type.decode('ascii', 'replace')}"
+            )
         if chunk_type == b"IDAT":
             if idat_finished:
                 raise ValueError("nonconsecutive PNG IDAT chunk")

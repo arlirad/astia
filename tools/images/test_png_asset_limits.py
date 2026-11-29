@@ -336,5 +336,84 @@ class PngChunkOrderTest(unittest.TestCase):
         self.assertEqual(read_png_info(data).color_type, 3)
 
 
+class PngChunkTypeTest(unittest.TestCase):
+    def test_unknown_critical_chunk_is_rejected(self):
+        compressed = zlib.compress(b"\x00" * 5)
+        for critical_chunk in ((b"CgBI", b""), (b"ABCD", b"private")):
+            for chunks in (
+                [
+                    (b"IHDR", ihdr_payload()),
+                    critical_chunk,
+                    (b"IDAT", compressed),
+                    (b"IEND", b""),
+                ],
+                [
+                    (b"IHDR", ihdr_payload()),
+                    (b"IDAT", compressed),
+                    critical_chunk,
+                    (b"IEND", b""),
+                ],
+            ):
+                with self.subTest(chunk_type=critical_chunk[0], chunks=chunks):
+                    data = assemble_png(chunks)
+
+                    with self.assertRaisesRegex(
+                        ValueError, f"critical chunk {critical_chunk[0].decode()}"
+                    ):
+                        read_png_info(data)
+                    with self.assertRaisesRegex(
+                        ValueError, f"critical chunk {critical_chunk[0].decode()}"
+                    ):
+                        decode_rgba(data)
+
+    def test_unknown_ancillary_chunk_is_ignored(self):
+        data = png_bytes(
+            1,
+            1,
+            zlib.compress(b"\x00" * 5),
+            [(b"prVt", b"proprietary"), (b"unKn", b"")],
+        )
+
+        self.assertEqual(read_png_info(data).width, 1)
+        self.assertEqual(decode_rgba(data), b"\x00\x00\x00\x00")
+
+    def test_unknown_ancillary_chunk_after_idat_is_ignored(self):
+        data = assemble_png(
+            [
+                (b"IHDR", ihdr_payload()),
+                (b"IDAT", zlib.compress(b"\x00" * 5)),
+                (b"prVt", b"proprietary"),
+                (b"IEND", b""),
+            ]
+        )
+
+        self.assertEqual(decode_rgba(data), b"\x00\x00\x00\x00")
+
+    def test_non_alphabetic_chunk_type_is_rejected(self):
+        for chunk_type in (b"AB1D", b"ab d", b"aBc\x00"):
+            with self.subTest(chunk_type=chunk_type):
+                data = png_bytes(1, 1, zlib.compress(b"\x00" * 5), [(chunk_type, b"")])
+
+                with self.assertRaisesRegex(ValueError, "invalid PNG chunk type"):
+                    read_png_info(data)
+                with self.assertRaisesRegex(ValueError, "invalid PNG chunk type"):
+                    decode_rgba(data)
+
+    def test_known_chunks_are_accepted(self):
+        data = assemble_png(
+            [
+                (b"IHDR", ihdr_payload(color_type=3)),
+                (b"PLTE", b"\x00\x00\x00"),
+                (b"tEXt", b"Comment\x00hello"),
+                (b"IDAT", zlib.compress(b"\x00" * 2)),
+                (b"IEND", b""),
+            ]
+        )
+
+        info = read_png_info(data)
+
+        self.assertEqual((info.width, info.height, info.color_type), (1, 1, 3))
+
+
 if __name__ == "__main__":
     unittest.main()
