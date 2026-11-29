@@ -1,6 +1,7 @@
 #include "socket.hpp"
 
 #include <astia/api/errno.h>
+#include <astia/arch/timer.hpp>
 #include <astia/fs/ready.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/net/neighbour.hpp>
@@ -35,8 +36,7 @@ namespace astia::tcp {
             const u8 host[4] = {address.data[2], address.data[3], address.data[4],
                                 address.data[5]};
 
-            out.host =
-                net::link_address::from_address(net::address_family::inet, host, 4);
+            out.host = net::address::from_address(net::address_family::inet, host, 4);
             out.port = static_cast<u16>((static_cast<u16>(address.data[0]) << 8) |
                                         address.data[1]);
 
@@ -94,8 +94,8 @@ namespace astia::tcp {
 
             out.egress           = link;
             out.link_destination = resolved.value;
-            out.source      = net::link_address::from_address(net::address_family::inet,
-                                                              local->bytes, 4);
+            out.source =
+                net::address::from_address(net::address_family::inet, local->bytes, 4);
             out.destination = destination.host;
 
             co_return 0;
@@ -284,6 +284,38 @@ namespace astia::tcp {
                 return 0;
             }
 
+            long setsockopt(u32 level, u32 name, u32 value) override {
+                if (level == SOL_SOCKET && name == SO_KEEPALIVE) {
+                    _keepalive = value != 0;
+                }
+                else if (level == IPPROTO_TCP) {
+                    switch (name) {
+                    case TCP_KEEPIDLE:
+                        _keepalive_idle = value == 0 ? 1 : value;
+
+                        break;
+                    case TCP_KEEPINTVL:
+                        _keepalive_interval = value == 0 ? 1 : value;
+
+                        break;
+                    case TCP_KEEPCNT:
+                        _keepalive_count = value == 0 ? 1 : value;
+
+                        break;
+                    case TCP_NODELAY:
+                        break;
+                    default:
+                        return -ENOPROTOOPT;
+                    }
+                }
+                else
+                    return -ENOPROTOOPT;
+
+                apply_keepalive();
+
+                return 0;
+            }
+
             long getsockopt(u32 level, u32 name, u32* value) override {
                 if (value == nullptr)
                     return -EINVAL;
@@ -356,6 +388,7 @@ namespace astia::tcp {
                 }
 
                 attach();
+                apply_keepalive();
 
                 return 0;
             }
@@ -382,9 +415,9 @@ namespace astia::tcp {
 
                 _owner.retain(*child);
 
-                result.handle = mm::share<tcp_socket>(_owner, *child);
+                auto socket = mm::share<tcp_socket>(_owner, *child);
 
-                if (!result.handle) {
+                if (!socket) {
                     _owner.release(*child);
 
                     result.fd = -ENOMEM;
@@ -392,7 +425,9 @@ namespace astia::tcp {
                     co_return result;
                 }
 
-                result.peer = to_sockaddr_value(child->remote);
+                socket->inherit(*this);
+                result.handle = socket;
+                result.peer   = to_sockaddr_value(child->remote);
 
                 co_return result;
             }
@@ -441,6 +476,7 @@ namespace astia::tcp {
                 }
 
                 attach();
+                apply_keepalive();
 
                 const auto established = co_await _connection->wait_established(token);
 
@@ -496,6 +532,27 @@ namespace astia::tcp {
             }
 
             private:
+            void inherit(tcp_socket& parent) {
+                _keepalive          = parent._keepalive;
+                _keepalive_idle     = parent._keepalive_idle;
+                _keepalive_interval = parent._keepalive_interval;
+                _keepalive_count    = parent._keepalive_count;
+
+                apply_keepalive();
+            }
+
+            void apply_keepalive() {
+                if (_connection == nullptr)
+                    return;
+
+                const u32 hz = astia::arch::timer_hz();
+
+                _owner.configure_keepalive(
+                    *_connection, _keepalive, _keepalive_idle * hz,
+                    _keepalive_interval * hz,
+                    static_cast<u8>(_keepalive_count > 255 ? 255 : _keepalive_count));
+            }
+
             static void on_ready(void* context) {
                 auto* socket = static_cast<tcp_socket*>(context);
 
@@ -527,7 +584,11 @@ namespace astia::tcp {
             }
 
             tcp_protocol& _owner;
-            connection*   _connection = nullptr;
+            connection*   _connection         = nullptr;
+            bool          _keepalive          = false;
+            u32           _keepalive_idle     = 7200;
+            u32           _keepalive_interval = 75;
+            u32           _keepalive_count    = 9;
             endpoint      _local{};
             bool          _bound = false;
 
