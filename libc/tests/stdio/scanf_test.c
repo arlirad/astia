@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -132,6 +133,99 @@ static int canaries_intact(const uint32_t* lead, const uint32_t* tail) {
            tail[1] == CANARY;
 }
 
+#define GUARD_BYTE 0x5Au
+
+static int guard_intact(const unsigned char* storage, size_t start, size_t width,
+                        size_t total) {
+    size_t i;
+
+    for (i = 0; i < total; i++) {
+        if (i < start || i >= start + width) {
+            if (storage[i] != GUARD_BYTE)
+                return 0;
+        }
+    }
+
+    return 1;
+}
+
+#define CHECK_COUNT(format, type)                                                      \
+    do {                                                                               \
+        memset(storage, GUARD_BYTE, sizeof storage);                                   \
+        value = 0;                                                                     \
+        CHECK(sscanf("12 34", "%d" format "%d", &value, (type*) (void*) (storage + 8), \
+                     &value) == 2);                                                    \
+        CHECK(*(type*) (void*) (storage + 8) == 2);                                    \
+        CHECK(guard_intact(storage, 8, sizeof(type), sizeof storage));                 \
+    } while (0)
+
+static void test_count_modifiers(void) {
+    _Alignas(16) unsigned char storage[24];
+
+    int value;
+
+    value = 0;
+
+    CHECK_COUNT("%hhn", signed char);
+    CHECK_COUNT("%hn", short);
+    CHECK_COUNT("%n", int);
+    CHECK_COUNT("%ln", long);
+    CHECK_COUNT("%lln", long long);
+    CHECK_COUNT("%zn", size_t);
+    CHECK_COUNT("%jn", intmax_t);
+    CHECK_COUNT("%tn", ptrdiff_t);
+}
+
+static void test_count_after_failure(void) {
+    _Alignas(16) unsigned char storage[24];
+
+    int value;
+    int other;
+
+    value = 0;
+    other = -1;
+
+    memset(storage, GUARD_BYTE, sizeof storage);
+
+    CHECK(sscanf("12x", "%d%hhn%d", &value, (signed char*) (void*) (storage + 8),
+                 &other) == 1);
+    CHECK(value == 12 && other == -1);
+    CHECK(*(signed char*) (void*) (storage + 8) == 2);
+    CHECK(guard_intact(storage, 8, sizeof(signed char), sizeof storage));
+
+    memset(storage, GUARD_BYTE, sizeof storage);
+
+    CHECK(sscanf("-42", "%d%n", &value, (int*) (void*) (storage + 8)) == 1);
+    CHECK(value == -42 && *(int*) (void*) (storage + 8) == 3);
+    CHECK(guard_intact(storage, 8, sizeof(int), sizeof storage));
+}
+
+static void test_suppressed_count(void) {
+    _Alignas(16) unsigned char storage[24];
+
+    int  value;
+    char c;
+
+    value = 0;
+    c     = 'Z';
+
+    memset(storage, GUARD_BYTE, sizeof storage);
+
+    CHECK(sscanf("abc", "%*n") == 0);
+    CHECK(guard_intact(storage, 8, sizeof(int), sizeof storage));
+
+    CHECK(sscanf("abc", "%*n%c", &c) == 0);
+    CHECK(c == 'Z');
+    CHECK(guard_intact(storage, 8, sizeof(int), sizeof storage));
+
+    value = 0;
+    c     = 'Z';
+
+    CHECK(sscanf("7abc", "%d%*n%c", &value, &c) == 1);
+    CHECK(value == 7 && c == 'Z');
+    CHECK(guard_intact(storage, 8, sizeof(int), sizeof storage));
+}
+
 static void test_wide_char(void) {
     struct {
         uint32_t lead[2];
@@ -157,6 +251,11 @@ static void test_wide_char(void) {
     {
         int pos = -1;
 
+        /*
+         * This libc's streams are byte-oriented, so %n counts bytes consumed.
+         * For these single-byte characters that is also the wide-character
+         * count; a multibyte %lc would report the bytes it decoded.
+         */
         CHECK(sscanf("abc", "%2lc%n", &box.chars[0], &pos) == 1);
         CHECK(box.chars[0] == (wint_t) L'a' && box.chars[1] == (wint_t) L'b' && pos == 2);
     }
@@ -463,6 +562,9 @@ int main(void) {
     test_wide_char();
     test_wide_string();
     test_narrow_unchanged();
+    test_count_modifiers();
+    test_count_after_failure();
+    test_suppressed_count();
     test_scanset_long();
     test_scanset_ranges();
     test_scanset_negation();

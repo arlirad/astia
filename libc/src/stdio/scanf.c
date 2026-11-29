@@ -334,7 +334,8 @@ static int scan_engine(struct scan_input* in, const char* format, va_list ap) {
 
             width = conversion_width(&p);
 
-            if (*p == 'h' || *p == 'l' || *p == 'L' || *p == 'z') {
+            if (*p == 'h' || *p == 'l' || *p == 'L' || *p == 'z' || *p == 'j' ||
+                *p == 't') {
                 length = *p++;
 
                 if ((length == 'h' && *p == 'h') || (length == 'l' && *p == 'l')) {
@@ -396,6 +397,10 @@ static int scan_engine(struct scan_input* in, const char* format, va_list ap) {
                                 *va_arg(ap, short*) = (short) signed_value;
                             else if (length == 'z')
                                 *va_arg(ap, long*) = (long) signed_value;
+                            else if (length == 'j')
+                                *va_arg(ap, intmax_t*) = (intmax_t) signed_value;
+                            else if (length == 't')
+                                *va_arg(ap, ptrdiff_t*) = (ptrdiff_t) signed_value;
                             else
                                 *va_arg(ap, int*) = (int) signed_value;
                         }
@@ -412,6 +417,10 @@ static int scan_engine(struct scan_input* in, const char* format, va_list ap) {
                                 *va_arg(ap, unsigned short*) =
                                     (unsigned short) unsigned_value;
                             else if (length == 'z')
+                                *va_arg(ap, size_t*) = (size_t) unsigned_value;
+                            else if (length == 'j')
+                                *va_arg(ap, uintmax_t*) = (uintmax_t) unsigned_value;
+                            else if (length == 't')
                                 *va_arg(ap, size_t*) = (size_t) unsigned_value;
                             else
                                 *va_arg(ap, unsigned int*) =
@@ -585,14 +594,37 @@ static int scan_engine(struct scan_input* in, const char* format, va_list ap) {
                 }
             }
             else if (spec == 'n') {
-                if (!suppress) {
-                    if (length == 'l')
+                /*
+                 * %n stores the number of characters consumed by this call so
+                 * far.  Streams here are byte-oriented (there is no fwide), so
+                 * the count is in bytes; %lc and %ls count the bytes they
+                 * decoded, not the resulting wide characters.  Assignment
+                 * suppression with %n is undefined, so treat it as a matching
+                 * failure.
+                 */
+                if (suppress) {
+                    ok = 0;
+                }
+                else {
+                    if (length == 'H')
+                        *va_arg(ap, signed char*) = (signed char) in->count;
+                    else if (length == 'h')
+                        *va_arg(ap, short*) = (short) in->count;
+                    else if (length == 'l')
                         *va_arg(ap, long*) = (long) in->count;
+                    else if (length == 'L')
+                        *va_arg(ap, long long*) = (long long) in->count;
+                    else if (length == 'z')
+                        *va_arg(ap, size_t*) = in->count;
+                    else if (length == 'j')
+                        *va_arg(ap, intmax_t*) = (intmax_t) in->count;
+                    else if (length == 't')
+                        *va_arg(ap, ptrdiff_t*) = (ptrdiff_t) in->count;
                     else
                         *va_arg(ap, int*) = (int) in->count;
-                }
 
-                ok = 1;
+                    ok = 1;
+                }
             }
             else {
                 matched = 0;
