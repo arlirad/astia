@@ -318,6 +318,141 @@ static void recvmsg_unnamed_unix_peer_reports_zero(void) {
     close(fds[1]);
 }
 
+static void recvfrom_stream_pair(void) {
+    int fds[2] = {-1, -1};
+
+    static const char payload[] = "stream-recvfrom";
+
+    char received[sizeof payload];
+
+    struct sockaddr_un from;
+    socklen_t          from_length = sizeof from;
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) {
+        CHECK(0);
+
+        return;
+    }
+
+    __builtin_memset(&from, 0xaa, sizeof from);
+
+    CHECK(send(fds[0], payload, sizeof payload, 0) == (long) sizeof payload);
+    CHECK(recvfrom(fds[1], received, sizeof received, 0, (struct sockaddr*) &from,
+                   &from_length) == (long) sizeof payload);
+    CHECK(__builtin_memcmp(received, payload, sizeof payload) == 0);
+    CHECK(from_length == 0);
+
+    for (unsigned long i = 0; i < sizeof from; ++i) {
+        CHECK(((const unsigned char*) &from)[i] == 0xaa);
+    }
+
+    close(fds[0]);
+    close(fds[1]);
+}
+
+static void recvfrom_stream_null_address(void) {
+    int fds[2] = {-1, -1};
+
+    static const char payload[] = "stream-null-address";
+
+    char received[sizeof payload];
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) {
+        CHECK(0);
+
+        return;
+    }
+
+    CHECK(send(fds[0], payload, sizeof payload, 0) == (long) sizeof payload);
+    CHECK(recvfrom(fds[1], received, sizeof received, 0, NULL, NULL) ==
+          (long) sizeof payload);
+    CHECK(__builtin_memcmp(received, payload, sizeof payload) == 0);
+
+    close(fds[0]);
+    close(fds[1]);
+}
+
+static void recvfrom_stream_honours_flags(void) {
+    int fds[2] = {-1, -1};
+
+    static const char payload[] = "stream-flags";
+
+    char received[sizeof payload];
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) {
+        CHECK(0);
+
+        return;
+    }
+
+    CHECK(send(fds[0], payload, sizeof payload, 0) == (long) sizeof payload);
+
+    CHECK(recvfrom(fds[1], received, sizeof received, MSG_PEEK, NULL, NULL) ==
+          (long) sizeof payload);
+    CHECK(__builtin_memcmp(received, payload, sizeof payload) == 0);
+    CHECK(recvfrom(fds[1], received, sizeof received, 0, NULL, NULL) ==
+          (long) sizeof payload);
+    CHECK(__builtin_memcmp(received, payload, sizeof payload) == 0);
+
+    errno = 0;
+
+    CHECK(recvfrom(fds[1], received, sizeof received, MSG_DONTWAIT, NULL, NULL) == -1);
+    CHECK(errno == EAGAIN || errno == EWOULDBLOCK);
+
+    close(fds[0]);
+    close(fds[1]);
+}
+
+static void recvfrom_matches_recvmsg_datagram_source(void) {
+    int fds[2];
+
+    struct sockaddr_in addresses[2];
+    struct sockaddr_in from_recvfrom;
+    struct sockaddr_in from_recvmsg;
+
+    static const char payload[] = "udp-source-parity";
+
+    char received[sizeof payload];
+
+    struct iovec  iov      = {received, sizeof received};
+    struct msghdr incoming = {0};
+
+    socklen_t from_recvfrom_length;
+
+    if (make_udp_pair(fds, addresses) != 0) {
+        CHECK(0);
+
+        return;
+    }
+
+    from_recvfrom_length = sizeof from_recvfrom;
+
+    CHECK(sendto(fds[1], payload, sizeof payload, 0, (struct sockaddr*) &addresses[0],
+                 sizeof addresses[0]) == (long) sizeof payload);
+    CHECK(recvfrom(fds[0], received, sizeof received, 0,
+                   (struct sockaddr*) &from_recvfrom,
+                   &from_recvfrom_length) == (long) sizeof payload);
+    CHECK(__builtin_memcmp(received, payload, sizeof payload) == 0);
+    CHECK(from_recvfrom_length == sizeof from_recvfrom);
+
+    incoming.msg_name    = &from_recvmsg;
+    incoming.msg_namelen = sizeof from_recvmsg;
+    incoming.msg_iov     = &iov;
+    incoming.msg_iovlen  = 1;
+
+    CHECK(sendto(fds[1], payload, sizeof payload, 0, (struct sockaddr*) &addresses[0],
+                 sizeof addresses[0]) == (long) sizeof payload);
+    CHECK(recvmsg(fds[0], &incoming, 0) == (long) sizeof payload);
+    CHECK(__builtin_memcmp(received, payload, sizeof payload) == 0);
+    CHECK(incoming.msg_namelen == from_recvfrom_length);
+    CHECK(from_recvmsg.sin_family == from_recvfrom.sin_family);
+    CHECK(from_recvmsg.sin_port == from_recvfrom.sin_port);
+    CHECK(from_recvmsg.sin_addr.s_addr == from_recvfrom.sin_addr.s_addr);
+
+    close(fds[0]);
+    close(fds[1]);
+}
+
 int main(void) {
     int fds[2] = {-1, -1};
     int value  = 0;
@@ -328,11 +463,15 @@ int main(void) {
 
     sendto_null_destination_connected();
     sendto_null_destination_unconnected();
+    recvfrom_stream_pair();
+    recvfrom_stream_null_address();
+    recvfrom_stream_honours_flags();
     recvmsg_reports_udp_source_unconnected();
     recvmsg_reports_udp_source_connected();
     recvmsg_truncates_udp_source_silently();
     recvmsg_without_name_still_receives();
     recvmsg_unnamed_unix_peer_reports_zero();
+    recvfrom_matches_recvmsg_datagram_source();
 
     CHECK(socketpair(AF_UNIX, SOCK_DGRAM, 0, fds) == 0);
 
