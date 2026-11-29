@@ -44,6 +44,14 @@
   background: #555;
 }
 
+.command-copy-failed {
+  border-color: var(--danger);
+}
+
+.command-copy-failed:hover {
+  border-color: var(--danger);
+}
+
 .command pre {
   overflow-x: auto;
   margin: 0;
