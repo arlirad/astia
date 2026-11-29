@@ -21,9 +21,11 @@ The default delimiter is a tab. `-d DELIM` selects the field delimiter: DELIM
 is either one byte or one of the escapes `\t`, `\n`, and `\\`. `-f LIST` is
 required.
 
-LIST is a comma-separated list of field numbers and ranges. Field numbers run
-from 1 through 64. Each item is one of `N`, `N-M`, `N-`, or `-M`; `N-` selects
-through field 64 and `-M` selects fields 1 through M. Selected fields are
+LIST is a comma-separated list of field numbers and ranges. Field numbers are
+positive decimal values with no fixed upper limit beyond the largest value the
+parser can represent (an `unsigned long`); a value that overflows it is
+rejected. Each item is one of `N`, `N-M`, `N-`, or `-M`; `N-` selects through
+the end of the line and `-M` selects fields 1 through M. Selected fields are
 written in input order and joined with the delimiter.
 
 ## OPTIONS
@@ -53,7 +55,8 @@ line.
 Diagnostics are written to standard error. An unknown option prints
 `cut: unknown option`. Invalid or missing option operands print the usage
 line. An empty or multi-character delimiter prints
-`cut: the delimiter must be a single character`.
+`cut: the delimiter must be a single character`. A field number too large for
+the parser prints `cut: field number is too large`.
 
 ## NOTES
 
