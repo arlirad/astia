@@ -59,7 +59,9 @@ cp "$build/runner" "$build/root/sbin/init"
 
 log=$build/qemu.log
 set +e
-timeout 120 "$qemu" -kernel "$kernel" -initrd "$build/initrd.cpio" \
+# CTest gives this test TIMEOUT 300; keep the script's own ceiling below it so a
+# real hang is reported by the script (status 124) instead of CTest killing it.
+timeout "${SYSUTILS_QEMU_TIMEOUT:-285}" "$qemu" -kernel "$kernel" -initrd "$build/initrd.cpio" \
     -serial "file:$log" \
     -display none \
     -monitor none \
@@ -79,16 +81,15 @@ for pattern in "SYSUTILS_OK" "ID STATE FLAGS REFS DEPS SIZE NAME" "name: " \
     "modopen: /missing-module.o:" "runner: lifecycle module token " \
     "runner: lifecycle module closed" \
     "runner: netctl control socket ready" \
-    "modopen: /lib/sysutils-lifecycle.km: Operation not permitted"; do
+    "runner: non-root modls denied: Operation not permitted" \
+    "runner: non-root modstat denied: Operation not permitted" \
+    "runner: non-root modopen denied: Operation not permitted" \
+    "runner: non-root modclose denied: Operation not permitted" \
+    "runner: non-root module list unchanged"; do
     if ! grep -qF "$pattern" "$log"; then
         echo "sysutils smoke: missing output: $pattern" >&2
         exit 1
     fi
 done
-
-if ! grep -Eq "modclose: [0-9]+:[0-9]+: Operation not permitted" "$log"; then
-    echo "sysutils smoke: missing non-root modclose denial" >&2
-    exit 1
-fi
 
 echo "sysutils smoke: PASS"

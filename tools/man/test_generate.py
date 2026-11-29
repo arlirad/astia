@@ -463,7 +463,7 @@ class GenerateTest(unittest.TestCase):
         self.assertIn("null path returns EINVAL", execve)
         self.assertIn("ENAMETOOLONG", execve)
         self.assertIn("libc/src/sys/unistd.c", execve)
-        self.assertIn("exec_loader.cpp", execve)
+        self.assertIn("kernel/src/elf/loader/exec.cpp", execve)
         waitpid = (REPO_ROOT / "docs/2/proc/process/waitpid.md").read_text()
         self.assertIn("astia_waitpid_options", waitpid)
         self.assertIn("WNOHANG", waitpid)
@@ -2886,6 +2886,22 @@ class LinkValidatorTest(unittest.TestCase):
     def test_reference_missing_fragment_is_rejected(self):
         self._target()
         self._assert_invalid("# Page\n\n[details][ref]\n\n[ref]: target.md#absent\n")
+
+    def test_repository_blob_link_is_validated(self):
+        self._target()
+        self._check(
+            "# Page\n\n[target](https://github.com/arlirad/astia/blob/main/docs/target.md)\n"
+        )
+
+    def test_repository_blob_missing_file_is_rejected(self):
+        self._assert_invalid(
+            "# Page\n\n[gone](https://github.com/arlirad/astia/blob/main/docs/gone.md)\n"
+        )
+
+    def test_external_repository_blob_link_is_ignored(self):
+        self._check(
+            "# Page\n\n[other](https://github.com/other/project/blob/main/docs/gone.md)\n"
+        )
 
     def test_self_fragment_link_is_validated(self):
         self._check("# Page\n\n## Local Section\n\n[jump](#local-section)\n")

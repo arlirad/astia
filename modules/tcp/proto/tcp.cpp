@@ -35,6 +35,15 @@ namespace astia::tcp {
             return 4u * smss;
         }
 
+        u32 scaled_window(const connection& value, u16 window) {
+            return static_cast<u32>(window) << (value.ws_enabled ? value.snd_wscale : 0);
+        }
+
+        /// One receive ring per TCB.  The pool lives in module BSS so
+        /// protocol instances (including stack-hosted tests) stay small; a
+        /// module runs exactly one protocol instance.
+        u8 rx_pool[tcp_protocol::max_connections][connection::rx_capacity];
+
         void drive(core::task<void> operation) {
             while (!operation.done()) {
                 if (!operation.resume())
@@ -56,6 +65,8 @@ namespace astia::tcp {
         struct tcp_options {
             u16        mss            = 0;
             bool       sack_permitted = false;
+            bool       window_scale   = false;
+            u8         ws_shift       = 0;
             bool       timestamp      = false;
             u32        tsval          = 0;
             u32        tsecr          = 0;
@@ -100,6 +111,14 @@ namespace astia::tcp {
                 }
                 else if (kind == 4 && length == 2) {
                     result.sack_permitted = true;
+                }
+                else if (kind == 3 && length == 3) {
+                    u8 shift = 0;
+
+                    if (payload.peek(offset + 2, &shift, 1)) {
+                        result.window_scale = true;
+                        result.ws_shift     = shift > 14 ? 14 : shift;
+                    }
                 }
                 else if (kind == 8 && length == 10) {
                     u8 value[8]{};
@@ -191,13 +210,14 @@ namespace astia::tcp {
 
                 new (&value) connection();
 
-                value.used     = true;
-                value.window   = 4096;
-                value.state    = connection_state::closed;
-                value.parent   = 0xffff;
-                value.owner    = this;
-                value.cwnd     = initial_window(mss);
-                value.ssthresh = 65535;
+                value.used      = true;
+                value.window    = 4096;
+                value.state     = connection_state::closed;
+                value.parent    = 0xffff;
+                value.owner     = this;
+                value.cwnd      = initial_window(mss);
+                value.ssthresh  = 65535;
+                value.rx_buffer = rx_pool[static_cast<usz>(&value - _connections)];
 
                 return &value;
             }
@@ -453,7 +473,9 @@ namespace astia::tcp {
         value->snd_nxt          = value->snd_una;
         value->rcv_nxt          = static_cast<u32>(header.sequence) + 1;
         value->peer_mss         = negotiated_mss(options);
-        value->peer_window      = header.window;
+        value->ws_enabled       = options.window_scale;
+        value->snd_wscale       = options.window_scale ? options.ws_shift : 0;
+        value->peer_window      = scaled_window(*value, header.window);
         value->last_peer_window = header.window;
         value->cwnd             = initial_window(value->peer_mss);
         value->sack_ok          = options.sack_permitted;
@@ -572,7 +594,7 @@ namespace astia::tcp {
                                    header.window == value.last_peer_window;
 
             value.last_peer_window = header.window;
-            value.peer_window      = header.window;
+            value.peer_window      = scaled_window(value, header.window);
 
             if (value.persisting && header.window != 0)
                 stop_persist(value);
@@ -629,6 +651,9 @@ namespace astia::tcp {
                     value.in_recovery = false;
                     value.cwnd        = value.ssthresh;
                 }
+                else if (value.in_recovery) {
+                    retransmit_hole(value);
+                }
                 else if (!value.in_recovery && acknowledged != 0) {
                     if (value.cwnd < value.ssthresh) {
                         // Slow start: at most one SMSS per ACK.
@@ -655,10 +680,14 @@ namespace astia::tcp {
             else if (duplicate) {
                 ++value.dup_acks;
 
-                if (value.dup_acks == 3)
+                if (value.dup_acks == 3) {
                     fast_retransmit(value);
-                else if (value.dup_acks > 3 && value.in_recovery)
+                }
+                else if (value.dup_acks > 3 && value.in_recovery) {
                     value.cwnd += value.peer_mss;
+
+                    retransmit_hole(value);
+                }
             }
 
             notify(value, event_window);
@@ -671,7 +700,9 @@ namespace astia::tcp {
 
                 value.rcv_nxt          = seq + 1;
                 value.peer_mss         = negotiated_mss(options);
-                value.peer_window      = header.window;
+                value.ws_enabled       = options.window_scale;
+                value.snd_wscale       = options.window_scale ? options.ws_shift : 0;
+                value.peer_window      = scaled_window(value, header.window);
                 value.last_peer_window = header.window;
                 value.cwnd             = initial_window(value.peer_mss);
                 value.sack_ok          = options.sack_permitted;
@@ -699,7 +730,7 @@ namespace astia::tcp {
 
         if (value.state == connection_state::syn_received) {
             if ((flags & flag_ack) && ack == value.snd_nxt) {
-                value.peer_window      = header.window;
+                value.peer_window      = scaled_window(value, header.window);
                 value.last_peer_window = header.window;
                 value.cwnd             = initial_window(value.peer_mss);
                 value.state            = connection_state::established;
@@ -846,6 +877,15 @@ namespace astia::tcp {
             out[length++] = 4;
             out[length++] = static_cast<u8>(mss >> 8);
             out[length++] = static_cast<u8>(mss & 0xff);
+
+            // Window scaling is negotiated only in the handshake.  Our SYN
+            // always offers it; the SYN-ACK answers only when the peer did.
+            if ((flags & flag_ack) == 0 || value.ws_enabled) {
+                out[length++] = 3;
+                out[length++] = 3;
+                out[length++] = connection::window_shift;
+            }
+
             out[length++] = 4; // SACK-permitted
             out[length++] = 2;
         }
@@ -1086,11 +1126,28 @@ namespace astia::tcp {
             return;
 
         lost->retransmitted = true;
+        lost->recovery_sent = true;
 
         drive(send_segment(value, lost->flags, lost->seq, value.rcv_nxt,
                            span<const u8>(lost->data, lost->length), false));
 
         restart_timer(value);
+    }
+
+    void tcp_protocol::retransmit_hole(connection& value) {
+        // RFC 6675-style NextSeg: the first un-SACKed segment that has not
+        // already been repaired in this recovery episode.
+        for (connection::unacked_segment& segment : value.unacked) {
+            if (!segment.used || segment.sacked || segment.recovery_sent)
+                continue;
+
+            segment.recovery_sent = true;
+
+            drive(send_segment(value, segment.flags, segment.seq, value.rcv_nxt,
+                               span<const u8>(segment.data, segment.length), false));
+
+            return;
+        }
     }
 
     void tcp_protocol::enter_time_wait(connection& value) {
@@ -1756,11 +1813,17 @@ namespace astia::tcp {
 
         header->set_flags(flags);
 
-        header->window         = static_cast<u16>(value.rx_space());
+        const u32 space = value.rx_space();
+        u32 advertised  = value.ws_enabled ? space >> connection::window_shift : space;
+
+        if (advertised > 65535)
+            advertised = 65535;
+
+        header->window         = static_cast<u16>(advertised);
         header->checksum_value = 0;
         header->urgent         = 0;
 
-        value.advertised_window = header->window;
+        value.advertised_window = space;
 
         const auto pseudo = pseudo_for(value.source, value.destination,
                                        static_cast<u16>(builder.length()));
@@ -1792,6 +1855,7 @@ namespace astia::tcp {
                 segment.sent_at       = now;
                 segment.retransmitted = false;
                 segment.sacked        = false;
+                segment.recovery_sent = false;
 
                 for (usz index = 0; index < payload.size(); ++index) {
                     segment.data[index] = payload.data()[index];

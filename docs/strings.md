@@ -98,8 +98,8 @@ In `kernel/`, `modules/`, and `libc/`:
   `using str = ...`
 - `using std::string;` in a header or kernel/module source
 - `#define string ...`, `#define string_ ...`, or any macro aliasing the type
-- a second owning string type (`basic_string`, `small_string`, `text`,
-  `string_buffer` as an `astia` type)
+- a second owning string type in namespace astia: `basic_string`,
+  `small_string`, `text`, `string_buffer`
 - `<string>` or `<string_view>` in kernel/module production translation units
 - free functions named `string_*` other than the documented C-string
   `string_equal(const char*, const char*)`
@@ -108,10 +108,14 @@ In `kernel/`, `modules/`, and `libc/`:
 ## Guard
 
 `tools/check_string_naming.sh` enforces the rules above and runs in
-`.github/workflows/kernel-ci.yml`. It fails on the retired `string_*` view
-helpers, on `<string>`/`std::string` in kernel and module production sources,
+`.github/workflows/kernel-ci.yml`. It parses the forbidden alias, macro, and
+second-owning-type names out of this section, so this file remains the only
+list. It fails on the retired `string_*` view helpers, on the forbidden
+aliases (`using` declarations, `#define` macros, and alternative owning
+types), on `<string>`/`std::string` in kernel and module production sources,
 and on any `astia::string` qualifier, so the owning type can only be named
-through `astia::strings`.
+through `astia::strings`. `tools/test_check_string_naming.sh` proves each
+forbidden name is caught and that adding one here makes the guard fail.
 
 ## Example
 

@@ -25,11 +25,11 @@ vtables that a live mount still points at.
 
 ## Layers
 
-- `ext4_reader` is the original read-only parser: bounded callback I/O,
+- `reader` is the original read-only parser: bounded callback I/O,
   superblock and feature validation, group descriptors, inodes, extent trees,
   classic and indexed directory entries, and regular-file reads. The mount does
   not use it; it is retained for pure host unit tests.
-- `volume` (`ext4_disk.*`) owns superblock and group-descriptor parsing, inode
+- `volume` (`disk.*`) owns superblock and group-descriptor parsing, inode
   records, sector/block I/O, the metadata_csum seed and verification, and the
   journal hooks. It is the only path the mount uses to reach the device.
 - `space` allocates and frees blocks and inodes through the group bitmaps and
@@ -51,7 +51,7 @@ vtables that a live mount still points at.
   directories, and writes checksum tails on metadata_csum directories.
 - `journal` implements JBD2 open, replay, checksum upgrade, transactions, and
   checkpointing.
-- `ext4_mount` and `ext4_file` are the VFS adapter: open/create, read/write,
+- `mount` and `file` are the VFS adapter: open/create, read/write,
   mkdir/rmdir, unlink, rename, link, symlink/readlink, chmod/chown/touch,
   truncate, directory enumeration, stat metadata, and sync, with POSIX
   deferred-free semantics and a bounded table of 64 open inodes.

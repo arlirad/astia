@@ -2,12 +2,13 @@ import { TestBed } from '@angular/core/testing';
 import { DOC_PAGES } from '../content';
 import { DocsBrowser } from './docs-browser';
 import type { DocPage } from './docs.model';
+import { CANONICAL_SYSCALL_IDS } from './docs.manifest';
 import { DOC_SYSCALLS_KEY } from './docs-tree';
 
 const SYSCALL_PAGES = DOC_PAGES.filter((page) => page.group === 'Syscall (2)');
 
 const SUBSYSTEM_COUNTS: Readonly<Record<string, number>> = {
-  proc: 43,
+  proc: 46,
   fs: 6,
   abi: 26,
   dl: 2,
@@ -18,7 +19,7 @@ const CATEGORY_COUNTS: Readonly<Record<string, number>> = {
   core: 11,
   ipc: 1,
   memory: 2,
-  process: 19,
+  process: 22,
   signal: 4,
   thread: 6,
   fs: 6,
@@ -80,7 +81,7 @@ describe('DocsBrowser taxonomy', () => {
   }
 
   it('derives exact taxonomy counts and renders them in the tree without filter controls', () => {
-    expect(SYSCALL_PAGES.length).toBe(81);
+    expect(SYSCALL_PAGES.length).toBe(CANONICAL_SYSCALL_IDS.length);
     const subsystems = new Map<string, number>();
     const categories = new Map<string, number>();
     for (const page of SYSCALL_PAGES) {
@@ -154,7 +155,7 @@ describe('DocsBrowser taxonomy', () => {
     expect(syscalls?.getAttribute('aria-level')).toBe('1');
     expect(syscalls?.getAttribute('aria-expanded')).toBe('false');
     expect(rowLabel(syscalls!)).toBe('Syscalls (2)');
-    expect(rowCount(syscalls!)).toBe('81');
+    expect(rowCount(syscalls!)).toBe(String(CANONICAL_SYSCALL_IDS.length));
 
     syscalls?.click();
     fixture.detectChanges();

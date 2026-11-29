@@ -4,8 +4,15 @@
 # The only string types are astia::strings::string and astia::string_view. The
 # string_*-prefixed free functions are retired, and freestanding kernel and
 # module translation units must not reach for the C++ standard library.
+#
+# The forbidden alias, macro, and alternative-type names are parsed out of the
+# "Forbidden" section of docs/strings.md, so the documentation is the single
+# source of truth and the guard cannot drift from it. Pass --print-derived to
+# print the parsed lists instead of checking.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
+
+doc=docs/strings.md
 
 status=0
 
@@ -13,6 +20,62 @@ fail() {
     status=1
     printf '%s\n' "$@"
 }
+
+die() {
+    printf 'string naming check: %s\n' "$*" >&2
+    exit 1
+}
+
+# Wrap lines joined, one bullet per line, for the Forbidden section only.
+forbidden=$(awk '
+    BEGIN { inside = 0 }
+    /^## / { inside = ($0 == "## Forbidden"); next }
+    !inside { next }
+    /^- / { print ""; printf "%s", $0; next }
+    /^[[:space:]]*$/ { next }
+    { printf " %s", $0 }
+    END { print "" }
+' "$doc")
+
+# "`using NAME = ...`" and "`using std::string;`" declarations.
+aliases=$(printf '%s\n' "$forbidden" |
+    grep -F '`using ' |
+    grep -o '`using [^`]*`' |
+    sed -e 's/^`using //' -e 's/`$//' -e 's/[[:space:]]*[=;].*$//' |
+    grep -v 'namespace' || :)
+
+# "`#define NAME ...`" macro aliases.
+macros=$(printf '%s\n' "$forbidden" |
+    grep -F '`#define ' |
+    grep -o '`#define [^`]*`' |
+    sed -e 's/^`#define //' -e 's/`$//' -e 's/[[:space:]].*$//' || :)
+
+# Alternative owning string types listed by the "second owning string type"
+# bullet.
+second_types=$(printf '%s\n' "$forbidden" |
+    grep -F 'second owning string type' |
+    grep -o '`[A-Za-z_][A-Za-z0-9_]*`' |
+    tr -d '`' || :)
+
+[ -n "${aliases}" ] || die "no forbidden aliases parsed from ${doc}"
+[ -n "${macros}" ] || die "no forbidden macros parsed from ${doc}"
+[ -n "${second_types}" ] || die "no alternative string types parsed from ${doc}"
+
+alternation() {
+    awk 'NR > 1 { printf "|" } { printf "%s", $0 }'
+}
+
+alias_pattern="using[[:space:]]+($(printf '%s\n' "${aliases}" | alternation))[[:space:]]*[=;]"
+macro_pattern="#[[:space:]]*define[[:space:]]+($(printf '%s\n' "${macros}" | alternation))\\b"
+second_type_names=$(printf '%s\n' "${second_types}" | alternation)
+second_type_pattern="(^|[^[:alnum:]_])(using|class|struct)[[:space:]]+(${second_type_names})\\b|typedef[^;]*[^[:alnum:]_](${second_type_names})[[:space:]]*;"
+
+if [ "${1:-}" = "--print-derived" ]; then
+    printf '%s\n' "${aliases}" | sed 's/^/alias: /'
+    printf '%s\n' "${macros}" | sed 's/^/macro: /'
+    printf '%s\n' "${second_types}" | sed 's/^/second-type: /'
+    exit 0
+fi
 
 if matches=$(git grep -nE '\bstring_\b|\bstring_(starts_with|compare|before_nul)\b' -- \
         kernel modules libc); then
@@ -28,6 +91,18 @@ fi
 if matches=$(git grep -nE 'astia::string\b' -- kernel modules libc); then
     fail "the owning string type lives in astia::strings; astia::string is retired:" \
         "$matches"
+fi
+
+if matches=$(git grep -nE "${alias_pattern}" -- kernel modules libc); then
+    fail "forbidden string aliases (docs/strings.md):" "$matches"
+fi
+
+if matches=$(git grep -nE "${macro_pattern}" -- kernel modules libc); then
+    fail "forbidden string macro aliases (docs/strings.md):" "$matches"
+fi
+
+if matches=$(git grep -nE "${second_type_pattern}" -- kernel modules libc); then
+    fail "second owning string types are forbidden (docs/strings.md):" "$matches"
 fi
 
 if [ "${status}" -ne 0 ]; then

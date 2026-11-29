@@ -172,12 +172,12 @@ static long mem_write(FILE* f, size_t off, const void* src, size_t n) {
 }
 
 /* Update the caller's view after fflush/fclose.  Seeking past the old end
- * extends with zero bytes here (a permitted implementation choice); the
- * reported size is the smaller of the new length and the current position,
- * as Issue 8 requires. */
-static int mem_publish(FILE* f, int terminate) {
+ * extends with zero bytes here (a permitted implementation choice).  The
+ * reported size is the high-water byte count, excluding the terminating NUL
+ * at data[length], and does not track the stream position: seeking back keeps
+ * earlier bytes reported. */
+static int mem_publish(FILE* f) {
     size_t pos = (size_t) f->pos;
-    size_t size;
 
     if (pos > f->mem.length) {
         if (mem_reserve(f, pos + 1) < 0)
@@ -185,17 +185,13 @@ static int mem_publish(FILE* f, int terminate) {
 
         memset(f->mem.data + f->mem.length, 0, pos - f->mem.length);
 
-        f->mem.length    = pos;
-        f->mem.data[pos] = '\0';
+        f->mem.length = pos;
     }
 
-    size = pos < f->mem.length ? pos : f->mem.length;
-
-    if (terminate)
-        f->mem.data[size] = '\0';
+    f->mem.data[f->mem.length] = '\0';
 
     *f->mem.bufp  = f->mem.data;
-    *f->mem.sizep = size;
+    *f->mem.sizep = f->mem.length;
 
     return 0;
 }
@@ -642,8 +638,8 @@ FILE* open_memstream(char** bufp, size_t* sizep) {
     f->next         = g_open;
     g_open          = f;
 
-    /* POSIX: the caller can read a valid empty string immediately, not
-       only after the first fflush/fclose. */
+    /* The caller can read a valid empty string immediately, not only after
+       the first fflush/fclose; the size counts written bytes only. */
     *bufp  = data;
     *sizep = 0;
 
@@ -846,7 +842,7 @@ int fclose(FILE* f) {
     rc = fflush(f);
 
     if (f->kind == AF_MEM) {
-        if (rc == 0 && mem_publish(f, 1) < 0)
+        if (rc == 0 && mem_publish(f) < 0)
             rc = EOF;
 
         crc = 0;
@@ -1190,7 +1186,7 @@ int fflush(FILE* f) {
     if (flush_pending(f) < 0)
         return EOF;
 
-    if (f->kind == AF_MEM && mem_publish(f, 0) < 0)
+    if (f->kind == AF_MEM && mem_publish(f) < 0)
         return EOF;
 
     return 0;
