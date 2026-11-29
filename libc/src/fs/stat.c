@@ -234,12 +234,15 @@ int mkdirat(int dirfd, const char* path, mode_t mode) {
 }
 
 int mkfifo(const char* path, mode_t mode) {
-    (void) path;
-    (void) mode;
+    if (path == NULL) {
+        errno = EFAULT;
 
-    errno = ENOSYS;
+        return -1;
+    }
 
-    return -1;
+    long rc = __astia_fio_mkfifo(path, (int) (S_IFIFO | (mode & 07777)));
+
+    return rc < 0 ? fail(rc) : 0;
 }
 
 int unlink(const char* path) {

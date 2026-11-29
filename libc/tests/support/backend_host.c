@@ -123,6 +123,9 @@ long __astia_fio_open(const char* path, int flags, int mode) {
     if (flags & FIO_APPEND)
         hf |= O_APPEND;
 
+    if (flags & FIO_NONBLOCK)
+        hf |= O_NONBLOCK;
+
     if (flags & FIO_DIRECTORY)
         hf |= O_DIRECTORY;
 
@@ -448,6 +451,12 @@ long __astia_fio_linkat(int olddirfd, const char* old_path, int newdirfd,
 
 long __astia_fio_mkdirat(int dirfd, const char* path, int mode) {
     long rc = syscall(SYS_mkdirat, dirfd, path, mode);
+
+    return rc < 0 ? -HOST_ERRNO : 0;
+}
+
+long __astia_fio_mkfifo(const char* path, int mode) {
+    long rc = syscall(SYS_mknod, path, S_IFIFO | mode, 0);
 
     return rc < 0 ? -HOST_ERRNO : 0;
 }
