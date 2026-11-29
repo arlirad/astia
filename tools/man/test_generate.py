@@ -2628,6 +2628,68 @@ class GenerateTest(unittest.TestCase):
             self.assertEqual((output / "pl" / "my-notes.7.html").read_text(), "notes")
 
 
+class MarkdownTableTest(unittest.TestCase):
+    def test_two_column_table_renders_table_structure(self):
+        markdown = "| Name | Value |\n| --- | --- |\n| alpha | 1 |\n"
+        _, body = generate.markdown_page(markdown, "table")
+        self.assertEqual(
+            body,
+            "<table><thead><tr><th>Name</th><th>Value</th></tr></thead>"
+            "<tbody><tr><td>alpha</td><td>1</td></tr></tbody></table>",
+        )
+
+    def test_alignment_inline_code_and_link_cells(self):
+        markdown = (
+            "| Left | Center | Right |\n"
+            "|:--|:-:|--:|\n"
+            "| `code` | [docs](https://example.test/a_b?x=1&y=2) | plain |\n"
+        )
+        _, body = generate.markdown_page(markdown, "table")
+        self.assertIn('<th style="text-align: left">Left</th>', body)
+        self.assertIn('<th style="text-align: center">Center</th>', body)
+        self.assertIn('<th style="text-align: right">Right</th>', body)
+        self.assertIn('<td style="text-align: left"><code>code</code></td>', body)
+        self.assertIn(
+            '<td style="text-align: center">'
+            "[docs](https://example.test/a_b?x=1&amp;y=2)</td>",
+            body,
+        )
+        self.assertIn('<td style="text-align: right">plain</td>', body)
+
+    def test_escaped_pipe_stays_inside_its_cell(self):
+        markdown = "| Expr | Meaning |\n| --- | --- |\n| a \\| b | either |\n"
+        _, body = generate.markdown_page(markdown, "table")
+        self.assertIn("<td>a | b</td><td>either</td>", body)
+        self.assertEqual(body.count("<td>"), 2)
+
+    def test_cell_starting_with_dot_is_rendered_as_text(self):
+        markdown = "| Token | Kind |\n| --- | --- |\n| .hidden | directive |\n"
+        _, body = generate.markdown_page(markdown, "table")
+        self.assertIn("<td>.hidden</td><td>directive</td>", body)
+        self.assertNotIn("<ul>", body)
+        self.assertNotIn("<ol>", body)
+
+    def test_surrounding_text_and_non_tables_are_unchanged(self):
+        markdown = (
+            "Intro text.\n"
+            "| A | B |\n"
+            "| --- | --- |\n"
+            "| 1 | 2 |\n"
+            "Outro text.\n"
+            "\n"
+            "a | b\n"
+        )
+        _, body = generate.markdown_page(markdown, "table")
+        self.assertTrue(body.startswith("<p>Intro text.</p><table>"))
+        self.assertIn("</table><p>Outro text.</p><p>a | b</p>", body)
+
+    def test_fenced_table_source_is_not_rendered_as_a_table(self):
+        markdown = "```\n| A | B |\n| --- | --- |\n| 1 | 2 |\n```\n"
+        _, body = generate.markdown_page(markdown, "table")
+        self.assertNotIn("<table>", body)
+        self.assertIn("| A | B |", body)
+
+
 class DocsHeadingFenceTest(unittest.TestCase):
     def test_backtick_fenced_headings_do_not_satisfy(self):
         markdown = (

@@ -116,6 +116,84 @@ def markdown_inline(text: str) -> str:
     return re.sub(r"`([^`\n]+)`", r"<code>\1</code>", escaped)
 
 
+TABLE_DELIMITER_CELL = re.compile(r"^:?-+:?$")
+
+
+def table_cells(line: str) -> list[str] | None:
+    stripped = line.strip()
+    if "|" not in stripped:
+        return None
+    cells: list[str] = []
+    current: list[str] = []
+    index = 0
+    last_was_delimiter = False
+    while index < len(stripped):
+        character = stripped[index]
+        if character == "\\" and index + 1 < len(stripped) and stripped[index + 1] == "|":
+            current.append("|")
+            last_was_delimiter = False
+            index += 2
+            continue
+        if character == "|":
+            cells.append("".join(current))
+            current = []
+            last_was_delimiter = True
+        else:
+            current.append(character)
+            last_was_delimiter = False
+        index += 1
+    cells.append("".join(current))
+    if stripped.startswith("|"):
+        cells.pop(0)
+    if last_was_delimiter and cells:
+        cells.pop()
+    return [cell.strip() for cell in cells] if cells else None
+
+
+def table_alignments(line: str) -> list[str | None] | None:
+    cells = table_cells(line)
+    if not cells:
+        return None
+    alignments: list[str | None] = []
+    for cell in cells:
+        if not TABLE_DELIMITER_CELL.fullmatch(cell):
+            return None
+        left = cell.startswith(":")
+        right = cell.endswith(":")
+        if left and right:
+            alignments.append("center")
+        elif left:
+            alignments.append("left")
+        elif right:
+            alignments.append("right")
+        else:
+            alignments.append(None)
+    return alignments
+
+
+def render_table(
+    header: list[str], alignments: list[str | None], rows: list[list[str]]
+) -> str:
+    def cell(tag: str, text: str, alignment: str | None) -> str:
+        style = f' style="text-align: {alignment}"' if alignment else ""
+        return f"<{tag}{style}>{markdown_inline(text)}</{tag}>"
+
+    head = "".join(
+        cell("th", text, alignments[index]) for index, text in enumerate(header)
+    )
+    body = "".join(
+        "<tr>"
+        + "".join(
+            cell("td", row[index] if index < len(row) else "", alignments[index])
+            for index in range(len(header))
+        )
+        + "</tr>"
+        for row in rows
+    )
+    body = f"<tbody>{body}</tbody>" if body else ""
+    return f"<table><thead><tr>{head}</tr></thead>{body}</table>"
+
+
 def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
     lines = text.splitlines()
     title = fallback_title.replace("-", " ").replace("_", " ").title()
@@ -140,7 +218,10 @@ def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
             list_items.clear()
             list_kind = None
 
-    for line in lines:
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
         if fence is not None:
             if re.match(r"^\s*```", line):
                 language = f' class="language-{html.escape(fence_language, quote=True)}"' if fence_language else ""
@@ -173,6 +254,23 @@ def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
             first_heading = False
             rendered.append(f"<h{level}>{markdown_inline(heading)}</h{level}>")
             continue
+
+        header_cells = table_cells(line)
+        if header_cells and index < len(lines):
+            alignments = table_alignments(lines[index])
+            if alignments is not None and len(alignments) == len(header_cells):
+                flush_paragraph()
+                flush_list()
+                index += 1
+                rows: list[list[str]] = []
+                while index < len(lines) and lines[index].strip():
+                    row = table_cells(lines[index])
+                    if row is None:
+                        break
+                    rows.append(row)
+                    index += 1
+                rendered.append(render_table(header_cells, alignments, rows))
+                continue
 
         item_match = re.match(r"^\s*([-+*]|\d+[.)])\s+(.+?)\s*$", line)
         if item_match:
