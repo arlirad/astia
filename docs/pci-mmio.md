@@ -1,5 +1,12 @@
 # PCI BAR MMIO mapping
 
+The PCI configuration backend prefers ACPI MCFG/ECAM when a validated segment 0
+window covers the target bus, and otherwise uses the architecture's legacy
+mechanism. MCFG parsing and ECAM addressing are described in
+[`acpi.md`](acpi.md#pci-mcfg-and-ecam); ECAM windows are mapped through the same
+owning PCI MMIO mapper and reservation table as BARs, so a BAR cannot overlap an
+active ECAM window.
+
 The x86_64 kernel PCI mapper (`kernel/src/arch/x86_64/init.cpp`) only
 maps BARs whose page-rounded physical start is at or above the write-back
 alias floor:
