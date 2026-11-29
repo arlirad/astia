@@ -6,15 +6,23 @@ This file is the documentation contract for native userspace command
 
 ## Ownership and layout
 
-Syscall implementations remain owned by their subsystem:
+Syscall implementations remain owned by their subsystem. The accepted
+section-2 subsystem names and proc categories are defined by
+`SECTION2_SUBSYSTEMS` and `PROC_CATEGORIES` in `tools/man/docs_manifest.py`:
 
 ```text
-kernel/src/proc/syscalls/<name>.cpp
-kernel/src/fs/syscalls/<name>.cpp
-kernel/src/ipc/syscalls/<name>.cpp
-kernel/src/mm/syscalls/<name>.hpp
-kernel/src/sys/syscalls/<name>.cpp
+kernel/src/proc/syscalls/<name>.cpp              proc core handler
+kernel/src/proc/syscalls/<category>/<name>.cpp   proc category handler
+kernel/src/fs/syscalls/<name>.cpp                fs handler
+kernel/src/dl/syscalls/<name>.cpp                dl handler
+kernel/src/mod/syscalls/<name>.cpp               mod handler
+kernel/src/sys/syscalls/<name>.cpp               sys handler
 ```
+
+A `proc` page records the handler under `kernel/src/proc/syscalls` and its
+category must match the handler's directory, with `core` for a handler
+directly in `syscalls`. An `abi` page records
+`kernel/include/astia/api/syscalls.h` as its source.
 
 Handler comments are no longer documentation sources. Do not add `///`
 man-page blocks to syscall handlers. The authored documentation is:
@@ -24,13 +32,18 @@ docs/1/<name>.md             32 coreutils command pages
 docs/1/mod{open,ls,close,stat}.md
                              four module-management pages, outside the section-1 manifest
 docs/1/netctl.md             network-control page, outside the section-1 manifest
-docs/2/<subsystem>/<category>/<canonical>.md
-                             81 public syscall pages, IDs 0..80
-docs/2/fs/<canonical>.md     fs pages
+docs/2/proc/<category>/<canonical>.md
+                             proc pages, one directory per category
 docs/2/abi/<canonical>.md    public ABI pages
+docs/2/dl/<canonical>.md     dynamic-loader pages
+docs/2/fs/<canonical>.md     filesystem pages
+docs/2/mod/<canonical>.md    module-management pages
 docs/7/<name>.md             seven subsystem overviews
 docs/manifest.json           section 1 command metadata and section 2/7 documentation metadata
 ```
+
+The authored section 2 set is 84 pages, IDs 0..83: 83 public pages plus the
+raw `sigreturn` page.
 
 The manifest preserves canonical names, numeric IDs, subsystems, categories,
 authored source paths, stable route slugs, synopsis text, and `public`/`raw`
@@ -149,7 +162,7 @@ the code block in the authored page.
   `docs-<name>-1` slugs, `docs-1-<name>` aliases, and `<name>(1)` titles;
 - authored `docs/1/<name>.md` paths and `utils/coreutils/src/<name>.c`
   sources;
-- exact public IDs `0..80` and canonical names;
+- exact public IDs `0..83` and canonical names;
 - stable slugs of the form `syscall-<id>-<name-with-dashes>`;
 - source handler paths, including expected shared paths;
 - category and `public`/`raw` synopsis kind;
@@ -266,10 +279,13 @@ as `<name>.2.html` and is titled `<name>(2)`; every section 3 page links as
 different sections are distinct pages and must both remain present.
 
 New syscall-specific documentation takes precedence over fallback metadata.
-The section 3 API metadata is intentionally maintained against
-`libc/include/{fcntl.h,unistd.h,sys/stat.h}` and `libc/src/{sys/unistd.c,fs/stat.c}`;
-it must not imply POSIX behavior that the current native implementation does
-not provide.
+The section 3 API metadata is intentionally maintained against the public
+headers under `libc/include` (`fcntl.h`, `unistd.h`, `poll.h`, `sys/select.h`,
+`sys/stat.h`, and `sys/wait.h`), the kernel C++ API header
+`kernel/include/astia/fs.hpp`, and the native wrappers under `libc/src`
+(`sys/unistd.c`, `fs/stat.c`, `aio/*.c`, `io/*.c`, `process/*.c`, and
+`time/*.c`); it must not imply POSIX behavior that the current native
+implementation does not provide.
 
 ## Visual style
 
@@ -286,8 +302,8 @@ content as one large paragraph when it is naturally a list.
 ## Deployment
 
 The deploy target is `arlia` in the deployment repository. Its build command
-must generate from `kernel/src`, not only `kernel/src/proc`, so `proc`, `fs`,
-`ipc`, and `sys` pages are included.
+must generate from `kernel/src`, not only `kernel/src/proc`, so handlers in
+every subsystem directory are discovered.
 
 The deployed static root is:
 

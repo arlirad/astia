@@ -4,19 +4,16 @@
     <button
       type="button"
       class="command-copy"
+      [class.command-copy-failed]="status() === 'failed'"
       [attr.aria-label]="'Copy command: ' + label()"
-      (click)="copy()"
+      (click)="copy($event)"
     >
-      {{ copied() ? 'Copied' : 'Copy' }}
+      {{ feedback().label }}
     </button>
   </div>
   <pre><code>{{ code() }}</code></pre>
   @if (note()) {
     <p class="command-note">{{ note() }}</p>
   }
-  <span class="visually-hidden" aria-live="polite">
-    @if (copied()) {
-      Command copied to clipboard.
-    }
-  </span>
+  <span class="visually-hidden" aria-live="polite">{{ feedback().announcement }}</span>
 </div>

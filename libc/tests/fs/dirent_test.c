@@ -120,6 +120,82 @@ static void check_inode_identity(void) {
     CHECK(closedir(stream) == 0);
 }
 
+static void check_fdopendir(void) {
+    struct stat status;
+
+    DIR* stream;
+
+    int fd;
+    int pipe_fds[2];
+
+    fd = open("astia_dirent_test_dir/alpha", O_RDONLY);
+
+    CHECK(fd >= 0);
+
+    if (fd >= 0) {
+        errno = 0;
+
+        CHECK(fdopendir(fd) == NULL && errno == ENOTDIR);
+
+        CHECK(fstat(fd, &status) == 0 && S_ISREG(status.st_mode));
+
+        CHECK(close(fd) == 0);
+    }
+
+    if (pipe(pipe_fds) == 0) {
+        errno = 0;
+
+        CHECK(fdopendir(pipe_fds[0]) == NULL && errno == ENOTDIR);
+
+        CHECK(fstat(pipe_fds[0], &status) == 0 && S_ISFIFO(status.st_mode));
+
+        CHECK(close(pipe_fds[0]) == 0);
+        CHECK(close(pipe_fds[1]) == 0);
+    }
+    else {
+        CHECK(0);
+    }
+
+    fd = open(directory, O_RDONLY);
+
+    CHECK(fd >= 0);
+
+    if (fd >= 0) {
+        stream = fdopendir(fd);
+
+        CHECK(stream != NULL);
+
+        if (stream != NULL) {
+            int count = 0;
+
+            CHECK(readdir(stream) != NULL);
+
+            while (readdir(stream) != NULL) {
+                ++count;
+            }
+
+            CHECK(count == 2);
+            CHECK(closedir(stream) == 0);
+
+            errno = 0;
+
+            CHECK(fstat(fd, &status) == -1 && errno == EBADF);
+        }
+    }
+
+    fd = open(directory, O_RDONLY);
+
+    CHECK(fd >= 0);
+
+    if (fd >= 0) {
+        CHECK(close(fd) == 0);
+
+        errno = 0;
+
+        CHECK(fdopendir(fd) == NULL && errno == EBADF);
+    }
+}
+
 int main(void) {
     struct observed_entry observed[8];
 
@@ -149,6 +225,7 @@ int main(void) {
     if (fd >= 0)
         CHECK(close(fd) == 0);
 
+    check_fdopendir();
     check_inode_identity();
 
     errno = 0;

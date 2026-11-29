@@ -223,8 +223,104 @@ static void test_long_double(void) {
     CHECK_FMT("1.500000e+00", 12, "%Le", 1.5L);
     CHECK_FMT("1.50e+00", 8, "%.2Le", 1.5L);
     CHECK_FMT("1.5", 3, "%Lg", 1.5L);
-    CHECK_FMT("0x1.8p+0", 8, "%La", 1.5L);
+    CHECK_FMT("0xcp-3", 6, "%La", 1.5L); /* x87 significand form, as glibc */
     CHECK_FMT("1.500000:42", 11, "%Lf:%d", 1.5L, 42);
+}
+
+/* glibc's snprintf through its fortify entry point: a plain call would
+   reach astia's, so the comparison would be the engine against itself. */
+extern int __snprintf_chk(char* str, size_t maxlen, int flag, size_t slen,
+                          const char* format, ...);
+
+#define LONG_DOUBLE_TEXT_MAX 5200
+
+static void check_long_double_host(const char* format, long double value, size_t index) {
+    char want[LONG_DOUBLE_TEXT_MAX];
+    char got[LONG_DOUBLE_TEXT_MAX];
+    int  want_len;
+    int  got_len;
+
+    want_len = __snprintf_chk(want, sizeof want, 0, sizeof want, format, value);
+    got_len  = snprintf(got, sizeof got, format, value);
+
+    if (got_len < 0 || got_len != want_len || strcmp(got, want) != 0) {
+        printf("FAIL snprintf_test: long double case %zu %s gave %d \"%s\", "
+               "glibc gives %d \"%s\"\n",
+               index, format, got_len, got, want_len, want);
+        fails++;
+    }
+}
+
+static void test_long_double_host_parity(void) {
+    static const struct {
+        const char* format;
+        long double value;
+    } cases[] = {
+        /* finite values outside double's range: the old narrowing printed
+           inf for all of these */
+        {"%Lf", 1e400L},
+        {"%.0Lf", 1e400L},
+        {"%.20Lf", 1e400L},
+        {"%Lf", -1e400L},
+        {"%Le", 1e400L},
+        {"%LE", 1e400L},
+        {"%.20Le", 1e400L},
+        {"%Lg", 1e400L},
+        {"% Lg", 1e400L},
+        {"%Lf", 1e-400L},
+        {"%.20Lf", 1e-400L},
+        {"%Le", 1e-400L},
+        {"%Lg", 1e-400L},
+        {"%Lf", LDBL_MAX},
+        {"%Le", LDBL_MAX},
+        {"%.21Le", LDBL_MAX},
+        {"%Lg", LDBL_MAX},
+        {"%Lf", LDBL_MIN},
+        {"%Le", LDBL_MIN},
+        {"%Lg", LDBL_MIN},
+        {"%Lf", LDBL_TRUE_MIN},
+        {"%Le", LDBL_TRUE_MIN},
+        {"%Lg", LDBL_TRUE_MIN},
+        {"%.21Le", LDBL_TRUE_MIN},
+        /* precision past double's 17 digits */
+        {"%.18Le", 1.234567890123456789L},
+        {"%.21Le", 1.234567890123456789L},
+        {"%.25Le", 1.234567890123456789012345L},
+        {"%.25Lg", 1.234567890123456789012345L},
+        {"%.25Lf", 1.234567890123456789012345L},
+        {"%.30Lf", 1.234567890123456789012345L},
+        {"%.25Lf", 1.0L / 3.0L},
+        {"%.25Lf", -2.0L / 3.0L},
+        {"%.21Lg", 0.1L},
+        /* hexadecimal: the extended significand, not a double's */
+        {"%La", 1e400L},
+        {"%LA", 1e400L},
+        {"%La", -1e400L},
+        {"%La", LDBL_MAX},
+        {"%.0La", LDBL_MAX},
+        {"%La", LDBL_MIN},
+        {"%La", LDBL_TRUE_MIN},
+        {"%.0La", LDBL_TRUE_MIN},
+        {"%.16La", 0.1L},
+        {"%.20La", 1.5L},
+        {"%.0La", 1.5L},
+        {"%#La", 1.5L},
+        {"%+020La", 1.5L},
+        {"%La", 0.0L},
+        {"%La", -0.0L},
+        /* values a double also holds, to pin the shared paths */
+        {"%Lf", 1.5L},
+        {"%-14Le", 1.5L},
+        {"%.9Lg", 1.5L},
+        {"%.17Lg", 0.1L},
+        {"%La", 0.1L},
+    };
+
+    size_t i;
+
+    for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        check_long_double_host(cases[i].format, cases[i].value, i);
+    }
 }
 
 static void test_radices(void) {
@@ -618,6 +714,78 @@ static void test_hex_float_glibc_parity(void) {
     }
 }
 
+static void test_float_special_padding(void) {
+    double inf  = double_from_bits(UINT64_C(0x7ff0000000000000));
+    double ninf = double_from_bits(UINT64_C(0xfff0000000000000));
+    double nan  = double_from_bits(UINT64_C(0x7ff8000000000000));
+    double nnan = double_from_bits(UINT64_C(0xfff8000000000000));
+
+    const struct {
+        const char* fmt;
+        double      value;
+        const char* want;
+    } cases[] = {
+        /* glibc ignores the 0 flag for inf/nan: spaces, sign, width only */
+        {"%08f", inf, "     inf"},
+        {"%08f", ninf, "    -inf"},
+        {"%08f", nan, "     nan"},
+        {"%08f", nnan, "    -nan"},
+        {"%+08f", inf, "    +inf"},
+        {"%+08f", ninf, "    -inf"},
+        {"%+08f", nan, "    +nan"},
+        {"%+08f", nnan, "    -nan"},
+        {"% 08f", inf, "     inf"},
+        {"% 08f", ninf, "    -inf"},
+        {"% 08f", nan, "     nan"},
+        {"%-08f", inf, "inf     "},
+        {"%-08f", ninf, "-inf    "},
+        {"%-08f", nan, "nan     "},
+        {"%08.2f", inf, "     inf"},
+        {"%08.2f", ninf, "    -inf"},
+        {"%08.2f", nan, "     nan"},
+        {"%+08.0f", ninf, "    -inf"},
+        {"%12.3f", inf, "         inf"},
+        {"%08e", inf, "     inf"},
+        {"%08e", ninf, "    -inf"},
+        {"%08e", nan, "     nan"},
+        {"%08E", nan, "     NAN"},
+        {"%08g", inf, "     inf"},
+        {"%08g", ninf, "    -inf"},
+        {"%08g", nan, "     nan"},
+        {"%08G", ninf, "    -INF"},
+        {"%08a", inf, "     inf"},
+        {"%08a", ninf, "    -inf"},
+        {"%08a", nan, "     nan"},
+        {"%08a", nnan, "    -nan"},
+        {"%08A", inf, "     INF"},
+        {"%08A", ninf, "    -INF"},
+        {"%08A", nan, "     NAN"},
+        {"%08F", inf, "     INF"},
+        {"%+012.3a", nan, "        +nan"},
+
+        /* finite values keep zero padding, including after a 0x prefix */
+        {"%08.2f", 1.5, "00001.50"},
+        {"%08.2f", -1.5, "-0001.50"},
+        {"%08f", 1.5, "1.500000"},
+        {"%08g", 1.5, "000001.5"},
+        {"%08a", 1.5, "0x1.8p+0"},
+        {"%08a", -0.0, "-0x00p+0"},
+        {"%010a", 1.5, "0x001.8p+0"},
+        {"%012a", 1.5, "0x00001.8p+0"},
+        {"%020a", 1.0, "0x000000000000001p+0"},
+    };
+
+    size_t i;
+
+    for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        char buf[64];
+
+        int ret = snprintf(buf, sizeof buf, cases[i].fmt, cases[i].value);
+
+        check_fmt(buf, ret, cases[i].want, (int) strlen(cases[i].want), __LINE__);
+    }
+}
+
 static void test_truncation(void) {
     char            small[5];
     volatile size_t cap_5 = 5; /* bounds via variables: truncation is
@@ -693,6 +861,7 @@ int main(void) {
     test_ints();
     test_length_modifiers();
     test_long_double();
+    test_long_double_host_parity();
     test_radices();
     test_width_and_flags();
     test_zero_precision();
@@ -704,6 +873,7 @@ int main(void) {
     test_float_precision();
     test_hex_floats();
     test_hex_float_glibc_parity();
+    test_float_special_padding();
     test_truncation();
     test_entry_points();
     test_percent_n();

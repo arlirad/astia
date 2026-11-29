@@ -4,9 +4,9 @@
 /*
  * astia libc — <assert.h>
  *
- * A failed assertion prints through the runtime printf (host libc in
- * tests; the astia CRT once it exists) and then aborts with SIGABRT.
- * NDEBUG strips the check entirely.
+ * A failed assertion writes its diagnostic straight to STDERR_FILENO,
+ * bypassing stdio, and then aborts with SIGABRT.  NDEBUG strips the
+ * check entirely.
  */
 
 #ifdef __cplusplus

@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 from typing import Any
 
-CANONICAL_SYSCALL_IDS = tuple(range(84))
 SECTION1_NAMES = (
     "basename",
     "cat",
@@ -68,6 +67,9 @@ REFERENCE_DEFINITION = re.compile(
     r"^ {0,3}\[([^\]\n]+)\]:[ \t]*(<[^<>\n]*>|[^ \t\n]+)"
     r"(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)\n]*\)))?[ \t]*$",
     re.M,
+)
+REPOSITORY_BLOB = re.compile(
+    r"https?://github\.com/arlirad/astia/blob/[^/]+/(?P<path>[^#?]+)(?:[#?].*)?"
 )
 REFERENCE_LINK = re.compile(r"(!?)\[([^\]\n]*)\](?:\[([^\]\n]*)\])?")
 HEADING = re.compile(r"^\s*(#{1,6})\s+(.+?)\s*#*\s*$", re.M)
@@ -215,9 +217,29 @@ def _check_fragment(source: Path, fragment: str, document: Path) -> None:
     )
 
 
+def _require_repository_file(
+    candidate: Path, source: Path, repo_root: Path, target: str
+) -> Path:
+    resolved = candidate.resolve()
+    root = repo_root.resolve()
+    _require(
+        resolved == root or root in resolved.parents,
+        f"{source}: link escapes the repository: {target!r}",
+    )
+    _require(resolved.exists(), f"{source}: link target does not exist: {target!r}")
+    return resolved
+
+
 def _check_link_target(target: str, source: Path, repo_root: Path) -> None:
     target = _definition_destination(target)
-    if target.startswith(("http://", "https://", "mailto:", "tel:")):
+    if target.startswith(("http://", "https://")):
+        repository = REPOSITORY_BLOB.fullmatch(target)
+        if repository is not None:
+            _require_repository_file(
+                repo_root / repository.group("path"), source, repo_root, target
+            )
+        return
+    if target.startswith(("mailto:", "tel:")):
         return
     _require(not target.startswith("//"), f"{source}: unsafe link {target!r}")
     path, separator, fragment = target.partition("#")
@@ -229,12 +251,7 @@ def _check_link_target(target: str, source: Path, repo_root: Path) -> None:
     candidate = (
         repo_root / path.lstrip("/") if path.startswith("/") else source.parent / path
     )
-    resolved = candidate.resolve()
-    _require(
-        resolved == repo_root.resolve() or repo_root.resolve() in resolved.parents,
-        f"{source}: link escapes the repository: {target!r}",
-    )
-    _require(resolved.exists(), f"{source}: link target does not exist: {target!r}")
+    resolved = _require_repository_file(candidate, source, repo_root, target)
     if fragment and resolved.is_file() and resolved.suffix == ".md":
         _check_fragment(source, fragment, resolved)
 
@@ -316,9 +333,14 @@ def canonical_syscalls(abi_header: Path) -> list[tuple[int, str]]:
         if match:
             entries.append((int(match.group(2)), match.group(1).lower()))
     entries.sort()
+    expected_ids = list(range(len(entries)))
+    actual_ids = [value for value, _ in entries]
+    missing = sorted(set(expected_ids) - set(actual_ids))
+    extra = sorted(set(actual_ids) - set(expected_ids))
     _require(
-        [value for value, _ in entries] == list(CANONICAL_SYSCALL_IDS),
-        f"{abi_header}: expected canonical syscall IDs 0..83, found {entries}",
+        actual_ids == expected_ids,
+        f"{abi_header}: expected contiguous syscall IDs 0..{len(entries) - 1}, "
+        f"missing {missing}, extra {extra}",
     )
     _require(
         len({name for _, name in entries}) == len(entries),
@@ -409,9 +431,12 @@ def _load_section2(repo_root: Path, docs_root: Path, manifest: dict[str, Any], a
     _require(isinstance(section, dict), "manifest.section2 must be an object")
     pages = section.get("pages")
     _require(isinstance(pages, list), "manifest.section2.pages must be a list")
-    _require(len(pages) == len(CANONICAL_SYSCALL_IDS), "manifest must contain exactly 84 syscall pages")
 
     canonical = canonical_syscalls(abi_header)
+    _require(
+        len(pages) == len(canonical),
+        f"manifest must contain exactly {len(canonical)} syscall pages, found {len(pages)}",
+    )
     expected_names = {syscall_id: name for syscall_id, name in canonical}
     handlers = canonical_handlers(repo_root)
     records: list[dict[str, Any]] = []
@@ -516,8 +541,8 @@ def _load_section2(repo_root: Path, docs_root: Path, manifest: dict[str, Any], a
     )
     records.sort(key=lambda record: record["id"])
     _require(
-        [record["id"] for record in records] == list(CANONICAL_SYSCALL_IDS),
-        "section2 pages must be ordered 0..83",
+        [record["id"] for record in records] == [syscall_id for syscall_id, _ in canonical],
+        "section2 pages must follow the canonical ABI order",
     )
     return tuple(records)
 

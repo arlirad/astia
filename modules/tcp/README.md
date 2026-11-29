@@ -13,6 +13,9 @@ Loadable `protocol_id::tcp` implementation on the async IPv4 path.
     (1 s doubling to 60 s) until the window reopens,
   - in-order receive ring with out-of-order reassembly; a zero-window
     probe is answered with the space the application has drained,
+  - a 128 KiB receive ring advertised with RFC 7323 window scaling
+    (shift 1) when the peer negotiates it, falling back to the 16-bit
+    window otherwise,
   - peer window tracking and blocking async send,
   - RFC 5681 slow start, congestion avoidance, and fast retransmit/fast
     recovery on three duplicate ACKs,
@@ -22,9 +25,10 @@ Loadable `protocol_id::tcp` implementation on the async IPv4 path.
   - RFC 7323 timestamps: negotiation in SYN/SYN-ACK, TSecr echoing,
     PAWS duplicate rejection and per-ACK RTT measurement,
   - RFC 2018 SACK: SACK-permitted negotiation, receiver SACK blocks
-    (recent block first, up to three with timestamps), and sender-side
-    marking of selectively acknowledged segments; a timeout clears the
-    marks and always retransmits the left edge,
+    (recent block first, up to three with timestamps), sender-side
+    marking of selectively acknowledged segments, and next-hole repair
+    on partial or extra duplicate ACKs; a timeout clears the marks and
+    always retransmits the left edge,
   - an eight-segment retransmission queue; sends are bounded by `cwnd`, the
     peer window, and free queue slots so no emitted byte is untracked,
   - graceful FIN_WAIT_1/2, CLOSING (simultaneous close), CLOSE_WAIT,

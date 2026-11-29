@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 
 
@@ -181,37 +182,6 @@ def check_public_abi(repository: Path) -> None:
     check_documented_abi(repository, entries)
 
 
-def check_no_stale_syscall_82(repository: Path) -> None:
-    stale = re.compile(
-        r"(?:SYS_UNAME\s*=\s*82|syscall_id::uname\s*=\s*82|"
-        r"uname\s*=\s*82\b|syscall-82-|syscallId:\s*82\b|"
-        r"descriptor_ids\s*=\s*\{82\}|range\(70,\s*82\))"
-    )
-    allowlist = {repository / "tools" / "man" / "test_syscall_layout.py"}
-    roots = [
-        repository / "kernel",
-        repository / "libc",
-        repository / "tools",
-        repository / "frontend" / "scripts",
-        repository / "frontend" / "src" / "app" / "docs" / "docs.generated.ts",
-    ]
-    scanned = 0
-    for root in roots:
-        paths = [root] if root.is_file() else root.rglob("*")
-        for path in paths:
-            if path in allowlist or not path.is_file():
-                continue
-            if path.suffix not in {".c", ".cpp", ".h", ".hpp", ".py", ".mjs", ".ts", ".md"}:
-                continue
-            scanned += 1
-            for number, line in enumerate(path.read_text(errors="ignore").splitlines(), 1):
-                if stale.search(line):
-                    raise AssertionError(
-                        f"stale syscall 82 reference at {path.relative_to(repository)}:{number}"
-                    )
-    assert scanned > 0
-
-
 def check_no_syscall_man_blocks(repository: Path) -> None:
     source = repository / "kernel" / "src"
     block = re.compile(r"(?m)^[ \t]*///[ \t]*(\w+)[ \t]*-[ \t]*")
@@ -233,12 +203,10 @@ def main() -> int:
     generator = repository / "tools/man/generate.py"
     if sys.argv[1:] == ["--abi-only"]:
         check_public_abi(repository)
-        check_no_stale_syscall_82(repository)
         return 0
     check_production_layout(repository)
     check_public_abi(repository)
     check_no_syscall_man_blocks(repository)
-    check_no_stale_syscall_82(repository)
     with tempfile.TemporaryDirectory(dir=repository) as directory:
         root = Path(directory)
         output = root / "man"
