@@ -485,6 +485,64 @@ static void test_hex_floats(void) {
                     double_from_bits(UINT64_C(0x000fffffffffffff)), __LINE__);
 }
 
+static void test_hex_float_glibc_parity(void) {
+    double max_subnormal   = double_from_bits(UINT64_C(0x000fffffffffffff));
+    double min_normal_next = double_from_bits(UINT64_C(0x0010000000000001));
+
+    const struct {
+        const char* fmt;
+        double      value;
+        const char* want;
+    } cases[] = {
+        {"%a", 0.0, "0x0p+0"},
+        {"%a", -0.0, "-0x0p+0"},
+        {"%.0a", 0.0, "0x0p+0"},
+        {"%.0a", -0.0, "-0x0p+0"},
+        {"%.1a", 0.0, "0x0.0p+0"},
+        {"%.1a", -0.0, "-0x0.0p+0"},
+        {"%.3a", 0.0, "0x0.000p+0"},
+        {"%.3a", -0.0, "-0x0.000p+0"},
+        {"%.13a", 0.0, "0x0.0000000000000p+0"},
+        {"%.13a", -0.0, "-0x0.0000000000000p+0"},
+        {"%.20a", 0.0, "0x0.00000000000000000000p+0"},
+        {"%#a", 0.0, "0x0.p+0"},
+        {"%#a", -0.0, "-0x0.p+0"},
+        {"%#.0a", 0.0, "0x0.p+0"},
+        {"%#.3a", -0.0, "-0x0.000p+0"},
+        {"%+a", 0.0, "+0x0p+0"},
+        {"% a", -0.0, "-0x0p+0"},
+        {"%A", 0.0, "0X0P+0"},
+        {"%#.0A", 0.0, "0X0.P+0"},
+        {"%a", DBL_MIN, "0x1p-1022"},
+        {"%.0a", DBL_MIN, "0x1p-1022"},
+        {"%.1a", DBL_MIN, "0x1.0p-1022"},
+        {"%.3a", DBL_MIN, "0x1.000p-1022"},
+        {"%.13a", DBL_MIN, "0x1.0000000000000p-1022"},
+        {"%#a", DBL_MIN, "0x1.p-1022"},
+        {"%a", DBL_TRUE_MIN, "0x0.0000000000001p-1022"},
+        {"%.0a", DBL_TRUE_MIN, "0x0p-1022"},
+        {"%.1a", DBL_TRUE_MIN, "0x0.0p-1022"},
+        {"%.3a", DBL_TRUE_MIN, "0x0.000p-1022"},
+        {"%.13a", DBL_TRUE_MIN, "0x0.0000000000001p-1022"},
+        {"%.20a", DBL_TRUE_MIN, "0x0.00000000000010000000p-1022"},
+        {"%#.0a", DBL_TRUE_MIN, "0x0.p-1022"},
+        {"%a", -DBL_TRUE_MIN, "-0x0.0000000000001p-1022"},
+        {"%a", max_subnormal, "0x0.fffffffffffffp-1022"},
+        {"%.0a", max_subnormal, "0x1p-1022"},
+        {"%a", min_normal_next, "0x1.0000000000001p-1022"},
+    };
+
+    size_t i;
+
+    for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        char buf[64];
+
+        int ret = snprintf(buf, sizeof buf, cases[i].fmt, cases[i].value);
+
+        check_fmt(buf, ret, cases[i].want, (int) strlen(cases[i].want), __LINE__);
+    }
+}
+
 static void test_truncation(void) {
     char            small[5];
     volatile size_t cap_5 = 5; /* bounds via variables: truncation is
@@ -568,6 +626,7 @@ int main(void) {
     test_general_floats();
     test_float_precision();
     test_hex_floats();
+    test_hex_float_glibc_parity();
     test_truncation();
     test_entry_points();
     test_percent_n();
