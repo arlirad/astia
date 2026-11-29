@@ -128,9 +128,11 @@ ASTIA_MODULES_DIR=build/modules \
   toolchain/tls/run-curl-https.sh
 ```
 
-The script exits 77 when its inputs were not built. Test certificates start
-before Astia's boot epoch (`2026-01-01`, because the guest has no wall clock
-yet) and cover the user-net gateway address `10.0.2.2`.
+The script exits 77 when its inputs were not built. It needs `openssl` to
+generate the throwaway certificates and `bzip2` to unpack the Mbed TLS
+archive. Test certificates start before Astia's boot epoch (`2026-01-01`,
+because the guest has no wall clock yet) and cover the user-net gateway
+address `10.0.2.2`.
 
 ## Build zsh
 

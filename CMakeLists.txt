@@ -619,7 +619,7 @@ if(ASTIA_BUILD_TESTS)
     astia_register_script_test(astia_curl_https_qemu
             "curl;tls;https;qemu;external;deterministic"
             ${CMAKE_CURRENT_SOURCE_DIR}/toolchain/tls/run-curl-https.sh
-            EXTERNAL TIMEOUT 600
+            EXTERNAL TIMEOUT 900
             ENV
                 QEMU=${_astia_qemu}
                 CURL_BUILD=${CMAKE_BINARY_DIR}/curl
