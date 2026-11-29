@@ -37,7 +37,8 @@ fetch_pinned_mirror() {
             return 1
         fi
     else
-        if ! timeout "$fetch_limit" git clone --quiet --no-checkout \
+        if ! timeout "$fetch_limit" git clone --quiet --filter=blob:none \
+            --depth 1 --no-checkout \
             "$fetch_url" "$fetch_root/$fetch_path"; then
             return 1
         fi
@@ -56,7 +57,7 @@ fetch_pinned_mirror() {
 
 init_wget() {
     if ! timeout "$wget_primary_timeout" git -C "$root" \
-        submodule update --init user/wget; then
+        submodule update --init --depth 1 --filter=blob:none user/wget; then
         echo "wget: primary endpoint unavailable after at most ${wget_primary_timeout}s" >&2
         wget_rc=0
         fetch_pinned_mirror "$root" user/wget "$wget_mirror" \
@@ -80,17 +81,22 @@ init_wget() {
 }
 
 init_userspace() {
-    git -C "$root" submodule update --init --recursive user/zsh
-    git -C "$root" submodule update --init --recursive user/gnulib
-    git -C "$root" submodule update --init --recursive user/ncurses
-    git -C "$root" submodule update --init --recursive user/openssh
+    git -C "$root" submodule update --init --recursive \
+        --depth 1 --filter=blob:none user/zsh
+    git -C "$root" submodule update --init --recursive \
+        --depth 1 --filter=blob:none user/gnulib
+    git -C "$root" submodule update --init --recursive \
+        --depth 1 --filter=blob:none user/ncurses
+    git -C "$root" submodule update --init --recursive \
+        --depth 1 --filter=blob:none user/openssh
     openssh_actual=$(git -C "$root/user/openssh" rev-parse HEAD)
     if [ "$openssh_actual" != "$openssh_commit" ]; then
         echo "openssh: expected $openssh_version ($openssh_commit), found $openssh_actual" >&2
         exit 1
     fi
 
-    git -C "$root" submodule update --init user/curl
+    git -C "$root" submodule update --init \
+        --depth 1 --filter=blob:none user/curl
     curl_actual=$(git -C "$root/user/curl" rev-parse HEAD)
     if [ "$curl_actual" != "$curl_commit" ]; then
         echo "curl: expected curl-8_23_0 ($curl_commit), found $curl_actual" >&2
@@ -99,7 +105,8 @@ init_userspace() {
 
     init_wget
 
-    if timeout 45 git -C "$root" submodule update --init user/nano &&
+    if timeout 45 git -C "$root" submodule update --init \
+       --depth 1 --filter=blob:none user/nano &&
        { test -x "$nano_path/autogen.sh" || test -x "$nano_path/configure"; }; then
         exit 0
     fi
