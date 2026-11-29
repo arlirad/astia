@@ -233,4 +233,57 @@ describe('DocsMarkdownRenderer', () => {
     );
     expect(html).toContain('<h3 id="doc-after-banner">After banner</h3>');
   });
+
+  it('gives duplicate headings distinct ids in document order', () => {
+    const html = renderer.render(
+      ['## Usage', '', '## Usage', '', '## Usage'].join('\n'),
+      'README.md',
+    );
+    const ids = [...html.matchAll(/<h2 id="([^"]+)"/g)].map((match) => match[1]);
+
+    expect(ids).toEqual(['doc-usage', 'doc-usage-1', 'doc-usage-2']);
+  });
+
+  it('keeps an authored anchor on the duplicate it names', () => {
+    const html = renderer.render(
+      [
+        '[first](#usage)',
+        '',
+        '[second](#usage-1)',
+        '',
+        '## Usage',
+        '',
+        '## Usage',
+      ].join('\n'),
+      'README.md',
+    );
+
+    expect(html).toContain('href="#doc-usage"');
+    expect(html).toContain('href="#doc-usage-1"');
+    expect(html).toContain('<h2 id="doc-usage">Usage</h2>');
+    expect(html).toContain('<h2 id="doc-usage-1">Usage</h2>');
+  });
+
+  it('does not reuse a numbered heading slug for a duplicate', () => {
+    const html = renderer.render(
+      ['## Build and run', '', '## Build and run', '', '## Build and run 1'].join('\n'),
+      'README.md',
+    );
+    const ids = [...html.matchAll(/<h2 id="([^"]+)"/g)].map((match) => match[1]);
+
+    expect(ids).toEqual(['doc-build-and-run', 'doc-build-and-run-1', 'doc-build-and-run-1-1']);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('keeps duplicate heading ids stable when earlier content changes', () => {
+    const idsFor = (intro: string): string[] =>
+      [
+        ...renderer
+          .render([intro, '', '## Usage', '', '## Usage'].join('\n'), 'README.md')
+          .matchAll(/<h2 id="([^"]+)"/g),
+      ].map((match) => match[1]);
+
+    expect(idsFor('First introduction.')).toEqual(['doc-usage', 'doc-usage-1']);
+    expect(idsFor('A different, longer introduction.')).toEqual(['doc-usage', 'doc-usage-1']);
+  });
 });
