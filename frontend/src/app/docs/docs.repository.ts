@@ -5,6 +5,7 @@ export interface DocsRepositoryConfig {
   readonly owner: string;
   readonly repo: string;
   readonly ref: string;
+  readonly dirty: boolean;
   readonly githubHost: string;
   readonly rawHost: string;
 }
@@ -13,6 +14,7 @@ export const DEFAULT_DOCS_REPOSITORY_CONFIG: DocsRepositoryConfig = {
   owner: 'arlirad',
   repo: 'astia',
   ref: 'main',
+  dirty: false,
   githubHost: 'https://github.com',
   rawHost: 'https://raw.githubusercontent.com',
 };

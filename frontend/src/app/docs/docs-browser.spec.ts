@@ -134,6 +134,19 @@ describe('DocsBrowser', () => {
     );
   });
 
+  it('shows the built ref and flags a dirty build on the source link', () => {
+    const { fixture, element } = render('manual');
+
+    fixture.componentRef.setInput('sourceRef', '0123456789ab');
+    fixture.componentRef.setInput('sourceDirty', true);
+    fixture.detectChanges();
+
+    const link = element.querySelector('.docs-source');
+    expect(link?.textContent).toContain('@0123456789ab');
+    expect(link?.textContent).toContain('dirty');
+    expect(link?.getAttribute('title')).toContain('uncommitted changes');
+  });
+
   it('toggles groups with an accessible treeitem and a roving tabindex', async () => {
     const { fixture, element } = render();
     const toggle = element.querySelector<HTMLElement>('.docs-group-toggle');

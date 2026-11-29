@@ -246,6 +246,23 @@
   color: #fff;
 }
 
+.docs-source-ref {
+  margin-left: 0.25rem;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  color: var(--text-muted, #9aa);
+}
+
+.docs-source-dirty {
+  margin-left: 0.35rem;
+  padding: 0 0.3rem;
+  border: 1px solid #b45309;
+  border-radius: 0.25rem;
+  color: #f59e0b;
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
 .docs-pager {
   display: flex;
   justify-content: space-between;
