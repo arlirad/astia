@@ -226,7 +226,13 @@ static int float_negative(double value) {
     return (bits >> 63) != 0;
 }
 
-static int float_special(double value, int* inf, int* nan) {
+enum float_class {
+    FLOAT_FINITE,
+    FLOAT_INFINITE,
+    FLOAT_NAN,
+};
+
+static enum float_class float_classify(double value) {
     uint64_t bits;
     uint64_t exponent;
     uint64_t fraction;
@@ -234,11 +240,13 @@ static int float_special(double value, int* inf, int* nan) {
     memcpy(&bits, &value, sizeof bits);
 
     exponent = (bits >> 52) & UINT64_C(0x7ff);
-    fraction = bits & UINT64_C(0xfffffffffffff);
-    *inf     = exponent == UINT64_C(0x7ff) && fraction == 0;
-    *nan     = exponent == UINT64_C(0x7ff) && fraction != 0;
 
-    return *inf || *nan;
+    if (exponent != UINT64_C(0x7ff))
+        return FLOAT_FINITE;
+
+    fraction = bits & UINT64_C(0xfffffffffffff);
+
+    return fraction == 0 ? FLOAT_INFINITE : FLOAT_NAN;
 }
 
 static void float_append(char* out, size_t* n, char c) {
@@ -696,19 +704,21 @@ static int float_general_exponent(const char* text, size_t length) {
 
 static size_t float_body(char* out, double value, char spec, size_t precision,
                          int precision_set, int alternate) {
-    int    inf;
-    int    nan;
     size_t i;
     size_t n;
+    int    classify;
 
-    if (float_special(value, &inf, &nan)) {
+    classify = float_classify(value);
+
+    if (classify != FLOAT_FINITE) {
         const char* text =
-            nan ? (spec == 'F' || spec == 'E' || spec == 'G' ? "NAN" : "nan")
+            classify == FLOAT_NAN
+                ? (spec == 'F' || spec == 'E' || spec == 'G' ? "NAN" : "nan")
                 : (spec == 'F' || spec == 'E' || spec == 'G' ? "INF" : "inf");
 
         memcpy(out, text, 4);
 
-        out[inf ? 3 : 3] = '\0';
+        out[3] = '\0';
 
         return 3;
     }
@@ -1192,6 +1202,7 @@ int vsnprintf(char* str, size_t size, const char* fmt, va_list ap) {
             size_t i;
             int    negative;
             int    upper;
+            int    zero_pad;
             int    pad_after_prefix;
 
             if (len_mod == 8)
@@ -1205,15 +1216,17 @@ int vsnprintf(char* str, size_t size, const char* fmt, va_list ap) {
             if (negative)
                 value = -value;
 
-            body_len         = float_body(body_buf, value, spec, prec, prec_set, alt);
-            prefix_len       = (negative || sign != 0) ? 1 : 0;
-            body_pad         = ((size_t) width > prefix_len + body_len)
-                                   ? (size_t) width - prefix_len - body_len
-                                   : 0;
-            pad_after_prefix = !left && zero && body_len > 2 && body_buf[0] == '0' &&
+            body_len   = float_body(body_buf, value, spec, prec, prec_set, alt);
+            prefix_len = (negative || sign != 0) ? 1 : 0;
+            body_pad   = ((size_t) width > prefix_len + body_len)
+                             ? (size_t) width - prefix_len - body_len
+                             : 0;
+            /* inf/nan have no zero-extendable significand: pad with spaces */
+            zero_pad         = !left && zero && float_classify(value) == FLOAT_FINITE;
+            pad_after_prefix = zero_pad && body_len > 2 && body_buf[0] == '0' &&
                                (body_buf[1] == 'x' || body_buf[1] == 'X');
 
-            if (!left && !zero)
+            if (!left && !zero_pad)
                 sink_pad(&s, ' ', body_pad);
 
             if (negative)
@@ -1221,7 +1234,7 @@ int vsnprintf(char* str, size_t size, const char* fmt, va_list ap) {
             else if (sign != 0)
                 sink_putc(&s, (char) sign);
 
-            if (!left && zero && !pad_after_prefix)
+            if (zero_pad && !pad_after_prefix)
                 sink_pad(&s, '0', body_pad);
 
             for (i = 0; i < body_len; i++) {
