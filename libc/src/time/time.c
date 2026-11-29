@@ -1,3 +1,4 @@
+#include "internal/process_port.h"
 #include "internal/time_calc.h"
 #include "internal/time_names.h"
 #include "internal/time_port.h"
@@ -681,53 +682,77 @@ int futimes(int fd, const struct timeval times[2]) {
     return -1;
 }
 
-int getitimer(int which, struct itimerval* value) {
-    (void) which;
+static int timeval_canonical(const struct timeval* value) {
+    return value->tv_sec >= 0 && value->tv_usec >= 0 && value->tv_usec < 1000000L;
+}
 
-    if (value == NULL) {
-        errno = EFAULT;
+static void itimerval_to_abi(const struct itimerval* value, struct astia_itimerval* abi) {
+    abi->it_interval.tv_sec  = (int64_t) value->it_interval.tv_sec;
+    abi->it_interval.tv_usec = (int64_t) value->it_interval.tv_usec;
+    abi->it_value.tv_sec     = (int64_t) value->it_value.tv_sec;
+    abi->it_value.tv_usec    = (int64_t) value->it_value.tv_usec;
+}
+
+static void itimerval_from_abi(const struct astia_itimerval* abi,
+                               struct itimerval*             value) {
+    value->it_interval.tv_sec  = (long) abi->it_interval.tv_sec;
+    value->it_interval.tv_usec = (long) abi->it_interval.tv_usec;
+    value->it_value.tv_sec     = (long) abi->it_value.tv_sec;
+    value->it_value.tv_usec    = (long) abi->it_value.tv_usec;
+}
+
+int getitimer(int which, struct itimerval* value) {
+    struct astia_itimerval abi;
+
+    long rc;
+
+    if (which != ITIMER_REAL || value == NULL) {
+        errno = EINVAL;
 
         return -1;
     }
 
-    value->it_interval.tv_sec  = 0;
-    value->it_interval.tv_usec = 0;
-    value->it_value.tv_sec     = 0;
-    value->it_value.tv_usec    = 0;
+    rc = __astia_process_getitimer(which, &abi);
+    if (rc < 0) {
+        errno = (int) -rc;
+
+        return -1;
+    }
+
+    itimerval_from_abi(&abi, value);
 
     return 0;
 }
 
 int setitimer(int which, const struct itimerval* value, struct itimerval* old_value) {
-    if (value == NULL) {
-        errno = EFAULT;
+    struct astia_itimerval abi;
+    struct astia_itimerval old;
 
-        return -1;
-    }
+    long rc;
 
-    if (old_value != NULL) {
-        old_value->it_interval.tv_sec  = 0;
-        old_value->it_interval.tv_usec = 0;
-        old_value->it_value.tv_sec     = 0;
-        old_value->it_value.tv_usec    = 0;
-    }
-
-    if (which != ITIMER_REAL) {
+    if (which != ITIMER_REAL || value == NULL) {
         errno = EINVAL;
 
         return -1;
     }
 
-    long long seconds = value->it_value.tv_sec;
-
-    if (value->it_value.tv_usec > 0)
-        ++seconds;
-
-    if (seconds < 0 || seconds > 0xffffffffLL) {
+    if (!timeval_canonical(&value->it_interval) || !timeval_canonical(&value->it_value)) {
         errno = EINVAL;
 
         return -1;
     }
 
-    return alarm((unsigned int) seconds) < 0 ? -1 : 0;
+    itimerval_to_abi(value, &abi);
+
+    rc = __astia_process_setitimer(which, &abi, old_value == NULL ? NULL : &old);
+    if (rc < 0) {
+        errno = (int) -rc;
+
+        return -1;
+    }
+
+    if (old_value != NULL)
+        itimerval_from_abi(&old, old_value);
+
+    return 0;
 }

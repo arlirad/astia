@@ -114,6 +114,8 @@ class GenerateTest(unittest.TestCase):
         'power': 'kernel/src/proc/syscalls/power.cpp',
         'thread_count': 'kernel/include/astia/api/syscalls.h',
         'times': 'kernel/include/astia/api/syscalls.h',
+        'setitimer': 'kernel/src/proc/syscalls/setitimer.cpp',
+        'getitimer': 'kernel/src/proc/syscalls/getitimer.cpp',
     }
     EXPECTED_TAXONOMY = {
         'io_setup': ('fs', 'fs'),
@@ -197,6 +199,8 @@ class GenerateTest(unittest.TestCase):
         'power': ('proc', 'core'),
         'thread_count': ('abi', 'abi'),
         'times': ('proc', 'process'),
+        'setitimer': ('proc', 'core'),
+        'getitimer': ('proc', 'core'),
     }
     EXPECTED_SHARED_SOURCES = {
         'kernel/include/astia/api/syscalls.h': 28,
@@ -230,7 +234,7 @@ class GenerateTest(unittest.TestCase):
         }
         self.assertEqual([(page["id"], page["name"]) for page in docs.section2], canonical)
         self.assertEqual(docs.section2[0]["id"], 0)
-        self.assertEqual(docs.section2[-1]["id"], 83)
+        self.assertEqual(docs.section2[-1]["id"], 85)
         slugs = [page["slug"] for page in docs.section2]
         self.assertEqual(len(slugs), len(set(slugs)))
         for page in docs.section2:
@@ -295,8 +299,8 @@ class GenerateTest(unittest.TestCase):
         shared = {source: count for source, count in counts.items() if count > 1}
         self.assertEqual(shared, self.EXPECTED_SHARED_SOURCES)
         self.assertEqual(set(counts), set(self.EXPECTED_SOURCES.values()))
-        self.assertEqual(len(set(self.EXPECTED_SOURCES.values())), 47)
-        self.assertEqual(len(docs.section2), 84)
+        self.assertEqual(len(set(self.EXPECTED_SOURCES.values())), 49)
+        self.assertEqual(len(docs.section2), 86)
 
     def test_section7_authored_pages_and_aliases_are_exact(self):
         docs = docs_manifest.load_authored_docs(REPO_ROOT)
@@ -398,7 +402,7 @@ class GenerateTest(unittest.TestCase):
                 ("dl", "dl"): 2,
                 ("mod", "mod"): 4,
                 ("fs", "fs"): 6,
-                ("proc", "core"): 11,
+                ("proc", "core"): 13,
                 ("proc", "ipc"): 1,
                 ("proc", "memory"): 2,
                 ("proc", "process"): 22,
@@ -427,7 +431,7 @@ class GenerateTest(unittest.TestCase):
                 "proc/thread",
             },
         )
-        self.assertEqual(len({page["sourcePath"] for page in docs.section2}), 84)
+        self.assertEqual(len({page["sourcePath"] for page in docs.section2}), 86)
 
     def test_manifest_has_no_markdown_bodies(self):
         manifest = json.loads((REPO_ROOT / "docs/manifest.json").read_text())
@@ -519,7 +523,7 @@ class GenerateTest(unittest.TestCase):
             )
             manifest = json.loads((root / "section2/manifest.json").read_text())
             docs = docs_manifest.load_authored_docs(REPO_ROOT)
-            self.assertEqual(manifest["count"], 84)
+            self.assertEqual(manifest["count"], 86)
             for page in docs.section2:
                 exported = (root / "section2" / f"{page['slug']}.md").read_text()
                 authored = (REPO_ROOT / page["sourcePath"]).read_text()
@@ -618,7 +622,7 @@ class GenerateTest(unittest.TestCase):
             parser = IndexParser()
             parser.feed((root / "site/index.html").read_text())
             expected = {
-                "core": 11,
+                "core": 13,
                 "ipc": 1,
                 "memory": 2,
                 "process": 22,
@@ -628,7 +632,7 @@ class GenerateTest(unittest.TestCase):
             for category, count in expected.items():
                 self.assertEqual(parser.parents[category], ("proc",), category)
                 self.assertEqual(parser.links[category], count, category)
-            self.assertEqual(sum(expected.values()), 46)
+            self.assertEqual(sum(expected.values()), 48)
             self.assertEqual(parser.parents["proc"], ())
             self.assertEqual(parser.parents["fs"], ())
             self.assertEqual(parser.parents["abi"], ())

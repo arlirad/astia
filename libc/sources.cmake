@@ -56,6 +56,7 @@ set(ASTIA_LIBC_CORE_SOURCES
   src/sys/syslog_sink.c
   src/sys/unistd.c
   src/sys/utsname.c
+  src/time/itimer_aio.c
   src/time/strptime.c
   src/time/time.c
   src/time/times.c

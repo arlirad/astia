@@ -1396,6 +1396,30 @@
         "source": "kernel/include/astia/api/syscalls.h",
         "synopsisKind": "public",
         "synopsis": "long astia_times(astia_tms* output);"
+      },
+      {
+        "id": 84,
+        "name": "setitimer",
+        "slug": "syscall-84-setitimer",
+        "title": "setitimer(2)",
+        "subsystem": "proc",
+        "category": "core",
+        "sourcePath": "docs/2/proc/core/setitimer.md",
+        "source": "kernel/src/proc/syscalls/setitimer.cpp",
+        "synopsisKind": "public",
+        "synopsis": "long astia_setitimer(int32_t which, const astia_itimerval* value, astia_itimerval* old_value);"
+      },
+      {
+        "id": 85,
+        "name": "getitimer",
+        "slug": "syscall-85-getitimer",
+        "title": "getitimer(2)",
+        "subsystem": "proc",
+        "category": "core",
+        "sourcePath": "docs/2/proc/core/getitimer.md",
+        "source": "kernel/src/proc/syscalls/getitimer.cpp",
+        "synopsisKind": "public",
+        "synopsis": "long astia_getitimer(int32_t which, astia_itimerval* value);"
       }
     ]
   },

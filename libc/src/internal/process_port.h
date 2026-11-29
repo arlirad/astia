@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 extern _Thread_local unsigned int __astia_signal_handler_depth;
+struct astia_itimerval;
 struct utsname;
 void __astia_process_exit(int status);
 long __astia_process_getpid(void);
@@ -27,6 +28,9 @@ long __astia_process_getegid(void);
 long __astia_process_getgroups(int count, unsigned int* groups);
 long __astia_process_setgroups(int count, const unsigned int* groups);
 long __astia_process_alarm(unsigned int seconds);
+long __astia_process_setitimer(int which, const struct astia_itimerval* value,
+                               struct astia_itimerval* old_value);
+long __astia_process_getitimer(int which, struct astia_itimerval* value);
 long __astia_process_getpgrp(void);
 long __astia_process_getpgid(int pid);
 long __astia_process_setpgid(int pid, int process_group);
