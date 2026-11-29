@@ -2,27 +2,27 @@
 
 namespace astia::ext4 {
     namespace {
-        constexpr u32 super_sequence = 0x18;
-        constexpr u32 super_start    = 0x1C;
-        constexpr u32 super_compat   = 0x24;
-        constexpr u32 super_incompat = 0x28;
-        constexpr u32 super_rocompat = 0x2C;
-        constexpr u32 super_uuid     = 0x30;
+        constexpr u32 super_sequence      = 0x18;
+        constexpr u32 super_start         = 0x1C;
+        constexpr u32 super_compat        = 0x24;
+        constexpr u32 super_incompat      = 0x28;
+        constexpr u32 super_rocompat      = 0x2C;
+        constexpr u32 super_uuid          = 0x30;
         constexpr u32 super_checksum_type = 0x50;
-        constexpr u32 super_head      = 0x58;
-        constexpr u32 super_checksum  = 0xFC;
-        constexpr u32 superblock_size = 1024;
+        constexpr u32 super_head          = 0x58;
+        constexpr u32 super_checksum      = 0xFC;
+        constexpr u32 superblock_size     = 1024;
 
-        constexpr u32 known_incompat =
-            journal_incompat_revoke | journal_incompat_64bit |
-            journal_incompat_async | journal_incompat_csum_v2 |
-            journal_incompat_csum_v3 | journal_incompat_fast_commit;
+        constexpr u32 known_incompat = journal_incompat_revoke | journal_incompat_64bit |
+                                       journal_incompat_async | journal_incompat_csum_v2 |
+                                       journal_incompat_csum_v3 |
+                                       journal_incompat_fast_commit;
 
         bool crash_after_commit     = false;
         bool crash_after_checkpoint = false;
         bool crash_observed         = false;
 #if defined(ASTIA_EXT4_TEST_HOOKS)
-        bool fail_commit            = false;
+        bool fail_commit = false;
 #endif
 
         u16 load_be16(const void* source) {
@@ -67,25 +67,25 @@ namespace astia::ext4 {
     }
 
     void journal::reset() {
-        _inode        = inode_record{};
-        _block_size   = 0;
-        _maxlen       = 0;
-        _first        = 0;
-        _sequence     = 0;
-        _start        = 0;
-        _head         = 0;
-        _seed         = 0;
-        _expected     = 0;
-        _descriptor   = 0;
-        _present      = false;
-        _supported    = false;
-        _csum         = false;
-        _csum_v2      = false;
-        _csum_v3      = false;
-        _wide         = false;
-        _active       = false;
-        _set_recover  = false;
-        _snapshot     = superblock{};
+        _inode          = inode_record{};
+        _block_size     = 0;
+        _maxlen         = 0;
+        _first          = 0;
+        _sequence       = 0;
+        _start          = 0;
+        _head           = 0;
+        _seed           = 0;
+        _expected       = 0;
+        _descriptor     = 0;
+        _present        = false;
+        _supported      = false;
+        _csum           = false;
+        _csum_v2        = false;
+        _csum_v3        = false;
+        _wide           = false;
+        _active         = false;
+        _set_recover    = false;
+        _snapshot       = superblock{};
         _snapshot_valid = false;
 
         reset_transaction();
@@ -167,7 +167,7 @@ namespace astia::ext4 {
         if (load_be32(_sb) != journal_magic)
             return false;
 
-        _present      = true;
+        _present = true;
 
         if (load_be32(_sb + 4) != journal_superblock_v2)
             return false;
@@ -195,8 +195,7 @@ namespace astia::ext4 {
         const u32 incompat = load_be32(_sb + super_incompat);
         const u32 rocompat = load_be32(_sb + super_rocompat);
 
-        if (compat != 0 || rocompat != 0 ||
-            (incompat & ~known_incompat) != 0 ||
+        if (compat != 0 || rocompat != 0 || (incompat & ~known_incompat) != 0 ||
             (incompat & journal_incompat_fast_commit) != 0)
             return false;
 
@@ -224,7 +223,9 @@ namespace astia::ext4 {
         const u32 stored = load_be32(_sb + super_checksum);
 
         store_be32(_sb + super_checksum, 0);
+
         const u32 actual = crc32c(~u32{0}, _sb, superblock_size);
+
         store_be32(_sb + super_checksum, stored);
 
         return actual == stored;
@@ -237,7 +238,9 @@ namespace astia::ext4 {
 
         if (_csum) {
             store_be32(_sb + super_checksum, 0);
+
             const u32 checksum = crc32c(~u32{0}, _sb, superblock_size);
+
             store_be32(_sb + super_checksum, checksum);
         }
 
@@ -256,8 +259,7 @@ namespace astia::ext4 {
         return v.read_home_block(physical, out);
     }
 
-    bool journal::write_journal_block(volume& v, u32 position,
-                                      const void* input) {
+    bool journal::write_journal_block(volume& v, u32 position, const void* input) {
         if (position >= _maxlen)
             return false;
 
@@ -274,7 +276,9 @@ namespace astia::ext4 {
         const u32 stored = load_be32(block + field);
 
         store_be32(block + field, 0);
+
         const u32 actual = crc32c(_seed, block, _block_size);
+
         store_be32(block + field, stored);
 
         return actual == stored;
@@ -287,12 +291,14 @@ namespace astia::ext4 {
 
         block[12] = 0;
         block[13] = 0;
+
         store_be32(block + 16, 0);
 
         const u32 actual = crc32c(_seed, block, _block_size);
 
         block[12] = type;
         block[13] = size;
+
         store_be32(block + 16, stored);
 
         return actual == stored;
@@ -308,10 +314,10 @@ namespace astia::ext4 {
         return crc32c(first, data, _block_size);
     }
 
-    bool journal::parse_tags(const u8* block, tag* tags, u32 capacity,
-                             u32& count, u32& next_position) const {
-        const u32 size = tag_size();
-        const u32 end  = _block_size - (_csum ? 4 : 0);
+    bool journal::parse_tags(const u8* block, tag* tags, u32 capacity, u32& count,
+                             u32& next_position) const {
+        const u32 size   = tag_size();
+        const u32 end    = _block_size - (_csum ? 4 : 0);
         u32       offset = 12;
         bool      last   = false;
 
@@ -326,22 +332,21 @@ namespace astia::ext4 {
             if (_csum_v3) {
                 flags    = static_cast<u16>(load_be32(block + offset + 4));
                 checksum = load_be32(block + offset + 12);
-                block_number |= static_cast<u64>(load_be32(block + offset + 8))
-                                << 32;
+                block_number |= static_cast<u64>(load_be32(block + offset + 8)) << 32;
             }
             else {
                 checksum = load_be16(block + offset + 4);
                 flags    = load_be16(block + offset + 6);
 
                 if (_wide)
-                    block_number |=
-                        static_cast<u64>(load_be32(block + offset + 8)) << 32;
+                    block_number |= static_cast<u64>(load_be32(block + offset + 8)) << 32;
             }
 
             tags[count].block    = block_number;
             tags[count].position = next_position;
             tags[count].checksum = checksum;
             tags[count].flags    = flags;
+
             ++count;
 
             next_position = next(next_position);
@@ -356,6 +361,7 @@ namespace astia::ext4 {
 
             if ((flags & journal_flag_last_tag) != 0) {
                 last = true;
+
                 break;
             }
         }
@@ -380,6 +386,7 @@ namespace astia::ext4 {
 
             _revokes[_revoke_count].block    = revoked_block;
             _revokes[_revoke_count].sequence = sequence;
+
             ++_revoke_count;
         }
 
@@ -412,9 +419,10 @@ namespace astia::ext4 {
         u32       end            = _start;
 
         _revoke_count = 0;
+
         reset_tags();
 
-        for (;;) {
+        while (true) {
             if (scanned >= _maxlen)
                 break;
 
@@ -438,6 +446,7 @@ namespace astia::ext4 {
                     return false;
 
                 position = next(position);
+
                 ++scanned;
 
                 continue;
@@ -450,8 +459,7 @@ namespace astia::ext4 {
                 u32 count = 0;
                 u32 after = next(position);
 
-                if (!parse_tags(_block, _recovery, max_recovery_tags, count,
-                                after))
+                if (!parse_tags(_block, _recovery, max_recovery_tags, count, after))
                     break;
 
                 bool valid = true;
@@ -467,8 +475,7 @@ namespace astia::ext4 {
 
                     valid = _csum_v3
                                 ? actual == _recovery[i].checksum
-                                : (actual & 0xFFFFu) ==
-                                      (_recovery[i].checksum & 0xFFFFu);
+                                : (actual & 0xFFFFu) == (_recovery[i].checksum & 0xFFFFu);
                 }
 
                 if (!valid)
@@ -485,7 +492,9 @@ namespace astia::ext4 {
                     break;
 
                 position = next(position);
+
                 ++scanned;
+
                 end = position;
 
                 expected = sequence_after(expected);
@@ -506,7 +515,6 @@ namespace astia::ext4 {
                 return false;
 
             const u32 type = load_be32(_block + 4);
-
             if (type == journal_revoke) {
                 replay_position = next(replay_position);
 
@@ -516,8 +524,7 @@ namespace astia::ext4 {
             if (type == journal_descriptor) {
                 u32 after = next(replay_position);
 
-                if (!parse_tags(_block, _recovery, max_recovery_tags,
-                                _tag_count, after))
+                if (!parse_tags(_block, _recovery, max_recovery_tags, _tag_count, after))
                     return false;
 
                 replay_position = after;
@@ -567,8 +574,7 @@ namespace astia::ext4 {
         if (reload && !v.read_superblock())
             return false;
 
-        v.sb().set_feature_incompat(v.sb().feature_incompat() &
-                                    ~incompat_recover);
+        v.sb().set_feature_incompat(v.sb().feature_incompat() & ~incompat_recover);
         v.sb().set_state(1);
 
         return v.write_superblock_home();
@@ -590,9 +596,10 @@ namespace astia::ext4 {
         }
 
         store_be32(_sb + super_incompat, incompat | journal_incompat_csum_v3);
+
         _sb[super_checksum_type] = journal_checksum_crc32c;
-        _csum_v3 = true;
-        _csum    = true;
+        _csum_v3                 = true;
+        _csum                    = true;
 
         if (!write_superblock(v)) {
             _supported = false;
@@ -607,18 +614,17 @@ namespace astia::ext4 {
         if (!_supported || !v.writable() || _active || _start != 0)
             return false;
 
-        _expected   = _sequence;
-        _descriptor = _first;
-        _head       = next(_first);
-        _set_recover = false;
-        _snapshot   = v.sb();
+        _expected       = _sequence;
+        _descriptor     = _first;
+        _head           = next(_first);
+        _set_recover    = false;
+        _snapshot       = v.sb();
         _snapshot_valid = true;
 
         reset_transaction();
 
         if ((v.sb().feature_incompat() & incompat_recover) == 0) {
-            v.sb().set_feature_incompat(v.sb().feature_incompat() |
-                                        incompat_recover);
+            v.sb().set_feature_incompat(v.sb().feature_incompat() | incompat_recover);
 
             if (!v.write_superblock_home()) {
                 _snapshot_valid = false;
@@ -635,8 +641,7 @@ namespace astia::ext4 {
     }
 
     bool journal::stage(volume& v, u64 fs_block, const void* data) {
-        if (crashed() || !_supported || data == nullptr ||
-            fs_block >= v.blocks_count())
+        if (crashed() || !_supported || data == nullptr || fs_block >= v.blocks_count())
             return false;
 
         if (!_wide && (fs_block >> 32) != 0)
@@ -660,6 +665,7 @@ namespace astia::ext4 {
 
         if (load_be32(_block) == journal_magic) {
             store_be32(_block, 0);
+
             flags |= journal_flag_escape;
         }
 
@@ -684,20 +690,19 @@ namespace astia::ext4 {
             return false;
 
         ++_tag_count;
+
         _head = next(_head);
 
         return true;
     }
 
-    void journal::serialize_tag(u8* destination, const tag& value,
-                                u16 extra) const {
+    void journal::serialize_tag(u8* destination, const tag& value, u16 extra) const {
         const u32 flags = static_cast<u32>(value.flags | extra);
 
         if (_csum_v3) {
             store_be32(destination, static_cast<u32>(value.block));
             store_be32(destination + 4, flags);
-            store_be32(destination + 8,
-                       static_cast<u32>(value.block >> 32));
+            store_be32(destination + 8, static_cast<u32>(value.block >> 32));
             store_be32(destination + 12, value.checksum);
 
             return;
@@ -727,10 +732,10 @@ namespace astia::ext4 {
         u32 offset = 12;
 
         for (u32 i = 0; i < _tag_count; ++i) {
-            const u16 extra =
-                i + 1 == _tag_count ? journal_flag_last_tag : 0;
+            const u16 extra = i + 1 == _tag_count ? journal_flag_last_tag : 0;
 
             serialize_tag(_block + offset, _tags[i], extra);
+
             offset += size;
         }
 
@@ -917,11 +922,9 @@ namespace astia::ext4 {
         _hooks.has_staged = [](const void* context, u64 block) {
             return static_cast<const journal*>(context)->has_staged(block);
         };
-        _hooks.read_staged =
-            [](const void* context, volume& v, u64 block, void* output) {
-                return static_cast<const journal*>(context)->read_staged(
-                    v, block, output);
-            };
+        _hooks.read_staged = [](const void* context, volume& v, u64 block, void* output) {
+            return static_cast<const journal*>(context)->read_staged(v, block, output);
+        };
         _hooks.commit = [](void* context, volume& v) {
             return static_cast<journal*>(context)->commit(v);
         };
@@ -969,6 +972,7 @@ namespace astia::ext4 {
 
         _revokes[_revoke_count].block    = block;
         _revokes[_revoke_count].sequence = sequence;
+
         ++_revoke_count;
 
         return true;

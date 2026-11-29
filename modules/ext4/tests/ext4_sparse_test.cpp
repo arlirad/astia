@@ -1,5 +1,5 @@
-#include "arena.hpp"
-
+#include <astia/dev/blk/blkdev.hpp>
+#include <astia/dev/device_file.hpp>
 #include <astia/fs.hpp>
 #include <astia/fs/device_node.hpp>
 #include <astia/fs/filesystem.hpp>
@@ -7,19 +7,17 @@
 #include <astia/mm/frame_allocator.hpp>
 #include <astia/mm/heap.hpp>
 
-#include <astia/dev/blk/blkdev.hpp>
-#include <astia/dev/device_file.hpp>
-
+#include "arena.hpp"
 #include "devfs.hpp"
 #include "ext4.hpp"
 #include "ext4_space.hpp"
+#include <sys/stat.h>
 
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 alignas(16) unsigned char ext4_sparse_heap_storage[1024 * 1024];
@@ -65,12 +63,12 @@ namespace {
 
     bool read_exact(void* buffer, u32 length, u64 offset) {
         auto* output = static_cast<u8*>(buffer);
-        u32   done   = 0;
+
+        u32 done = 0;
 
         while (done < length) {
             const long got = pread(image_fd, output + done, length - done,
                                    static_cast<off_t>(offset + done));
-
             if (got <= 0)
                 return false;
 
@@ -82,12 +80,12 @@ namespace {
 
     bool write_exact(const void* buffer, u32 length, u64 offset) {
         const auto* input = static_cast<const u8*>(buffer);
-        u32         done  = 0;
+
+        u32 done = 0;
 
         while (done < length) {
             const long put = pwrite(image_fd, input + done, length - done,
                                     static_cast<off_t>(offset + done));
-
             if (put <= 0)
                 return false;
 
@@ -97,20 +95,16 @@ namespace {
         return true;
     }
 
-    astia::core::task<astia::i64> image_read(void*, void* buffer, u32 length,
-                                             u64 offset,
+    astia::core::task<astia::i64> image_read(void*, void* buffer, u32 length, u64 offset,
                                              astia::core::cltoken) {
-        co_return read_exact(buffer, length, offset)
-                      ? static_cast<astia::i64>(length)
-                      : static_cast<astia::i64>(-EIO);
+        co_return read_exact(buffer, length, offset) ? static_cast<astia::i64>(length)
+                                                     : static_cast<astia::i64>(-EIO);
     }
 
-    astia::core::task<astia::i64> image_write(void*, const void* buffer,
-                                              u32 length, u64 offset,
-                                              astia::core::cltoken) {
-        co_return write_exact(buffer, length, offset)
-                      ? static_cast<astia::i64>(length)
-                      : static_cast<astia::i64>(-EIO);
+    astia::core::task<astia::i64> image_write(void*, const void* buffer, u32 length,
+                                              u64 offset, astia::core::cltoken) {
+        co_return write_exact(buffer, length, offset) ? static_cast<astia::i64>(length)
+                                                      : static_cast<astia::i64>(-EIO);
     }
 
     class image_blkdev final : public astia::dev::blk::blkdev {
@@ -123,15 +117,11 @@ namespace {
 
         protected:
         long read_blocks(void* buffer, u32 length, u64 offset) override {
-            return read_exact(buffer, length, offset)
-                       ? static_cast<long>(length)
-                       : -1;
+            return read_exact(buffer, length, offset) ? static_cast<long>(length) : -1;
         }
 
         long write_blocks(const void* buffer, u32 length, u64 offset) override {
-            return write_exact(buffer, length, offset)
-                       ? static_cast<long>(length)
-                       : -1;
+            return write_exact(buffer, length, offset) ? static_cast<long>(length) : -1;
         }
     };
 
@@ -142,8 +132,8 @@ namespace {
     astia::fs::device_node_handle       fake_handle{};
 
     bool open_volume(astia::ext4::volume& v, bool writable) {
-        astia::ext4::device_io io{image_read, image_write, nullptr, nullptr,
-                                  image_bytes, sector_size};
+        astia::ext4::device_io io{image_read, image_write, nullptr,
+                                  nullptr,    image_bytes, sector_size};
 
         return v.open(io, writable);
     }
@@ -206,11 +196,9 @@ namespace {
         if (!check(astia::ext4::register_filesystem(), "register ext4"))
             return false;
 
-        return check(astia::fs::mount_type("ext4", "/tmp/ext4",
-                                           "/dev/fake-ext4") == 0,
+        return check(astia::fs::mount_type("ext4", "/tmp/ext4", "/dev/fake-ext4") == 0,
                      "mount ext4") &&
-               check(!astia::fs::read_only_path("/tmp/ext4"),
-                     "mount is writable");
+               check(!astia::fs::read_only_path("/tmp/ext4"), "mount is writable");
     }
 
     bool data_round_trip(astia::ext4::volume& v, u64 block) {
@@ -220,24 +208,23 @@ namespace {
                    "write high block pattern"))
             return false;
 
-        for (u32 index = 0; index < sizeof readback_bytes; ++index)
+        for (u32 index = 0; index < sizeof readback_bytes; ++index) {
             readback_bytes[index] = 0;
+        }
 
         if (!check(v.read_bytes(offset, readback_bytes, sizeof readback_bytes),
                    "read high block pattern"))
             return false;
 
-        return check(std::memcmp(readback_bytes, pattern_bytes,
-                                 sizeof pattern_bytes) == 0,
+        return check(std::memcmp(readback_bytes, pattern_bytes, sizeof pattern_bytes) ==
+                         0,
                      "high block pattern matches");
     }
 
-    bool allocate_group_block(astia::ext4::space& space,
-                              astia::ext4::volume& v, u32 group,
-                              const char* label, u64& block) {
-        const u64 expected_base =
-            static_cast<u64>(v.first_data_block()) +
-            static_cast<u64>(group) * v.blocks_per_group();
+    bool allocate_group_block(astia::ext4::space& space, astia::ext4::volume& v,
+                              u32 group, const char* label, u64& block) {
+        const u64 expected_base = static_cast<u64>(v.first_data_block()) +
+                                  static_cast<u64>(group) * v.blocks_per_group();
 
         block = 0;
 
@@ -249,8 +236,8 @@ namespace {
                    "allocated block inside group span"))
             return false;
 
-        std::printf("%s: group %u block %llu (high32 0x%08llx)\n", label,
-                    group, static_cast<unsigned long long>(block),
+        std::printf("%s: group %u block %llu (high32 0x%08llx)\n", label, group,
+                    static_cast<unsigned long long>(block),
                     static_cast<unsigned long long>(block >> 32));
 
         return true;
@@ -286,23 +273,22 @@ namespace {
         astia::ext4::space space(v);
 
         const u32 last = v.group_count() - 1;
+
         astia::ext4::group_descriptor descriptor;
 
         if (!check(v.read_group(last, descriptor), "read last group") ||
-            !check((descriptor.flags() &
-                    astia::ext4::group_flag_block_uninit) == 0,
+            !check((descriptor.flags() & astia::ext4::group_flag_block_uninit) == 0,
                    "last group block bitmap initialised by mke2fs"))
             return 1;
 
         std::printf("last group %u: block_uninit=0 inode_uninit=%u\n", last,
-                    static_cast<unsigned>(
-                        (descriptor.flags() &
-                         astia::ext4::group_flag_inode_uninit) != 0));
+                    static_cast<unsigned>((descriptor.flags() &
+                                           astia::ext4::group_flag_inode_uninit) != 0));
 
         u64 high_block = 0;
 
-        if (!check(allocate_group_block(space, v, last, "last-group alloc",
-                                        high_block), "allocate last group") ||
+        if (!check(allocate_group_block(space, v, last, "last-group alloc", high_block),
+                   "allocate last group") ||
             !check(high_block >= first_out_of_range,
                    "last-group block number exceeds 2^32"))
             return 1;
@@ -319,14 +305,13 @@ namespace {
                     "free_blocks=%u\n",
                     last,
                     static_cast<unsigned>(
-                        (after.flags() &
-                         astia::ext4::group_flag_block_uninit) != 0),
+                        (after.flags() & astia::ext4::group_flag_block_uninit) != 0),
                     after.free_blocks_count());
 
         if (!check(space.free_block(high_block), "free last-group block"))
             return 1;
 
-        u32 uninit_group = 0;
+        u32  uninit_group = 0;
         bool found_uninit = false;
 
         for (u32 group = v.group_count(); group != 0; --group) {
@@ -335,8 +320,7 @@ namespace {
             if (!check(v.read_group(group - 1, probe), "scan group descriptor"))
                 return 1;
 
-            if ((probe.flags() &
-                 astia::ext4::group_flag_block_uninit) != 0) {
+            if ((probe.flags() & astia::ext4::group_flag_block_uninit) != 0) {
                 uninit_group = group - 1;
                 found_uninit = true;
 
@@ -350,14 +334,12 @@ namespace {
         astia::ext4::group_descriptor lazy;
 
         if (!check(v.read_group(uninit_group, lazy), "read uninit group") ||
-            !check((lazy.flags() &
-                    astia::ext4::group_flag_block_uninit) != 0,
+            !check((lazy.flags() & astia::ext4::group_flag_block_uninit) != 0,
                    "group starts block-uninit"))
             return 1;
 
         const u32 lazy_free_before = lazy.free_blocks_count();
-        const u64 lazy_base =
-            first + static_cast<u64>(uninit_group) * per;
+        const u64 lazy_base        = first + static_cast<u64>(uninit_group) * per;
 
         std::printf("uninit group %u: block_uninit=1 free_blocks=%u base=%llu\n",
                     uninit_group, lazy_free_before,
@@ -365,8 +347,8 @@ namespace {
 
         u64 lazy_block = 0;
 
-        if (!check(allocate_group_block(space, v, uninit_group,
-                                        "uninit-group alloc", lazy_block),
+        if (!check(allocate_group_block(space, v, uninit_group, "uninit-group alloc",
+                                        lazy_block),
                    "allocate in uninit group"))
             return 1;
 
@@ -374,8 +356,7 @@ namespace {
 
         if (!check(v.read_group(uninit_group, initialised),
                    "re-read initialised group") ||
-            !check((initialised.flags() &
-                    astia::ext4::group_flag_block_uninit) == 0,
+            !check((initialised.flags() & astia::ext4::group_flag_block_uninit) == 0,
                    "block_uninit cleared after allocation"))
             return 1;
 
@@ -396,22 +377,22 @@ namespace {
 
         astia::ext4::group_descriptor restored;
 
-        if (!check(v.read_group(uninit_group, restored),
-                   "re-read group after free") ||
+        if (!check(v.read_group(uninit_group, restored), "re-read group after free") ||
             !check(restored.free_blocks_count() == lazy_free_before,
                    "uninit-group free count restored"))
             return 1;
 
         u64 low_block = 0;
 
-        if (!check(allocate_group_block(space, v, 0, "group-0 alloc",
-                                        low_block), "allocate group 0") ||
+        if (!check(allocate_group_block(space, v, 0, "group-0 alloc", low_block),
+                   "allocate group 0") ||
             !data_round_trip(v, low_block) ||
             !check(space.free_block(low_block), "free group-0 block"))
             return 1;
 
         astia::ext4::inode_record probes[inode_probe_capacity];
-        u32                     probe_count = 0;
+
+        u32 probe_count = 0;
 
         if (!check(v.read_group(0, descriptor), "read group 0 descriptor"))
             return 1;
@@ -437,11 +418,9 @@ namespace {
             astia::ext4::group_descriptor inode_group;
 
             if (!check(v.read_group(1, inode_group), "read group 1") ||
-                !check((inode_group.flags() &
-                        astia::ext4::group_flag_inode_uninit) == 0,
+                !check((inode_group.flags() & astia::ext4::group_flag_inode_uninit) == 0,
                        "inode_uninit cleared by allocation") ||
-                !check((inode_group.flags() &
-                        astia::ext4::group_flag_inode_zeroed) != 0,
+                !check((inode_group.flags() & astia::ext4::group_flag_inode_zeroed) != 0,
                        "inode table marked zeroed"))
                 return 1;
 
@@ -452,8 +431,7 @@ namespace {
             while (probe_count != 0) {
                 --probe_count;
 
-                if (!check(space.free_inode(probes[probe_count]),
-                           "free probe inode"))
+                if (!check(space.free_inode(probes[probe_count]), "free probe inode"))
                     return 1;
             }
         }
@@ -472,8 +450,9 @@ namespace {
         if (!initialize_runtime())
             return 1;
 
-        for (u32 index = 0; index < sizeof mount_payload; ++index)
+        for (u32 index = 0; index < sizeof mount_payload; ++index) {
             mount_payload[index] = pattern_byte(index);
+        }
 
         if (!check(astia::fs::make_directory(
                        "/tmp/ext4/bigdir",
@@ -493,15 +472,13 @@ namespace {
 
         writer = {};
 
-        auto reader = astia::fs::open("/tmp/ext4/bigdir/large.txt",
-                                      ASTIA_AIO_O_RDONLY);
+        auto reader = astia::fs::open("/tmp/ext4/bigdir/large.txt", ASTIA_AIO_O_RDONLY);
 
         if (!check(reader.get() != nullptr, "reopen large.txt") ||
             !check(reader->read(mount_readback, sizeof mount_readback, 0) ==
                        static_cast<long>(sizeof mount_readback),
                    "read large.txt") ||
-            !check(std::memcmp(mount_readback, mount_payload,
-                               sizeof mount_payload) == 0,
+            !check(std::memcmp(mount_readback, mount_payload, sizeof mount_payload) == 0,
                    "large.txt content matches"))
             return 1;
 
@@ -525,7 +502,6 @@ int main(int argc, char** argv) {
     }
 
     image_fd = open(image, O_RDWR);
-
     if (image_fd < 0) {
         std::printf("FAIL: open image: %s\n", std::strerror(errno));
 
@@ -555,7 +531,6 @@ int main(int argc, char** argv) {
     }
 
     const int result = geometry ? run_geometry() : run_mount();
-
     if (result != 0)
         return result;
 

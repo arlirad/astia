@@ -21,8 +21,7 @@ namespace astia::ext4 {
             return length;
         }
 
-        u16 with_permissions(const inode_record& node,
-                             fs::file_permissions permissions) {
+        u16 with_permissions(const inode_record& node, fs::file_permissions permissions) {
             return static_cast<u16>((node.mode() & 0xF000) |
                                     permissions.chmod_mask().raw());
         }
@@ -86,8 +85,7 @@ namespace astia::ext4 {
                 (void) node.set_ctime_time(now.ctime_sec, now.ctime_nsec);
         }
 
-        void apply_timestamps(inode_record& node,
-                              const fs::file_timestamps& times) {
+        void apply_timestamps(inode_record& node, const fs::file_timestamps& times) {
             (void) node.set_atime_time(times.atime_sec, times.atime_nsec);
             (void) node.set_mtime_time(times.mtime_sec, times.mtime_nsec);
             (void) node.set_ctime_time(times.ctime_sec, times.ctime_nsec);
@@ -101,9 +99,10 @@ namespace astia::ext4 {
         /// `s_max_mnt_count` (or the field width), and stamp `s_mtime` and
         /// `s_wtime`.
         bool record_mount(volume& v) {
-            superblock& sb    = v.sb();
-            const u16   limit = sb.max_mnt_count();
-            u16         count = static_cast<u16>(sb.mnt_count() + 1u);
+            superblock& sb = v.sb();
+
+            const u16 limit = sb.max_mnt_count();
+            u16       count = static_cast<u16>(sb.mnt_count() + 1u);
 
             if (limit != 0 && count > limit)
                 count = 1;
@@ -142,9 +141,8 @@ namespace astia::ext4 {
 
             store32(block + block_size - 4, 0);
             store32(block + block_size - 4,
-                    orphan_block_checksum(v.checksum_seed(), inode_number,
-                                          generation, physical, block,
-                                          block_size));
+                    orphan_block_checksum(v.checksum_seed(), inode_number, generation,
+                                          physical, block, block_size));
         }
 
         struct directory_context {
@@ -157,8 +155,7 @@ namespace astia::ext4 {
             long           result = 0;
         };
 
-        bool copy_name(char* destination, const u8* source, u8 length,
-                       u32 capacity) {
+        bool copy_name(char* destination, const u8* source, u8 length, u32 capacity) {
             if (static_cast<u32>(length) + 1 > capacity)
                 return false;
 
@@ -180,8 +177,7 @@ namespace astia::ext4 {
             if (context.ordinal++ != context.wanted)
                 return true;
 
-            if (!copy_name(context.name, entry.name, entry.name_len,
-                           context.capacity)) {
+            if (!copy_name(context.name, entry.name, entry.name_len, context.capacity)) {
                 context.result = -ENAMETOOLONG;
 
                 return false;
@@ -195,7 +191,6 @@ namespace astia::ext4 {
 
             return false;
         }
-
     } // namespace
 
     core::task<i64> mount::source_read(void* context, void* buffer, u32 length,
@@ -215,16 +210,14 @@ namespace astia::ext4 {
 
         auto result = co_await self->_source->read(
             span<u8>(static_cast<u8*>(buffer), length), offset, token);
-
         if (!result)
             co_return error_errno(result.error);
 
         co_return result.value;
     }
 
-    core::task<i64> mount::source_write(void* context, const void* buffer,
-                                        u32 length, u64 offset,
-                                        core::cltoken token) {
+    core::task<i64> mount::source_write(void* context, const void* buffer, u32 length,
+                                        u64 offset, core::cltoken token) {
         auto* self = static_cast<mount*>(context);
 
         if (self == nullptr || !self->_source || (buffer == nullptr && length != 0))
@@ -239,9 +232,7 @@ namespace astia::ext4 {
             co_return static_cast<i64>(-EIO);
 
         auto result = co_await self->_source->write(
-            span<const u8>(static_cast<const u8*>(buffer), length), offset,
-            token);
-
+            span<const u8>(static_cast<const u8*>(buffer), length), offset, token);
         if (!result)
             co_return error_errno(result.error);
 
@@ -255,7 +246,6 @@ namespace astia::ext4 {
             return;
 
         auto parent = self->_source->parent();
-
         if (parent)
             parent->service_ready();
     }
@@ -299,20 +289,23 @@ namespace astia::ext4 {
             return false;
 
         const long source_size = _source->size();
-
         if (source_size <= 0)
             return false;
 
-        device_io io{source_read, source_write, source_service, this,
-                     static_cast<u64>(source_size), _source->block_size()};
+        device_io io{source_read,
+                     source_write,
+                     source_service,
+                     this,
+                     static_cast<u64>(source_size),
+                     _source->block_size()};
 
         if (!_volume.open(io, requested_writable))
             return false;
 
-        const bool has_journal = _volume.has_journal();
-        const bool has_filetype = _volume.has_filetype_feature();
-        const bool has_bigalloc = _volume.has_bigalloc();
-        const bool has_inline   = _volume.has_inline_data();
+        const bool has_journal   = _volume.has_journal();
+        const bool has_filetype  = _volume.has_filetype_feature();
+        const bool has_bigalloc  = _volume.has_bigalloc();
+        const bool has_inline    = _volume.has_inline_data();
         bool       journal_ready = false;
 
         if (has_journal) {
@@ -378,6 +371,7 @@ namespace astia::ext4 {
                 }
                 else {
                     _volume.attach_journal(&_journal);
+
                     writable = true;
                 }
             }
@@ -416,9 +410,7 @@ namespace astia::ext4 {
         }
 
         if (writable) {
-            const u32 unenforced =
-                _volume.feature_ro_compat() & (ro_quota | ro_verity);
-
+            const u32 unenforced = _volume.feature_ro_compat() & (ro_quota | ro_verity);
             if (unenforced != 0)
                 logs::warning("ro_compat features 0x%x not enforced (quota/verity)",
                               unenforced);
@@ -442,7 +434,6 @@ namespace astia::ext4 {
 
     bool mount::cleanup_orphan_file() {
         const u32 number = _volume.sb().orphan_file_inum();
-
         if (number == 0)
             return true;
 
@@ -464,8 +455,7 @@ namespace astia::ext4 {
         for (u64 logical = 0; logical < blocks; ++logical) {
             u64 physical = 0;
 
-            if (!extent::map(_volume, node, static_cast<u32>(logical),
-                             physical))
+            if (!extent::map(_volume, node, static_cast<u32>(logical), physical))
                 return false;
 
             u8 block[sector_size_max];
@@ -481,9 +471,9 @@ namespace astia::ext4 {
 
             if (_volume.metadata_csum()) {
                 const u32 stored = load32(block + block_size - 4);
-                const u32 actual = orphan_block_checksum(
-                    _volume.checksum_seed(), number, node.generation(),
-                    physical, block, block_size);
+                const u32 actual =
+                    orphan_block_checksum(_volume.checksum_seed(), number,
+                                          node.generation(), physical, block, block_size);
 
                 if (actual != stored) {
                     logs::error("orphan file block checksum is invalid");
@@ -494,7 +484,6 @@ namespace astia::ext4 {
 
             for (u32 offset = 0; offset + 4 <= block_size - 8; offset += 4) {
                 const u32 orphan_number = load32(block + offset);
-
                 if (orphan_number == 0)
                     continue;
 
@@ -507,8 +496,7 @@ namespace astia::ext4 {
                 store32(block + offset, 0);
             }
 
-            refresh_orphan_checksum(_volume, number, node.generation(), physical,
-                                    block);
+            refresh_orphan_checksum(_volume, number, node.generation(), physical, block);
 
             if (!_volume.write_block(physical, block))
                 return false;
@@ -520,8 +508,7 @@ namespace astia::ext4 {
     bool mount::orphan_add(inode_record& node) {
         const u32 number = _volume.sb().orphan_file_inum();
 
-        if ((_volume.feature_compat() & compat_orphan_file) != 0 &&
-            number != 0) {
+        if ((_volume.feature_compat() & compat_orphan_file) != 0 && number != 0) {
             inode_record file;
 
             if (!_volume.read_inode(number, file))
@@ -540,8 +527,7 @@ namespace astia::ext4 {
             for (u64 logical = 0; logical < blocks; ++logical) {
                 u64 physical = 0;
 
-                if (!extent::map(_volume, file, static_cast<u32>(logical),
-                                 physical))
+                if (!extent::map(_volume, file, static_cast<u32>(logical), physical))
                     return false;
 
                 u8 block[sector_size_max];
@@ -555,24 +541,22 @@ namespace astia::ext4 {
                 if (_volume.metadata_csum() &&
                     orphan_block_checksum(_volume.checksum_seed(), number,
                                           file.generation(), physical, block,
-                                          block_size) !=
-                        load32(block + block_size - 4))
+                                          block_size) != load32(block + block_size - 4))
                     return false;
 
-                for (u32 offset = 0; offset + 4 <= block_size - 8;
-                     offset += 4) {
+                for (u32 offset = 0; offset + 4 <= block_size - 8; offset += 4) {
                     if (load32(block + offset) != 0)
                         continue;
 
                     store32(block + offset, node.number);
-                    refresh_orphan_checksum(_volume, number, file.generation(),
-                                            physical, block);
+                    refresh_orphan_checksum(_volume, number, file.generation(), physical,
+                                            block);
 
                     if (!_volume.write_block(physical, block))
                         return false;
 
-                    _volume.sb().set_feature_ro_compat(
-                        _volume.feature_ro_compat() | ro_orphan_present);
+                    _volume.sb().set_feature_ro_compat(_volume.feature_ro_compat() |
+                                                       ro_orphan_present);
 
                     if (!_volume.write_superblock_home())
                         return false;
@@ -597,8 +581,7 @@ namespace astia::ext4 {
     bool mount::orphan_remove(inode_record& node) {
         const u32 number = _volume.sb().orphan_file_inum();
 
-        if ((_volume.feature_compat() & compat_orphan_file) != 0 &&
-            number != 0) {
+        if ((_volume.feature_compat() & compat_orphan_file) != 0 && number != 0) {
             inode_record file;
 
             if (!_volume.read_inode(number, file))
@@ -617,8 +600,7 @@ namespace astia::ext4 {
             for (u64 logical = 0; logical < blocks; ++logical) {
                 u64 physical = 0;
 
-                if (!extent::map(_volume, file, static_cast<u32>(logical),
-                                 physical))
+                if (!extent::map(_volume, file, static_cast<u32>(logical), physical))
                     return false;
 
                 u8 block[sector_size_max];
@@ -632,18 +614,16 @@ namespace astia::ext4 {
                 if (_volume.metadata_csum() &&
                     orphan_block_checksum(_volume.checksum_seed(), number,
                                           file.generation(), physical, block,
-                                          block_size) !=
-                        load32(block + block_size - 4))
+                                          block_size) != load32(block + block_size - 4))
                     return false;
 
-                for (u32 offset = 0; offset + 4 <= block_size - 8;
-                     offset += 4) {
+                for (u32 offset = 0; offset + 4 <= block_size - 8; offset += 4) {
                     if (load32(block + offset) != node.number)
                         continue;
 
                     store32(block + offset, 0);
-                    refresh_orphan_checksum(_volume, number, file.generation(),
-                                            physical, block);
+                    refresh_orphan_checksum(_volume, number, file.generation(), physical,
+                                            block);
 
                     return _volume.write_block(physical, block);
                 }
@@ -653,7 +633,6 @@ namespace astia::ext4 {
         }
 
         const u32 head = _volume.sb().last_orphan();
-
         if (head == 0)
             return false;
 
@@ -664,7 +643,7 @@ namespace astia::ext4 {
             return true;
         }
 
-        const u64 limit = static_cast<u64>(_volume.inodes_count()) + 1;
+        const u64 limit    = static_cast<u64>(_volume.inodes_count()) + 1;
         u32       previous = head;
         u64       walked   = 0;
 
@@ -698,10 +677,9 @@ namespace astia::ext4 {
         if (!_volume.writable())
             return false;
 
-        u32 next  = _volume.sb().last_orphan();
-        u64 walked = 0;
-        const u64 walk_limit =
-            static_cast<u64>(_volume.inodes_count()) + 1;
+        u32       next       = _volume.sb().last_orphan();
+        u64       walked     = 0;
+        const u64 walk_limit = static_cast<u64>(_volume.inodes_count()) + 1;
 
         while (next != 0) {
             if (++walked > walk_limit) {
@@ -762,11 +740,10 @@ namespace astia::ext4 {
         return result;
     }
 
-    bool mount::split_parent(const char* path, char* parent,
-                             u32 parent_capacity, char* name,
-                             u32 name_capacity) {
-        if (path == nullptr || parent == nullptr || name == nullptr ||
-            path[0] != '/' || parent_capacity == 0 || name_capacity == 0)
+    bool mount::split_parent(const char* path, char* parent, u32 parent_capacity,
+                             char* name, u32 name_capacity) {
+        if (path == nullptr || parent == nullptr || name == nullptr || path[0] != '/' ||
+            parent_capacity == 0 || name_capacity == 0)
             return false;
 
         const u32 length = text_length(path);
@@ -864,16 +841,16 @@ namespace astia::ext4 {
                 return false;
 
             if (string_equal(component, "..")) {
-                u32       parent_number = 0;
-                u8        type          = 0;
+                u32 parent_number = 0;
+                u8  type          = 0;
+
                 inode_record parent;
 
                 if ((current.flags() & inode_index) != 0 || current.is_inline()) {
                     if (!directory::parent_inode(_volume, current, parent_number))
                         return false;
                 }
-                else if (!directory::find(_volume, current, "..",
-                                          parent_number, type)) {
+                else if (!directory::find(_volume, current, "..", parent_number, type)) {
                     return false;
                 }
 
@@ -885,8 +862,9 @@ namespace astia::ext4 {
                 continue;
             }
 
-            u32          child_number = 0;
-            u8           type         = 0;
+            u32 child_number = 0;
+            u8  type         = 0;
+
             inode_record child;
 
             if (!directory::find(_volume, current, component, child_number, type) ||
@@ -917,8 +895,7 @@ namespace astia::ext4 {
         return 0;
     }
 
-    bool mount::parent_lookup(const char* path, inode_record& parent,
-                              char* name) const {
+    bool mount::parent_lookup(const char* path, inode_record& parent, char* name) const {
         return name != nullptr && resolve_parent(path, parent, name) == 0;
     }
 
@@ -927,9 +904,8 @@ namespace astia::ext4 {
     }
 
     fs::file_mode mount::vfs_mode(const inode_record& node) {
-        return fs::file_mode(
-            vfs_type(node.type()),
-            fs::file_permissions(static_cast<u16>(node.mode() & 07777)));
+        return fs::file_mode(vfs_type(node.type()),
+                             fs::file_permissions(static_cast<u16>(node.mode() & 07777)));
     }
 
     long mount::read_inline(const inode_record& node, void* buffer, u32 count,
@@ -937,13 +913,13 @@ namespace astia::ext4 {
         constexpr u32 inline_block_bytes = 60;
 
         const u64 size = node.size();
-        const u32 in_block = size < inline_block_bytes
-                                 ? static_cast<u32>(size)
-                                 : inline_block_bytes;
+        const u32 in_block =
+            size < inline_block_bytes ? static_cast<u32>(size) : inline_block_bytes;
 
-        u32       ea_offset = 0;
-        u32       ea_size   = 0;
-        const u8* ea_data   = nullptr;
+        u32 ea_offset = 0;
+        u32 ea_size   = 0;
+
+        const u8* ea_data = nullptr;
 
         if (size > in_block) {
             if (!node.inline_system_data(ea_offset, ea_size))
@@ -955,19 +931,20 @@ namespace astia::ext4 {
             ea_data = node.raw + ea_offset;
         }
 
-        auto* output   = static_cast<u8*>(buffer);
-        u32   copied   = 0;
-        u64   position = offset;
+        auto* output = static_cast<u8*>(buffer);
+
+        u32 copied   = 0;
+        u64 position = offset;
 
         while (copied < count) {
             if (position < in_block) {
                 const u32 available = in_block - static_cast<u32>(position);
-                const u32 amount    = count - copied < available
-                                          ? count - copied
-                                          : available;
+                const u32 amount =
+                    count - copied < available ? count - copied : available;
 
-                for (u32 i = 0; i < amount; ++i)
+                for (u32 i = 0; i < amount; ++i) {
                     output[copied + i] = node.block_area()[position + i];
+                }
 
                 copied += amount;
                 position += amount;
@@ -977,11 +954,11 @@ namespace astia::ext4 {
 
             const u32 ea_position = static_cast<u32>(position - in_block);
             const u32 available   = ea_size - ea_position;
-            const u32 amount =
-                count - copied < available ? count - copied : available;
+            const u32 amount = count - copied < available ? count - copied : available;
 
-            for (u32 i = 0; i < amount; ++i)
+            for (u32 i = 0; i < amount; ++i) {
                 output[copied + i] = ea_data[ea_position + i];
+            }
 
             copied += amount;
             position += amount;
@@ -1002,7 +979,7 @@ namespace astia::ext4 {
             return 0;
 
         const u64 available = node.size() - offset;
-        const u32 count = available < length ? static_cast<u32>(available) : length;
+        const u32 count     = available < length ? static_cast<u32>(available) : length;
 
         if (node.is_inline())
             return read_inline(node, buffer, count, offset);
@@ -1012,15 +989,16 @@ namespace astia::ext4 {
         if (block_size == 0 || block_size > 4096)
             return -EIO;
 
-        auto* output   = static_cast<u8*>(buffer);
-        u64   position = offset;
-        u32   remaining = count;
+        auto* output = static_cast<u8*>(buffer);
+
+        u64 position  = offset;
+        u32 remaining = count;
 
         while (remaining != 0) {
-            const u32 logical = static_cast<u32>(position / block_size);
-            const u32 within  = static_cast<u32>(position % block_size);
-            const u32 need    = block_size - within;
-            const u32 amount  = remaining < need ? remaining : need;
+            const u32 logical  = static_cast<u32>(position / block_size);
+            const u32 within   = static_cast<u32>(position % block_size);
+            const u32 need     = block_size - within;
+            const u32 amount   = remaining < need ? remaining : need;
             u64       physical = 0;
 
             if (!extent::map(_volume, node, logical, physical))
@@ -1078,25 +1056,27 @@ namespace astia::ext4 {
         if (node.is_inline())
             return -EOPNOTSUPP;
 
-        auto* input    = static_cast<const u8*>(buffer);
-        u64   position = offset;
-        u32   remaining = length;
-        u32   written   = 0;
-        long  error     = 0;
-        u8    scratch[4096]{};
+        auto* input = static_cast<const u8*>(buffer);
+
+        u64  position  = offset;
+        u32  remaining = length;
+        u32  written   = 0;
+        long error     = 0;
+        u8   scratch[4096]{};
 
         while (remaining != 0) {
-            const u32 logical = static_cast<u32>(position / block_size);
-            const u32 within  = static_cast<u32>(position % block_size);
-            const u32 need    = block_size - within;
-            const u32 amount  = remaining < need ? remaining : need;
-            u64       existing = 0;
+            const u32  logical  = static_cast<u32>(position / block_size);
+            const u32  within   = static_cast<u32>(position % block_size);
+            const u32  need     = block_size - within;
+            const u32  amount   = remaining < need ? remaining : need;
+            u64        existing = 0;
             const bool present =
                 extent::map(_volume, node, logical, existing) && existing != 0;
             u64 physical = 0;
 
             if (!extent::map_or_alloc(_volume, _space, node, logical, physical)) {
                 error = -ENOSPC;
+
                 (void) reload_inode(node);
 
                 break;
@@ -1105,6 +1085,7 @@ namespace astia::ext4 {
             if (within == 0 && amount == block_size) {
                 if (!_volume.write_data_block(physical, input)) {
                     error = -EIO;
+
                     (void) reload_inode(node);
 
                     break;
@@ -1114,6 +1095,7 @@ namespace astia::ext4 {
                 if (present) {
                     if (!_volume.read_block(physical, scratch)) {
                         error = -EIO;
+
                         (void) reload_inode(node);
 
                         break;
@@ -1131,6 +1113,7 @@ namespace astia::ext4 {
 
                 if (!_volume.write_data_block(physical, scratch)) {
                     error = -EIO;
+
                     (void) reload_inode(node);
 
                     break;
@@ -1169,8 +1152,7 @@ namespace astia::ext4 {
     // continuation), so the pump advances only volume work.  File-data
     // requests are awaited after releasing `_lock`.
     core::task<i64> mount::read_file_async(const inode_record& node, void* buffer,
-                                           u32 length, u64 offset,
-                                           core::cltoken token) {
+                                           u32 length, u64 offset, core::cltoken token) {
         if (node.is_directory())
             co_return static_cast<i64>(-EISDIR);
 
@@ -1181,8 +1163,7 @@ namespace astia::ext4 {
             co_return i64{0};
 
         const u64 available = node.size() - offset;
-        const u32 count =
-            available < length ? static_cast<u32>(available) : length;
+        const u32 count     = available < length ? static_cast<u32>(available) : length;
 
         if (node.is_inline())
             co_return static_cast<i64>(read_inline(node, buffer, count, offset));
@@ -1192,18 +1173,19 @@ namespace astia::ext4 {
         if (block_size == 0 || block_size > 4096)
             co_return static_cast<i64>(-EIO);
 
-        auto* output    = static_cast<u8*>(buffer);
-        u64   position  = offset;
-        u32   remaining = count;
+        auto* output = static_cast<u8*>(buffer);
+
+        u64 position  = offset;
+        u32 remaining = count;
 
         while (remaining != 0) {
             if (token.canceled())
                 co_return static_cast<i64>(position - offset);
 
-            const u32 logical = static_cast<u32>(position / block_size);
-            const u32 within  = static_cast<u32>(position % block_size);
-            const u32 need    = block_size - within;
-            const u32 amount  = remaining < need ? remaining : need;
+            const u32 logical  = static_cast<u32>(position / block_size);
+            const u32 within   = static_cast<u32>(position % block_size);
+            const u32 need     = block_size - within;
+            const u32 amount   = remaining < need ? remaining : need;
             u64       physical = 0;
             bool      mapped   = false;
 
@@ -1217,26 +1199,28 @@ namespace astia::ext4 {
                 co_return static_cast<i64>(-EIO);
 
             if (physical == 0) {
-                for (u32 i = 0; i < amount; ++i)
+                for (u32 i = 0; i < amount; ++i) {
                     output[i] = 0;
+                }
             }
             else {
                 const u64 byte_offset = physical * static_cast<u64>(block_size);
 
                 if (within == 0 && amount == block_size) {
-                    if (!co_await _volume.read_bytes_async(byte_offset, output,
-                                                           amount, token))
+                    if (!co_await _volume.read_bytes_async(byte_offset, output, amount,
+                                                           token))
                         co_return static_cast<i64>(-EIO);
                 }
                 else {
                     u8 block[4096]{};
 
-                    if (!co_await _volume.read_bytes_async(byte_offset, block,
-                                                           block_size, token))
+                    if (!co_await _volume.read_bytes_async(byte_offset, block, block_size,
+                                                           token))
                         co_return static_cast<i64>(-EIO);
 
-                    for (u32 i = 0; i < amount; ++i)
+                    for (u32 i = 0; i < amount; ++i) {
                         output[i] = block[within + i];
+                    }
                 }
             }
 
@@ -1249,8 +1233,7 @@ namespace astia::ext4 {
     }
 
     core::task<i64> mount::write_file_async(inode_record& node, const void* buffer,
-                                            u32 length, u64 offset,
-                                            core::cltoken token) {
+                                            u32 length, u64 offset, core::cltoken token) {
         if (!_writable)
             co_return static_cast<i64>(-EROFS);
 
@@ -1277,12 +1260,13 @@ namespace astia::ext4 {
         if (node.is_inline())
             co_return static_cast<i64>(-EOPNOTSUPP);
 
-        auto* input     = static_cast<const u8*>(buffer);
-        u64   position  = offset;
-        u32   remaining = length;
-        u32   written   = 0;
-        long  error     = 0;
-        bool  canceled  = false;
+        auto* input = static_cast<const u8*>(buffer);
+
+        u64  position  = offset;
+        u32  remaining = length;
+        u32  written   = 0;
+        long error     = 0;
+        bool canceled  = false;
 
         while (remaining != 0) {
             if (token.canceled()) {
@@ -1291,22 +1275,21 @@ namespace astia::ext4 {
                 break;
             }
 
-            const u32 logical = static_cast<u32>(position / block_size);
-            const u32 within  = static_cast<u32>(position % block_size);
-            const u32 need    = block_size - within;
-            const u32 amount  = remaining < need ? remaining : need;
+            const u32 logical  = static_cast<u32>(position / block_size);
+            const u32 within   = static_cast<u32>(position % block_size);
+            const u32 need     = block_size - within;
+            const u32 amount   = remaining < need ? remaining : need;
             u64       physical = 0;
             bool      present  = false;
 
             {
                 core::spinlock_guard guard(_lock);
+
                 u64 existing = 0;
 
-                present = extent::map(_volume, node, logical, existing) &&
-                          existing != 0;
+                present = extent::map(_volume, node, logical, existing) && existing != 0;
 
-                if (!extent::map_or_alloc(_volume, _space, node, logical,
-                                          physical))
+                if (!extent::map_or_alloc(_volume, _space, node, logical, physical))
                     error = -ENOSPC;
             }
 
@@ -1316,8 +1299,8 @@ namespace astia::ext4 {
             const u64 byte_offset = physical * static_cast<u64>(block_size);
 
             if (within == 0 && amount == block_size) {
-                if (!co_await _volume.write_bytes_async(byte_offset, input,
-                                                        amount, token)) {
+                if (!co_await _volume.write_bytes_async(byte_offset, input, amount,
+                                                        token)) {
                     error = -EIO;
 
                     break;
@@ -1335,11 +1318,12 @@ namespace astia::ext4 {
                     }
                 }
 
-                for (u32 i = 0; i < amount; ++i)
+                for (u32 i = 0; i < amount; ++i) {
                     scratch[within + i] = input[i];
+                }
 
-                if (!co_await _volume.write_bytes_async(byte_offset, scratch,
-                                                        block_size, token)) {
+                if (!co_await _volume.write_bytes_async(byte_offset, scratch, block_size,
+                                                        token)) {
                     error = -EIO;
 
                     break;
@@ -1391,10 +1375,12 @@ namespace astia::ext4 {
 
             if (!_volume.write_inode(node)) {
                 (void) _volume.abort_transaction();
+
                 persisted = false;
             }
             else if (!_volume.commit()) {
                 (void) _volume.abort_transaction();
+
                 persisted = false;
             }
         }
@@ -1600,8 +1586,7 @@ namespace astia::ext4 {
         return result;
     }
 
-    long mount::do_chmod_node(inode_record& node,
-                              fs::file_permissions permissions) {
+    long mount::do_chmod_node(inode_record& node, fs::file_permissions permissions) {
         if (!_writable)
             return -EROFS;
 
@@ -1622,8 +1607,7 @@ namespace astia::ext4 {
         return _volume.write_inode(node) ? 0 : -EIO;
     }
 
-    long mount::do_touch_node(inode_record& node,
-                              const fs::file_timestamps& times) {
+    long mount::do_touch_node(inode_record& node, const fs::file_timestamps& times) {
         if (!_writable)
             return -EROFS;
 
@@ -1644,8 +1628,7 @@ namespace astia::ext4 {
         return finish(do_chown_node(node, uid, gid));
     }
 
-    long mount::touch_node(inode_record& node,
-                           const fs::file_timestamps& times) {
+    long mount::touch_node(inode_record& node, const fs::file_timestamps& times) {
         core::spinlock_guard guard(_lock);
 
         return finish(do_touch_node(node, times));
@@ -1658,9 +1641,8 @@ namespace astia::ext4 {
             return {};
 
         const bool mutating =
-            (flags & (ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_RDWR |
-                      ASTIA_AIO_O_CREAT | ASTIA_AIO_O_TRUNC |
-                      ASTIA_AIO_O_APPEND)) != 0;
+            (flags & (ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_RDWR | ASTIA_AIO_O_CREAT |
+                      ASTIA_AIO_O_TRUNC | ASTIA_AIO_O_APPEND)) != 0;
 
         if (_volume.failed() && mutating) {
             logs::error("journal checkpoint previously failed; open refused");
@@ -1673,17 +1655,15 @@ namespace astia::ext4 {
         inode_record node;
 
         if (lookup(path, node)) {
-            if ((flags & ASTIA_AIO_O_CREAT) != 0 &&
-                (flags & ASTIA_AIO_O_EXCL) != 0)
+            if ((flags & ASTIA_AIO_O_CREAT) != 0 && (flags & ASTIA_AIO_O_EXCL) != 0)
                 return {};
 
             if ((flags & ASTIA_AIO_O_DIRECTORY) != 0 && !node.is_directory())
                 return {};
 
             if (node.is_directory() &&
-                (flags & (ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_RDWR |
-                          ASTIA_AIO_O_TRUNC | ASTIA_AIO_O_CREAT |
-                          ASTIA_AIO_O_APPEND)) != 0)
+                (flags & (ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_RDWR | ASTIA_AIO_O_TRUNC |
+                          ASTIA_AIO_O_CREAT | ASTIA_AIO_O_APPEND)) != 0)
                 return {};
 
             if ((flags & ASTIA_AIO_O_TRUNC) != 0 &&
@@ -1703,14 +1683,13 @@ namespace astia::ext4 {
                 return {};
 
             auto handle = ext4::file::create(this, node);
-
             if (!handle)
                 return {};
 
             auto opened = mm::share<fs::open_file>(handle, flags);
-
             if (!opened) {
                 guard.unlock();
+
                 handle = {};
 
                 return {};
@@ -1726,7 +1705,8 @@ namespace astia::ext4 {
             return {};
 
         inode_record parent;
-        char         name[256]{};
+
+        char name[256]{};
 
         if (!parent_lookup(path, parent, name))
             return {};
@@ -1765,14 +1745,13 @@ namespace astia::ext4 {
         }
 
         auto handle = ext4::file::create(this, created);
-
         if (!handle)
             return {};
 
         auto opened = mm::share<fs::open_file>(handle, flags);
-
         if (!opened) {
             guard.unlock();
+
             handle = {};
 
             return {};
@@ -1781,8 +1760,8 @@ namespace astia::ext4 {
         return opened;
     }
 
-    long mount::read_directory(const char* path, u64 index, char* name,
-                               u32 capacity, fs::file_type* type, u64* inode) {
+    long mount::read_directory(const char* path, u64 index, char* name, u32 capacity,
+                               fs::file_type* type, u64* inode) {
         if (path == nullptr || name == nullptr || type == nullptr || capacity == 0)
             return -EINVAL;
 
@@ -1802,8 +1781,9 @@ namespace astia::ext4 {
             // An HTree root keeps "." and ".." in its indexed logical block
             // zero, which iterate() skips; synthesise them before the leaves.
             if (index < 2) {
-                const char* dot      = index == 0 ? "." : "..";
-                const u32   dot_size = index == 0 ? 1u : 2u;
+                const char* dot = index == 0 ? "." : "..";
+
+                const u32 dot_size = index == 0 ? 1u : 2u;
 
                 if (dot_size + 1 > capacity)
                     return -ENAMETOOLONG;
@@ -1852,7 +1832,6 @@ namespace astia::ext4 {
             return -EINVAL;
 
         const u64 size = node.size();
-
         if (size >= capacity)
             return -ENAMETOOLONG;
 
@@ -1865,7 +1844,6 @@ namespace astia::ext4 {
         }
         else {
             const long read = do_read_file(node, buffer, static_cast<u32>(size), 0);
-
             if (read < 0)
                 return read;
 
@@ -1883,8 +1861,7 @@ namespace astia::ext4 {
 
         inode_record node;
 
-        return lookup(path, node) ? vfs_type(node.type())
-                                  : fs::directory_unknown;
+        return lookup(path, node) ? vfs_type(node.type()) : fs::directory_unknown;
     }
 
     fs::file_mode mount::node_mode(const char* path) const {
@@ -1959,8 +1936,9 @@ namespace astia::ext4 {
             return -EROFS;
 
         inode_record parent;
-        char         name[256]{};
-        long         rc = resolve_parent(path, parent, name);
+
+        char name[256]{};
+        long rc = resolve_parent(path, parent, name);
 
         if (rc < 0)
             return finish(rc);
@@ -1982,9 +1960,8 @@ namespace astia::ext4 {
         directory_node.set_mode(
             with_permissions(directory_node, mode.permissions().chmod_mask()));
 
-        rc = directory::initialize(_volume, _space, directory_node,
-                                   directory_node.number, parent.number);
-
+        rc = directory::initialize(_volume, _space, directory_node, directory_node.number,
+                                   parent.number);
         if (rc < 0) {
             (void) _space.free_inode(directory_node);
 
@@ -1993,7 +1970,6 @@ namespace astia::ext4 {
 
         rc = directory::add(_volume, _space, parent, name, directory_node.number,
                             dirent_directory);
-
         if (rc < 0) {
             (void) extent::free_all(_volume, _space, directory_node);
             (void) _space.free_inode(directory_node);
@@ -2015,8 +1991,7 @@ namespace astia::ext4 {
 
         if (node.is_directory()) {
             if (parent.links_count() != 0)
-                parent.set_links_count(
-                    static_cast<u16>(parent.links_count() - 1));
+                parent.set_links_count(static_cast<u16>(parent.links_count() - 1));
 
             if (referenced) {
                 node.set_links_count(0);
@@ -2053,11 +2028,9 @@ namespace astia::ext4 {
         return _volume.write_inode(node) ? 0 : -EIO;
     }
 
-    long mount::remove_entry(inode_record& parent, const char* name,
-                             inode_record& node) {
+    long mount::remove_entry(inode_record& parent, const char* name, inode_record& node) {
         u32        removed = 0;
-        const long rc      = directory::remove(_volume, _space, parent, name,
-                                               removed);
+        const long rc      = directory::remove(_volume, _space, parent, name, removed);
 
         if (rc < 0)
             return rc;
@@ -2078,8 +2051,9 @@ namespace astia::ext4 {
             return -EROFS;
 
         inode_record parent;
-        char         name[256]{};
-        long         rc = resolve_parent(path, parent, name);
+
+        char name[256]{};
+        long rc = resolve_parent(path, parent, name);
 
         if (rc < 0)
             return finish(rc);
@@ -2107,7 +2081,6 @@ namespace astia::ext4 {
         }
 
         rc = remove_entry(parent, name, node);
-
         if (rc < 0)
             return finish(rc);
 
@@ -2127,7 +2100,8 @@ namespace astia::ext4 {
             if (!current.is_directory())
                 return false;
 
-            u32         parent_number = 0;
+            u32 parent_number = 0;
+
             inode_record parent;
 
             if (!directory::parent_inode(_volume, current, parent_number) ||
@@ -2150,8 +2124,7 @@ namespace astia::ext4 {
         if ((directory_node.flags() & inode_inline_data) != 0)
             return -EOPNOTSUPP;
 
-        return directory::set_parent(_volume, directory_node, parent) ? 0
-                                                                     : -EIO;
+        return directory::set_parent(_volume, directory_node, parent) ? 0 : -EIO;
     }
 
     long mount::rename(const char* old_path, const char* new_path) {
@@ -2168,15 +2141,15 @@ namespace astia::ext4 {
 
         inode_record old_parent;
         inode_record new_parent;
-        char         old_name[256]{};
-        char         new_name[256]{};
-        long         rc = resolve_parent(old_path, old_parent, old_name);
+
+        char old_name[256]{};
+        char new_name[256]{};
+        long rc = resolve_parent(old_path, old_parent, old_name);
 
         if (rc < 0)
             return finish(rc);
 
         rc = resolve_parent(new_path, new_parent, new_name);
-
         if (rc < 0)
             return finish(rc);
 
@@ -2197,13 +2170,15 @@ namespace astia::ext4 {
         if (node.is_directory() && descends_from(node, new_parent))
             return finish(-EINVAL);
 
-        const bool    same_parent = old_parent.number == new_parent.number;
+        const bool same_parent = old_parent.number == new_parent.number;
+
         inode_record& source_parent = same_parent ? new_parent : old_parent;
 
-        u32  target_inode   = 0;
-        u8   target_type    = 0;
-        bool target_present = directory::find(_volume, new_parent, new_name,
-                                              target_inode, target_type);
+        u32  target_inode = 0;
+        u8   target_type  = 0;
+        bool target_present =
+            directory::find(_volume, new_parent, new_name, target_inode, target_type);
+
         inode_record target;
 
         if (target_present) {
@@ -2224,8 +2199,7 @@ namespace astia::ext4 {
         }
 
         if (node.is_directory() && !same_parent) {
-            const u32 target_links =
-                target_present && target.is_directory() ? 1u : 0u;
+            const u32 target_links = target_present && target.is_directory() ? 1u : 0u;
             const u32 projected =
                 static_cast<u32>(new_parent.links_count()) + 1 - target_links;
 
@@ -2249,11 +2223,9 @@ namespace astia::ext4 {
 
         rc = directory::add(_volume, _space, new_parent, new_name, node.number,
                             dirent_for(node.type()));
-
         if (rc < 0) {
-            if (target_present &&
-                directory::add(_volume, _space, new_parent, new_name,
-                               target_inode, target_type) < 0)
+            if (target_present && directory::add(_volume, _space, new_parent, new_name,
+                                                 target_inode, target_type) < 0)
                 return finish(-EIO);
 
             return finish(rc);
@@ -2266,13 +2238,11 @@ namespace astia::ext4 {
         if (rc < 0) {
             u32 discard = 0;
 
-            if (directory::remove(_volume, _space, new_parent, new_name,
-                                  discard) < 0)
+            if (directory::remove(_volume, _space, new_parent, new_name, discard) < 0)
                 return finish(-EIO);
 
-            if (target_present &&
-                directory::add(_volume, _space, new_parent, new_name,
-                               target_inode, target_type) < 0)
+            if (target_present && directory::add(_volume, _space, new_parent, new_name,
+                                                 target_inode, target_type) < 0)
                 return finish(-EIO);
 
             return finish(rc);
@@ -2283,25 +2253,21 @@ namespace astia::ext4 {
 
         if (target_present) {
             rc = release_node(new_parent, target);
-
             if (rc < 0)
                 return finish(rc);
         }
 
         if (node.is_directory() && !same_parent) {
             rc = rewrite_parent_entry(node, new_parent.number);
-
             if (rc < 0)
                 return finish(rc);
 
-            if (old_parent.links_count() != 0) {
+            if (old_parent.links_count() != 0)
                 old_parent.set_links_count(
                     static_cast<u16>(old_parent.links_count() - 1));
-            }
 
             // The pre-mutation projected check guarantees this cannot wrap.
-            new_parent.set_links_count(
-                static_cast<u16>(new_parent.links_count() + 1));
+            new_parent.set_links_count(static_cast<u16>(new_parent.links_count() + 1));
         }
 
         stamp_now(source_parent, false, true, true);
@@ -2340,8 +2306,9 @@ namespace astia::ext4 {
             return finish(-EPERM);
 
         inode_record parent;
-        char         name[256]{};
-        long         rc = resolve_parent(new_path, parent, name);
+
+        char name[256]{};
+        long rc = resolve_parent(new_path, parent, name);
 
         if (rc < 0)
             return finish(rc);
@@ -2357,7 +2324,6 @@ namespace astia::ext4 {
 
         rc = directory::add(_volume, _space, parent, name, node.number,
                             dirent_for(node.type()));
-
         if (rc < 0)
             return finish(rc);
 
@@ -2385,8 +2351,9 @@ namespace astia::ext4 {
             return -EROFS;
 
         inode_record parent;
-        char         name[256]{};
-        long         rc = resolve_parent(path, parent, name);
+
+        char name[256]{};
+        long rc = resolve_parent(path, parent, name);
 
         if (rc < 0)
             return finish(rc);
@@ -2448,9 +2415,7 @@ namespace astia::ext4 {
             }
         }
 
-        rc = directory::add(_volume, _space, parent, name, node.number,
-                            dirent_symlink);
-
+        rc = directory::add(_volume, _space, parent, name, node.number, dirent_symlink);
         if (rc < 0) {
             (void) extent::free_all(_volume, _space, node);
             (void) _space.free_inode(node);

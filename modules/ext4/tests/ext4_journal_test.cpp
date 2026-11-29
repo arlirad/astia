@@ -15,22 +15,22 @@ namespace astia::fs {
 } // namespace astia::fs
 
 namespace {
-    using astia::core::be;
-    using astia::ext4::device_io;
-    using astia::ext4::group_descriptor;
-    using astia::ext4::inode_record;
-    using astia::ext4::journal;
     using astia::u16;
     using astia::u32;
     using astia::u64;
     using astia::u8;
     using astia::usz;
+    using astia::core::be;
+    using astia::ext4::device_io;
+    using astia::ext4::group_descriptor;
+    using astia::ext4::inode_record;
+    using astia::ext4::journal;
 
-    constexpr u32 test_block_size   = 1024;
-    constexpr u32 journal_inode     = 8;
-    constexpr u32 target_size       = 128;
-    constexpr u32 target_mtime      = 0x5555AAAA;
-    constexpr char payload[]        = "journal replay payload\n";
+    constexpr u32  test_block_size = 1024;
+    constexpr u32  journal_inode   = 8;
+    constexpr u32  target_size     = 128;
+    constexpr u32  target_mtime    = 0x5555AAAA;
+    constexpr char payload[]       = "journal replay payload\n";
 
     struct host_device {
         std::FILE* file = nullptr;
@@ -51,8 +51,7 @@ namespace {
         return std::fread(buffer, 1, length, device.file) == length;
     }
 
-    bool host_write(host_device& device, u64 offset, const void* buffer,
-                    usz length) {
+    bool host_write(host_device& device, u64 offset, const void* buffer, usz length) {
         if (device.file == nullptr || offset > device.size ||
             length > device.size - offset)
             return false;
@@ -69,24 +68,23 @@ namespace {
         return std::fflush(device.file) == 0;
     }
 
-    astia::core::task<astia::i64> device_read(void* context, void* buffer,
-                                              u32 length, u64 offset,
-                                              astia::core::cltoken) {
+    astia::core::task<astia::i64> device_read(void* context, void* buffer, u32 length,
+                                              u64 offset, astia::core::cltoken) {
         auto& device = *static_cast<host_device*>(context);
 
         co_return host_read(device, offset, buffer, length)
-                      ? static_cast<astia::i64>(length)
-                      : static_cast<astia::i64>(-EIO);
+            ? static_cast<astia::i64>(length)
+            : static_cast<astia::i64>(-EIO);
     }
 
     astia::core::task<astia::i64> device_write(void* context, const void* buffer,
                                                u32 length, u64 offset,
-                                              astia::core::cltoken) {
+                                               astia::core::cltoken) {
         auto& device = *static_cast<host_device*>(context);
 
         co_return host_write(device, offset, buffer, length)
-                      ? static_cast<astia::i64>(length)
-                      : static_cast<astia::i64>(-EIO);
+            ? static_cast<astia::i64>(length)
+            : static_cast<astia::i64>(-EIO);
     }
 
     bool check(bool condition, const char* description) {
@@ -101,12 +99,10 @@ namespace {
             return true;
 
         std::FILE* source = std::fopen(input, "rb");
-
         if (source == nullptr)
             return false;
 
         std::FILE* destination = std::fopen(output, "wb");
-
         if (destination == nullptr) {
             std::fclose(source);
 
@@ -135,8 +131,7 @@ namespace {
         return true;
     }
 
-    bool find_target(astia::ext4::volume& v, u32& number,
-                     inode_record& node) {
+    bool find_target(astia::ext4::volume& v, u32& number, inode_record& node) {
         inode_record root;
         inode_record etc;
 
@@ -155,8 +150,8 @@ namespace {
         return true;
     }
 
-    bool inode_location(astia::ext4::volume& v, const inode_record& node,
-                        u64& block, u32& offset) {
+    bool inode_location(astia::ext4::volume& v, const inode_record& node, u64& block,
+                        u32& offset) {
         const u32 group = (node.number - 1) / v.inodes_per_group();
         const u32 index = (node.number - 1) % v.inodes_per_group();
 
@@ -166,7 +161,6 @@ namespace {
             return false;
 
         const u64 table = descriptor.inode_table();
-
         if (table == 0)
             return false;
 
@@ -199,14 +193,13 @@ namespace {
         if ((incompat & astia::ext4::journal_incompat_csum_v3) != 0)
             return true;
 
-        be<u32>(incompat | astia::ext4::journal_incompat_csum_v3)
-            .store(block + 0x28);
+        be<u32>(incompat | astia::ext4::journal_incompat_csum_v3).store(block + 0x28);
+
         block[0x50] = astia::ext4::journal_checksum_crc32c;
 
         be<u32>(0).store(block + 0xFC);
 
-        const u32 checksum =
-            astia::ext4::crc32c(~u32{0}, block, v.block_size());
+        const u32 checksum = astia::ext4::crc32c(~u32{0}, block, v.block_size());
 
         be<u32>(checksum).store(block + 0xFC);
 
@@ -225,19 +218,19 @@ namespace {
 
     bool stage_transaction(astia::ext4::volume& v, bool crash) {
         inode_record node;
-        u32          number = 0;
+
+        u32 number = 0;
 
         if (!check(find_target(v, number, node), "locate fixture file"))
             return false;
 
         u64 data_block = 0;
 
-        if (!check(astia::ext4::extent::map(v, node, 0, data_block) &&
-                       data_block != 0,
+        if (!check(astia::ext4::extent::map(v, node, 0, data_block) && data_block != 0,
                    "map fixture data block"))
             return false;
 
-        u64 inode_block = 0;
+        u64 inode_block  = 0;
         u32 inode_offset = 0;
 
         if (!check(inode_location(v, node, inode_block, inode_offset),
@@ -246,8 +239,7 @@ namespace {
 
         u8 inode_bytes[4096];
 
-        if (!check(v.read_block(inode_block, inode_bytes),
-                   "read fixture inode block"))
+        if (!check(v.read_block(inode_block, inode_bytes), "read fixture inode block"))
             return false;
 
         node.set_size(target_size);
@@ -275,11 +267,9 @@ namespace {
 
         if (!check(record.open(v, journal_inode), "open journal") ||
             !check(record.begin(v), "begin transaction") ||
-            !check(record.stage(v, data_block, stale),
-                   "stage stale data block") ||
+            !check(record.stage(v, data_block, stale), "stage stale data block") ||
             !check(record.stage(v, data_block, content), "stage data block") ||
-            !check(record.stage(v, inode_block, inode_bytes),
-                   "stage inode block"))
+            !check(record.stage(v, inode_block, inode_bytes), "stage inode block"))
             return false;
 
         if (crash)
@@ -290,7 +280,8 @@ namespace {
 
     bool verify_target(astia::ext4::volume& v) {
         inode_record node;
-        u32          number = 0;
+
+        u32 number = 0;
 
         if (!check(find_target(v, number, node), "locate replayed file") ||
             !check(node.size() == target_size, "replayed size is 128") ||
@@ -299,8 +290,7 @@ namespace {
 
         u64 data_block = 0;
 
-        if (!check(astia::ext4::extent::map(v, node, 0, data_block) &&
-                       data_block != 0,
+        if (!check(astia::ext4::extent::map(v, node, 0, data_block) && data_block != 0,
                    "map replayed data block"))
             return false;
 
@@ -323,7 +313,8 @@ namespace {
 
     bool fail_stop_test(astia::ext4::volume& v) {
         inode_record node;
-        u32          number = 0;
+
+        u32 number = 0;
 
         if (!check(find_target(v, number, node), "locate fail-stop file"))
             return false;
@@ -338,8 +329,7 @@ namespace {
 
         u8 staged[4096];
 
-        if (!check(v.read_block(inode_block, staged),
-                   "read fail-stop metadata block"))
+        if (!check(v.read_block(inode_block, staged), "read fail-stop metadata block"))
             return false;
 
         journal record;
@@ -367,17 +357,16 @@ namespace {
                    "reads continue after a failed checkpoint"))
             return false;
 
-        const bool refused =
-            check(!v.write_block(inode_block, staged),
-                  "write_block refused after failure") &&
-            check(!v.write_bytes(1024, staged, 1024),
-                  "write_bytes refused after failure") &&
-            check(!v.write_data_block(inode_block, staged),
-                  "write_data_block refused after failure") &&
-            check(!v.write_home_block(inode_block, staged),
-                  "write_home_block refused after failure") &&
-            check(!v.sync(), "sync refused after failure") &&
-            check(!v.commit(), "commit refused after failure");
+        const bool refused = check(!v.write_block(inode_block, staged),
+                                   "write_block refused after failure") &&
+                             check(!v.write_bytes(1024, staged, 1024),
+                                   "write_bytes refused after failure") &&
+                             check(!v.write_data_block(inode_block, staged),
+                                   "write_data_block refused after failure") &&
+                             check(!v.write_home_block(inode_block, staged),
+                                   "write_home_block refused after failure") &&
+                             check(!v.sync(), "sync refused after failure") &&
+                             check(!v.commit(), "commit refused after failure");
 
         v.attach_journal(nullptr);
 
@@ -419,7 +408,6 @@ int main(int argc, char** argv) {
     }
 
     const long image_end = std::ftell(device.file);
-
     if (image_end < 0) {
         std::printf("FAIL: size image\n");
 
@@ -428,8 +416,8 @@ int main(int argc, char** argv) {
 
     device.size = static_cast<u64>(image_end);
 
-    device_io io{device_read, device_write, nullptr, &device, device.size,
-                 test_block_size};
+    device_io io{device_read, device_write, nullptr,
+                 &device,     device.size,  test_block_size};
 
     astia::ext4::volume v;
 
@@ -451,8 +439,8 @@ int main(int argc, char** argv) {
         ok = check(record.open(v, journal_inode), "open journal") &&
              check(record.requires_recovery(), "journal requires recovery") &&
              check(record.recover(v), "recover journal") &&
-             check(!record.requires_recovery(), "journal is clean") &&
-             verify_target(v) && check(v.sync(), "sync recovered volume");
+             check(!record.requires_recovery(), "journal is clean") && verify_target(v) &&
+             check(v.sync(), "sync recovered volume");
     }
     else if (std::strcmp(mode, "--commit-fail") == 0) {
         ok = fail_stop_test(v);
@@ -460,8 +448,8 @@ int main(int argc, char** argv) {
     else if (std::strcmp(mode, "--revoke-reset") == 0) {
         journal record;
 
-        constexpr u64 revoked_block    = 0x1234;
-        constexpr u32 revoke_sequence  = 2;
+        constexpr u64 revoked_block   = 0x1234;
+        constexpr u32 revoke_sequence = 2;
 
         ok = check(record.test_add_revoke(revoked_block, revoke_sequence),
                    "insert test revoke") &&

@@ -51,8 +51,7 @@ namespace {
         return std::fread(buffer, 1, length, device.file) == length;
     }
 
-    bool host_write(host_device& device, u64 offset, const void* buffer,
-                    usz length) {
+    bool host_write(host_device& device, u64 offset, const void* buffer, usz length) {
         if (device.file == nullptr || offset > device.size ||
             length > device.size - offset)
             return false;
@@ -69,19 +68,18 @@ namespace {
         return std::fflush(device.file) == 0;
     }
 
-    astia::core::task<astia::i64> device_read(void* context, void* buffer,
-                                              u32 length, u64 offset,
-                                              astia::core::cltoken) {
+    astia::core::task<astia::i64> device_read(void* context, void* buffer, u32 length,
+                                              u64 offset, astia::core::cltoken) {
         auto& device = *static_cast<host_device*>(context);
 
         co_return host_read(device, offset, buffer, length)
-                      ? static_cast<astia::i64>(length)
-                      : static_cast<astia::i64>(-EIO);
+            ? static_cast<astia::i64>(length)
+            : static_cast<astia::i64>(-EIO);
     }
 
     astia::core::task<astia::i64> device_write(void* context, const void* buffer,
                                                u32 length, u64 offset,
-                                              astia::core::cltoken) {
+                                               astia::core::cltoken) {
         auto& device = *static_cast<host_device*>(context);
 
         if (device.fail_writes && device.successful_writes >= device.fail_after)
@@ -96,7 +94,7 @@ namespace {
     }
 
     struct parking_context {
-        host_device*            device  = nullptr;
+        host_device*            device = nullptr;
         std::coroutine_handle<> parked{};
         u32                     resumes = 0;
     };
@@ -115,16 +113,15 @@ namespace {
         void await_resume() const noexcept {}
     };
 
-    astia::core::task<astia::i64> parking_read(void* context, void* buffer,
-                                               u32 length, u64 offset,
-                                              astia::core::cltoken) {
+    astia::core::task<astia::i64> parking_read(void* context, void* buffer, u32 length,
+                                               u64 offset, astia::core::cltoken) {
         auto& parking = *static_cast<parking_context*>(context);
 
         co_await parking_suspend{&parking};
 
         co_return host_read(*parking.device, offset, buffer, length)
-                      ? static_cast<astia::i64>(length)
-                      : static_cast<astia::i64>(-EIO);
+            ? static_cast<astia::i64>(length)
+            : static_cast<astia::i64>(-EIO);
     }
 
     void parking_service(void* context) {
@@ -133,7 +130,8 @@ namespace {
         if (!parking.parked)
             return;
 
-        auto handle    = parking.parked;
+        auto handle = parking.parked;
+
         parking.parked = {};
 
         ++parking.resumes;
@@ -142,7 +140,7 @@ namespace {
     }
 
     struct staged_parking_context {
-        host_device*            device   = nullptr;
+        host_device*            device = nullptr;
         std::coroutine_handle<> parked{};
         u32                     services = 0;
         u32                     attempts = 0;
@@ -171,8 +169,8 @@ namespace {
         co_await staged_parking_suspend{&staged};
 
         co_return host_read(*staged.device, offset, buffer, length)
-                      ? static_cast<astia::i64>(length)
-                      : static_cast<astia::i64>(-EIO);
+            ? static_cast<astia::i64>(length)
+            : static_cast<astia::i64>(-EIO);
     }
 
     void staged_parking_service(void* context) {
@@ -183,7 +181,8 @@ namespace {
         if (!staged.parked || ++staged.attempts < 2)
             return;
 
-        auto handle    = staged.parked;
+        auto handle = staged.parked;
+
         staged.parked = {};
 
         handle.resume();
@@ -206,8 +205,7 @@ namespace {
         return length;
     }
 
-    bool name_matches(const u8* name, u8 length, const char* wanted,
-                      u8 wanted_length) {
+    bool name_matches(const u8* name, u8 length, const char* wanted, u8 wanted_length) {
         if (length != wanted_length)
             return false;
 
@@ -219,9 +217,8 @@ namespace {
         return true;
     }
 
-    bool map_logical(astia::ext4::volume& volume,
-                     const astia::ext4::inode_record& node, u32 logical,
-                     u64& physical) {
+    bool map_logical(astia::ext4::volume& volume, const astia::ext4::inode_record& node,
+                     u32 logical, u64& physical) {
         if ((node.flags() & astia::ext4::inode_extents) != 0) {
             const u8* root = node.block_area();
 
@@ -271,8 +268,9 @@ namespace {
         return physical == 0 || physical < volume.blocks_count();
     }
 
-    bool find_entry(astia::ext4::volume& volume, const astia::ext4::inode_record& directory,
-                    const char* wanted, u32& inode) {
+    bool find_entry(astia::ext4::volume&             volume,
+                    const astia::ext4::inode_record& directory, const char* wanted,
+                    u32& inode) {
         if (!directory.is_directory())
             return false;
 
@@ -283,7 +281,6 @@ namespace {
             return false;
 
         const u64 block_count = (size + block_size - 1) / block_size;
-
         if (block_count > 1024)
             return false;
 
@@ -318,8 +315,8 @@ namespace {
                 if (entry_inode == 0 && name_length == 0 && block[offset + 7] == 0xDE)
                     break;
 
-                if (entry_inode != 0 &&
-                    name_matches(block + offset + 8, name_length, wanted, wanted_length)) {
+                if (entry_inode != 0 && name_matches(block + offset + 8, name_length,
+                                                     wanted, wanted_length)) {
                     inode = entry_inode;
 
                     return true;
@@ -345,7 +342,6 @@ namespace {
             return false;
 
         const long end = std::ftell(device.file);
-
         if (end < 0)
             return false;
 
@@ -365,7 +361,8 @@ namespace {
 
         const u32 group_count = volume.group_count();
         const u32 total_free  = volume.sb().free_inodes_count();
-        std::vector<u32> group_baseline;
+
+        std::vector<u32>          group_baseline;
         std::vector<inode_record> allocated;
 
         group_baseline.reserve(group_count);
@@ -373,8 +370,7 @@ namespace {
         for (u32 group = 0; group < group_count; ++group) {
             group_descriptor descriptor;
 
-            if (!check(volume.read_group(group, descriptor),
-                       "read inode group baseline"))
+            if (!check(volume.read_group(group, descriptor), "read inode group baseline"))
                 return 1;
 
             group_baseline.push_back(descriptor.free_inodes_count());
@@ -394,8 +390,7 @@ namespace {
             }
         }
 
-        if (!check(allocated.size() == total_free,
-                   "allocated every free inode") ||
+        if (!check(allocated.size() == total_free, "allocated every free inode") ||
             !check(volume.sb().free_inodes_count() == 0,
                    "superblock free inode count reached zero"))
             return 1;
@@ -410,8 +405,7 @@ namespace {
                 return 1;
         }
 
-        std::fprintf(stderr,
-                     "inode counters: allocated %zu inodes across %u groups\n",
+        std::fprintf(stderr, "inode counters: allocated %zu inodes across %u groups\n",
                      allocated.size(), group_count);
 
         for (inode_record& value : allocated) {
@@ -458,11 +452,10 @@ namespace {
                    "corrupt block bitmap"))
             return 1;
 
-        const u64 blocks_before  = volume.sb().free_blocks_count();
-        const u32 group_before   = group0.free_blocks_count();
-        u64       allocated_block = 0;
-        const bool block_refused =
-            !allocator.alloc_block_in_group(0, allocated_block);
+        const u64  blocks_before   = volume.sb().free_blocks_count();
+        const u32  group_before    = group0.free_blocks_count();
+        u64        allocated_block = 0;
+        const bool block_refused   = !allocator.alloc_block_in_group(0, allocated_block);
 
         if (!check(block_refused, "block allocation refused a bad bitmap") ||
             !check(volume.sb().free_blocks_count() == blocks_before,
@@ -482,8 +475,7 @@ namespace {
                    "restore block bitmap") ||
             !check(allocator.alloc_block_in_group(0, allocated_block),
                    "block allocation works after restore") ||
-            !check(allocator.free_block(allocated_block),
-                   "restored block can be freed"))
+            !check(allocator.free_block(allocated_block), "restored block can be freed"))
             return 1;
 
         inode_bitmap[0] = static_cast<u8>(inode_bitmap[0] ^ 0xFF);
@@ -495,6 +487,7 @@ namespace {
         const u32 inodes_before = volume.sb().free_inodes_count();
 
         inode_record fresh;
+
         const bool inode_refused = !allocator.alloc_inode(node_type::regular, fresh);
 
         if (!check(inode_refused, "inode allocation refused a bad bitmap") ||
@@ -508,12 +501,10 @@ namespace {
                    "restore inode bitmap") ||
             !check(allocator.alloc_inode(node_type::regular, fresh),
                    "inode allocation works after restore") ||
-            !check(allocator.free_inode(fresh),
-                   "restored inode can be freed"))
+            !check(allocator.free_inode(fresh), "restored inode can be freed"))
             return 1;
 
-        std::fprintf(stderr,
-                     "bitmap checksums: block refusal=%d inode refusal=%d\n",
+        std::fprintf(stderr, "bitmap checksums: block refusal=%d inode refusal=%d\n",
                      block_refused ? 1 : 0, inode_refused ? 1 : 0);
 
         auto refuses_metadata = [&](u64 target) -> bool {
@@ -528,14 +519,12 @@ namespace {
             if (!volume.read_block(group0.block_bitmap(), after))
                 return false;
 
-            const bool same =
-                std::memcmp(before, after, volume.block_size()) == 0;
+            const bool same = std::memcmp(before, after, volume.block_size()) == 0;
 
             return !freed && same;
         };
 
-        const u64 base =
-            static_cast<u64>(volume.first_data_block());
+        const u64 base = static_cast<u64>(volume.first_data_block());
 
         if (!check(refuses_metadata(group0.block_bitmap()),
                    "free refuses the block bitmap") ||
@@ -543,13 +532,11 @@ namespace {
                    "free refuses the inode bitmap") ||
             !check(refuses_metadata(group0.inode_table()),
                    "free refuses the inode table") ||
-            !check(refuses_metadata(base),
-                   "free refuses the superblock/GDT blocks"))
+            !check(refuses_metadata(base), "free refuses the superblock/GDT blocks"))
             return 1;
 
-        std::fprintf(stderr,
-                     "reserved blocks: block bitmap, inode bitmap, inode table "
-                     "and superblock/GDT refused\n");
+        std::fprintf(stderr, "reserved blocks: block bitmap, inode bitmap, inode table "
+                             "and superblock/GDT refused\n");
 
         group_descriptor group1;
 
@@ -565,16 +552,14 @@ namespace {
                     return 1;
             }
 
-            const u64 backup_base =
-                static_cast<u64>(volume.first_data_block()) +
-                static_cast<u64>(volume.blocks_per_group());
+            const u64 backup_base = static_cast<u64>(volume.first_data_block()) +
+                                    static_cast<u64>(volume.blocks_per_group());
 
             if (!check(!allocator.free_block(backup_base),
                        "free refuses the backup superblock/GDT blocks"))
                 return 1;
 
-            std::fprintf(stderr,
-                         "reserved blocks: backup superblock/GDT refused\n");
+            std::fprintf(stderr, "reserved blocks: backup superblock/GDT refused\n");
         }
 
         if (!check(allocator.flush(), "flush space mode"))
@@ -606,8 +591,7 @@ namespace {
 
         const u8 data[512]{};
 
-        if (!check(!volume.write_block(0, block),
-                   "write_block refused after failure") ||
+        if (!check(!volume.write_block(0, block), "write_block refused after failure") ||
             !check(!volume.write_bytes(0, data, sizeof data),
                    "write_bytes refused after failure") ||
             !check(!volume.write_data_block(0, block),
@@ -629,11 +613,11 @@ namespace {
         using astia::ext4::space;
 
         inode_record root;
-        u32          file_inode = 0;
+
+        u32 file_inode = 0;
 
         if (!check(volume.read_inode(2, root), "read root inode for indirect mode") ||
-            !check(find_entry(volume, root, "data.bin", file_inode),
-                   "find /data.bin") ||
+            !check(find_entry(volume, root, "data.bin", file_inode), "find /data.bin") ||
             !check(file_inode != 0, "locate /data.bin inode"))
             return 1;
 
@@ -646,7 +630,8 @@ namespace {
             return 1;
 
         space allocator(volume);
-        u64   physical = 0;
+
+        u64 physical = 0;
 
         if (!check(astia::ext4::indirect::map_or_alloc(volume, allocator, node, 12,
                                                        physical),
@@ -658,9 +643,9 @@ namespace {
 
         u64 second = 0;
 
-        if (!check(!astia::ext4::indirect::map_or_alloc(volume, allocator, node, 13,
-                                                        second),
-                   "indirect allocation fails after injection") ||
+        if (!check(
+                !astia::ext4::indirect::map_or_alloc(volume, allocator, node, 13, second),
+                "indirect allocation fails after injection") ||
             !check(volume.failed(), "volume failed during indirect allocation"))
             return 1;
 
@@ -681,6 +666,7 @@ int main(int argc, char** argv) {
     const char* mode = argc > 2 ? argv[2] : nullptr;
 
     host_device device;
+
     device.file = std::fopen(argv[1], "r+b");
 
     if (device.file == nullptr) {
@@ -696,7 +682,6 @@ int main(int argc, char** argv) {
     }
 
     const long image_end = std::ftell(device.file);
-
     if (image_end < 0) {
         std::printf("FAIL: size image\n");
 
@@ -705,18 +690,16 @@ int main(int argc, char** argv) {
 
     device.size = static_cast<u64>(image_end);
 
-    astia::ext4::device_io io{device_read, device_write, nullptr, &device,
-                              device.size, 512};
+    astia::ext4::device_io io{device_read, device_write, nullptr,
+                              &device,     device.size,  512};
 
     astia::ext4::volume volume;
 
     if (!check(volume.open(io, true), "open volume for writing"))
         return 1;
 
-    const bool ext4_fixture =
-        mode == nullptr || std::strcmp(mode, "space") == 0 ||
-        std::strcmp(mode, "fail") == 0;
-
+    const bool ext4_fixture = mode == nullptr || std::strcmp(mode, "space") == 0 ||
+                              std::strcmp(mode, "fail") == 0;
     if (ext4_fixture) {
         if (!check(volume.writable(), "volume is writable") ||
             !check(volume.block_size() == 1024, "block size is 1024") ||
@@ -798,8 +781,7 @@ int main(int argc, char** argv) {
                "find /etc/known.txt") ||
         !check(volume.read_inode(known_inode, known), "read known.txt inode") ||
         !check(known.is_regular(), "known.txt is a regular file") ||
-        !check(known.verify_checksum(volume.checksum_seed()),
-               "known.txt inode checksum"))
+        !check(known.verify_checksum(volume.checksum_seed()), "known.txt inode checksum"))
         return 1;
 
     const u32 stamp = 1700000123;
@@ -827,8 +809,8 @@ int main(int argc, char** argv) {
     volume.sb().set_state(1);
     volume.mark_superblock_dirty();
 
-    if (!check(volume.sync(), "sync superblock") || !check(!volume.dirty(),
-                                                            "volume is clean"))
+    if (!check(volume.sync(), "sync superblock") ||
+        !check(!volume.dirty(), "volume is clean"))
         return 1;
 
     u64 reopen_size = 0;
@@ -836,9 +818,10 @@ int main(int argc, char** argv) {
     if (!check(reopen(device, argv[1], reopen_size), "reopen image"))
         return 1;
 
-    astia::ext4::device_io readonly_io{device_read, nullptr, nullptr, &device,
-                                       reopen_size, 512};
-    astia::ext4::volume     readonly;
+    astia::ext4::device_io readonly_io{device_read, nullptr,     nullptr,
+                                       &device,     reopen_size, 512};
+
+    astia::ext4::volume readonly;
 
     if (!check(readonly.open(readonly_io, false), "open volume read-only") ||
         !check(!readonly.writable(), "read-only volume is not writable"))
@@ -857,17 +840,18 @@ int main(int argc, char** argv) {
         !check(readonly.sb().verify_checksum(), "superblock checksum persisted"))
         return 1;
 
-    parking_context park{&device};
+    parking_context        park{&device};
     astia::ext4::device_io parking_io{parking_read, device_write, parking_service,
-                                      &park, device.size, 512};
+                                      &park,        device.size,  512};
+
     astia::ext4::volume parked;
 
     if (!check(parked.open(parking_io, false), "open volume with parking seam"))
         return 1;
 
     u8 parked_buffer[512]{};
-    auto parked_task =
-        parked.read_bytes_async(0, parked_buffer, sizeof parked_buffer);
+
+    auto parked_task = parked.read_bytes_async(0, parked_buffer, sizeof parked_buffer);
 
     if (!check(parked_task.valid(), "parking read task started"))
         return 1;
@@ -889,20 +873,20 @@ int main(int argc, char** argv) {
         return 1;
 
     staged_parking_context staged{&device};
-    astia::ext4::device_io staged_io{staged_parking_read, device_write,
-                                     staged_parking_service, &staged,
-                                     device.size, 512};
+    astia::ext4::device_io staged_io{
+        staged_parking_read, device_write, staged_parking_service, &staged,
+        device.size,         512};
+
     astia::ext4::volume staged_volume;
 
     if (!check(staged_volume.open(staged_io, false),
                "open volume with two-phase parking seam"))
         return 1;
 
-    u8    staged_buffer[512]{};
+    u8        staged_buffer[512]{};
     const u32 services_before = staged.services;
 
-    if (!check(staged_volume.read_bytes(0, staged_buffer,
-                                        sizeof staged_buffer),
+    if (!check(staged_volume.read_bytes(0, staged_buffer, sizeof staged_buffer),
                "read survives a device needing two service attempts"))
         return 1;
 

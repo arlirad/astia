@@ -12,14 +12,14 @@ namespace astia::fs {
 } // namespace astia::fs
 
 namespace {
-    using astia::ext4::inode_record;
-    using astia::ext4::load16;
-    using astia::ext4::load32;
     using astia::u16;
     using astia::u32;
     using astia::u64;
     using astia::u8;
     using astia::usz;
+    using astia::ext4::inode_record;
+    using astia::ext4::load16;
+    using astia::ext4::load32;
 
     struct host_device {
         std::FILE* file = nullptr;
@@ -40,8 +40,7 @@ namespace {
         return std::fread(buffer, 1, length, device.file) == length;
     }
 
-    bool host_write(host_device& device, u64 offset, const void* buffer,
-                    usz length) {
+    bool host_write(host_device& device, u64 offset, const void* buffer, usz length) {
         if (device.file == nullptr || offset > device.size ||
             length > device.size - offset)
             return false;
@@ -58,24 +57,23 @@ namespace {
         return std::fflush(device.file) == 0;
     }
 
-    astia::core::task<astia::i64> device_read(void* context, void* buffer,
-                                              u32 length, u64 offset,
-                                              astia::core::cltoken) {
+    astia::core::task<astia::i64> device_read(void* context, void* buffer, u32 length,
+                                              u64 offset, astia::core::cltoken) {
         auto& device = *static_cast<host_device*>(context);
 
         co_return host_read(device, offset, buffer, length)
-                      ? static_cast<astia::i64>(length)
-                      : static_cast<astia::i64>(-EIO);
+            ? static_cast<astia::i64>(length)
+            : static_cast<astia::i64>(-EIO);
     }
 
     astia::core::task<astia::i64> device_write(void* context, const void* buffer,
                                                u32 length, u64 offset,
-                                              astia::core::cltoken) {
+                                               astia::core::cltoken) {
         auto& device = *static_cast<host_device*>(context);
 
         co_return host_write(device, offset, buffer, length)
-                      ? static_cast<astia::i64>(length)
-                      : static_cast<astia::i64>(-EIO);
+            ? static_cast<astia::i64>(length)
+            : static_cast<astia::i64>(-EIO);
     }
 
     bool check(bool condition, const char* description) {
@@ -95,8 +93,7 @@ namespace {
         return length;
     }
 
-    bool name_matches(const u8* name, u8 length, const char* wanted,
-                      u8 wanted_length) {
+    bool name_matches(const u8* name, u8 length, const char* wanted, u8 wanted_length) {
         if (length != wanted_length)
             return false;
 
@@ -108,7 +105,7 @@ namespace {
         return true;
     }
 
-    bool find_entry(astia::ext4::volume& volume,
+    bool find_entry(astia::ext4::volume&             volume,
                     const astia::ext4::inode_record& directory, const char* wanted,
                     u32& inode) {
         if (!directory.is_directory())
@@ -121,7 +118,6 @@ namespace {
             return false;
 
         const u64 block_count = (size + block_size - 1) / block_size;
-
         if (block_count > 1024)
             return false;
 
@@ -132,8 +128,8 @@ namespace {
         for (u64 logical = 0; logical < block_count; ++logical) {
             u64 physical = 0;
 
-            if (!astia::ext4::extent::map(volume, directory,
-                                          static_cast<u32>(logical), physical))
+            if (!astia::ext4::extent::map(volume, directory, static_cast<u32>(logical),
+                                          physical))
                 return false;
 
             if (physical == 0)
@@ -157,9 +153,8 @@ namespace {
                 if (entry_inode == 0 && name_length == 0 && block[offset + 7] == 0xDE)
                     break;
 
-                if (entry_inode != 0 &&
-                    name_matches(block + offset + 8, name_length, wanted,
-                                 wanted_length)) {
+                if (entry_inode != 0 && name_matches(block + offset + 8, name_length,
+                                                     wanted, wanted_length)) {
                     inode = entry_inode;
 
                     return true;
@@ -196,6 +191,7 @@ int main(int argc, char** argv) {
     }
 
     host_device device;
+
     device.file = std::fopen(argv[1], "r+b");
 
     if (device.file == nullptr) {
@@ -211,7 +207,6 @@ int main(int argc, char** argv) {
     }
 
     const long image_end = std::ftell(device.file);
-
     if (image_end < 0) {
         std::printf("FAIL: size image\n");
 
@@ -220,8 +215,8 @@ int main(int argc, char** argv) {
 
     device.size = static_cast<u64>(image_end);
 
-    astia::ext4::device_io io{device_read, device_write, nullptr, &device,
-                              device.size, 512};
+    astia::ext4::device_io io{device_read, device_write, nullptr,
+                              &device,     device.size,  512};
 
     astia::ext4::volume volume;
 
@@ -289,6 +284,7 @@ int main(int argc, char** argv) {
         if (!grow(first_range[i]) || !grow(second_range[i]))
             return 1;
     }
+
     for (u32 logical = 500; logical <= 580; ++logical) {
         if (!grow(logical))
             return 1;
@@ -308,9 +304,10 @@ int main(int argc, char** argv) {
         !check(known.blocks() > original_blocks, "block count grew"))
         return 1;
 
-    const astia::ext4::device_io read_io{device_read, nullptr, nullptr, &device,
-                                         device.size, 512};
-    astia::ext4::volume          verifier;
+    const astia::ext4::device_io read_io{device_read, nullptr,     nullptr,
+                                         &device,     device.size, 512};
+
+    astia::ext4::volume verifier;
 
     if (!check(verifier.open(read_io, false), "reopen volume read-only"))
         return 1;
@@ -379,7 +376,8 @@ int main(int argc, char** argv) {
     const u16 itable_before     = group_before.itable_unused();
 
     inode_record allocated[8];
-    u32          previous = 0;
+
+    u32 previous = 0;
 
     for (u32 i = 0; i < 8; ++i) {
         if (!check(space.alloc_inode(astia::ext4::node_type::regular, allocated[i]),
@@ -431,8 +429,7 @@ int main(int argc, char** argv) {
     for (u32 i = 0; i < 8; ++i) {
         inode_record freed;
 
-        if (!check(volume.read_inode(allocated[i].number, freed),
-                   "read freed inode") ||
+        if (!check(volume.read_inode(allocated[i].number, freed), "read freed inode") ||
             !check(freed.links_count() == 0, "freed inode has no links") ||
             !check(freed.dtime() != 0, "freed inode has dtime"))
             return 1;

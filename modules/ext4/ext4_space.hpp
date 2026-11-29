@@ -7,7 +7,6 @@ namespace astia::ext4 {
     /// partial because `s_inodes_count` need not cover every group slot.
     inline u32 group_inode_count(u32 group, u32 per_group, u32 total) {
         const u64 first = static_cast<u64>(group) * per_group;
-
         if (first >= total)
             return 0;
 

@@ -43,8 +43,7 @@ namespace astia::ext4 {
         }
 
         u32 extent_length(u16 encoded) {
-            return encoded > extent_max_length ? encoded - extent_max_length
-                                               : encoded;
+            return encoded > extent_max_length ? encoded - extent_max_length : encoded;
         }
 
         u64 extent_start(const u8* entry) {
@@ -138,7 +137,8 @@ namespace astia::ext4 {
             u64 previous_end = 0;
 
             for (u16 i = 0; i < entries; ++i) {
-                const u8* entry   = node_entry(block, i);
+                const u8* entry = node_entry(block, i);
+
                 const u32 first   = load32(entry);
                 const u16 encoded = load16(entry + 4);
                 const u32 length  = extent_length(encoded);
@@ -150,8 +150,9 @@ namespace astia::ext4 {
                     if (first < minimum)
                         return false;
                 }
-                else if (static_cast<u64>(first) < previous_end)
+                else if (static_cast<u64>(first) < previous_end) {
                     return false;
+                }
 
                 const u64 logical_end = static_cast<u64>(first) + length;
 
@@ -161,8 +162,7 @@ namespace astia::ext4 {
                 const u64 start        = extent_start(entry);
                 const u64 physical_end = start + length;
 
-                if (start == 0 || physical_end < start ||
-                    physical_end > v.blocks_count())
+                if (start == 0 || physical_end < start || physical_end > v.blocks_count())
                     return false;
 
                 previous_end = logical_end;
@@ -172,8 +172,8 @@ namespace astia::ext4 {
         }
 
         bool locate_node(volume& v, const geometry& g, const inode_record& node,
-                         const u8* block, bool root, u16 depth, u32 minimum,
-                         u32 logical, u64& physical, bool& found) {
+                         const u8* block, bool root, u16 depth, u32 minimum, u32 logical,
+                         u64& physical, bool& found) {
             u16 entries = 0;
             u16 maximum = 0;
 
@@ -185,7 +185,8 @@ namespace astia::ext4 {
                     return false;
 
                 for (u16 i = 0; i < entries; ++i) {
-                    const u8* entry   = node_entry(block, i);
+                    const u8* entry = node_entry(block, i);
+
                     const u32 first   = load32(entry);
                     const u16 encoded = load16(entry + 4);
                     const u32 length  = extent_length(encoded);
@@ -211,7 +212,8 @@ namespace astia::ext4 {
             }
 
             const u8* selected = nullptr;
-            u32       previous = 0;
+
+            u32 previous = 0;
 
             for (u16 i = 0; i < entries; ++i) {
                 const u8* entry = node_entry(block, i);
@@ -223,11 +225,11 @@ namespace astia::ext4 {
                     if (first != minimum)
                         return false;
                 }
-                else if (first <= previous)
+                else if (first <= previous) {
                     return false;
+                }
 
-                if (load16(entry + 10) != 0 || child == 0 ||
-                    child >= v.blocks_count())
+                if (load16(entry + 10) != 0 || child == 0 || child >= v.blocks_count())
                     return false;
 
                 previous = first;
@@ -250,16 +252,15 @@ namespace astia::ext4 {
             if (!verify_node_checksum(g, buffer, node.number, node.generation()))
                 return false;
 
-            return locate_node(v, g, node, buffer, false,
-                               static_cast<u16>(depth - 1), child_key, logical,
-                               physical, found);
+            return locate_node(v, g, node, buffer, false, static_cast<u16>(depth - 1),
+                               child_key, logical, physical, found);
         }
 
-        bool read_leaf(volume& v, inode_record& node, const geometry& g,
-                       u32 logical, u8* scratch, u8*& leaf, bool& root,
-                       u64& block_number) {
-            u8*  block  = node.block_area();
-            u16  depth  = load16(block + 6);
+        bool read_leaf(volume& v, inode_record& node, const geometry& g, u32 logical,
+                       u8* scratch, u8*& leaf, bool& root, u64& block_number) {
+            u8* block = node.block_area();
+
+            u16  depth   = load16(block + 6);
             u16  entries = 0;
             u16  maximum = 0;
             bool is_root = true;
@@ -270,7 +271,8 @@ namespace astia::ext4 {
 
             while (depth > 0) {
                 const u8* selected = nullptr;
-                u32       previous = 0;
+
+                u32 previous = 0;
 
                 for (u16 i = 0; i < entries; ++i) {
                     const u8* entry = node_entry(block, i);
@@ -282,8 +284,9 @@ namespace astia::ext4 {
                         if (first != minimum)
                             return false;
                     }
-                    else if (first <= previous)
+                    else if (first <= previous) {
                         return false;
+                    }
 
                     if (load16(entry + 10) != 0 || child == 0 ||
                         child >= v.blocks_count())
@@ -304,14 +307,14 @@ namespace astia::ext4 {
                 if (!v.read_block(child, scratch))
                     return false;
 
-                if (!verify_node_checksum(g, scratch, node.number,
-                                          node.generation()))
+                if (!verify_node_checksum(g, scratch, node.number, node.generation()))
                     return false;
 
                 block        = scratch;
                 block_number = child;
                 is_root      = false;
                 minimum      = child_key;
+
                 --depth;
 
                 if (!read_header(g, block, false, depth, entries, maximum))
@@ -337,7 +340,8 @@ namespace astia::ext4 {
             u16 position = 0;
 
             while (position < entries) {
-                const u8* entry  = node_entry(block, position);
+                const u8* entry = node_entry(block, position);
+
                 const u32 first  = load32(entry);
                 const u32 length = extent_length(load16(entry + 4));
 
@@ -374,7 +378,6 @@ namespace astia::ext4 {
 
             while (position < entries) {
                 const u32 existing = load32(node_entry(block, position));
-
                 if (existing == key)
                     return false;
 
@@ -406,9 +409,11 @@ namespace astia::ext4 {
 
             bool insert(u32 logical, u64 physical) {
                 u8* root = _node.block_area();
-                u8  backup[60];
+
+                u8 backup[60];
 
                 copy_bytes(backup, root, sizeof backup);
+
                 _count = 0;
 
                 if (insert_impl(logical, physical))
@@ -419,6 +424,7 @@ namespace astia::ext4 {
                 }
 
                 _count = 0;
+
                 copy_bytes(root, backup, sizeof backup);
 
                 return false;
@@ -427,10 +433,12 @@ namespace astia::ext4 {
             bool try_merge(u32 logical, u64 physical, bool& merged) {
                 merged = false;
 
-                u8  scratch[4096];
-                u8* leaf        = nullptr;
+                u8 scratch[4096];
+
+                u8* leaf = nullptr;
+
                 bool leaf_root  = false;
-                u64 leaf_block  = 0;
+                u64  leaf_block = 0;
 
                 if (!read_leaf(_v, _node, _g, logical, scratch, leaf, leaf_root,
                                leaf_block))
@@ -457,9 +465,10 @@ namespace astia::ext4 {
                 if (position == 0)
                     return true;
 
-                u8*       previous = node_entry(leaf, static_cast<u16>(position - 1));
-                const u16 encoded  = load16(previous + 4);
-                const u32 length   = extent_length(encoded);
+                u8* previous = node_entry(leaf, static_cast<u16>(position - 1));
+
+                const u16 encoded = load16(previous + 4);
+                const u32 length  = extent_length(encoded);
 
                 if (encoded > extent_max_length || length >= extent_max_length)
                     return true;
@@ -497,13 +506,15 @@ namespace astia::ext4 {
                     return false;
 
                 if (!full) {
-                    u8  scratch[4096];
-                    u8* leaf       = nullptr;
-                    bool leaf_root = false;
-                    u64 leaf_block = 0;
+                    u8 scratch[4096];
 
-                    if (!read_leaf(_v, _node, _g, logical, scratch, leaf,
-                                   leaf_root, leaf_block))
+                    u8* leaf = nullptr;
+
+                    bool leaf_root  = false;
+                    u64  leaf_block = 0;
+
+                    if (!read_leaf(_v, _node, _g, logical, scratch, leaf, leaf_root,
+                                   leaf_block))
                         return false;
 
                     if (!insert_extent_entry(leaf, logical, physical))
@@ -520,18 +531,20 @@ namespace astia::ext4 {
 
                 split_result result;
 
-                if (!insert_at(root, true, 0, load16(root + 6), 0, logical,
-                               physical, result))
+                if (!insert_at(root, true, 0, load16(root + 6), 0, logical, physical,
+                               result))
                     return false;
 
                 return !result.split;
             }
 
             bool leaf_full(u32 logical, bool& full) {
-                u8  scratch[4096];
-                u8* leaf       = nullptr;
-                bool leaf_root = false;
-                u64 leaf_block = 0;
+                u8 scratch[4096];
+
+                u8* leaf = nullptr;
+
+                bool leaf_root  = false;
+                u64  leaf_block = 0;
 
                 if (!read_leaf(_v, _node, _g, logical, scratch, leaf, leaf_root,
                                leaf_block))
@@ -581,9 +594,8 @@ namespace astia::ext4 {
                 return true;
             }
 
-            bool insert_at(u8* block, bool root, u64 block_number, u16 depth,
-                           u32 minimum, u32 logical, u64 physical,
-                           split_result& out) {
+            bool insert_at(u8* block, bool root, u64 block_number, u16 depth, u32 minimum,
+                           u32 logical, u64 physical, split_result& out) {
                 u16 entries = 0;
                 u16 maximum = 0;
 
@@ -636,8 +648,9 @@ namespace astia::ext4 {
                         if (!insert_extent_entry(block, logical, physical))
                             return false;
                     }
-                    else if (!insert_extent_entry(right, logical, physical))
+                    else if (!insert_extent_entry(right, logical, physical)) {
                         return false;
+                    }
 
                     if (!write_node(new_block, right))
                         return false;
@@ -653,9 +666,10 @@ namespace astia::ext4 {
                     return true;
                 }
 
-                const u8* selected      = nullptr;
-                u32       previous      = 0;
-                u16       selected_index = 0;
+                const u8* selected = nullptr;
+
+                u32 previous       = 0;
+                u16 selected_index = 0;
 
                 for (u16 i = 0; i < entries; ++i) {
                     const u8* entry = node_entry(block, i);
@@ -667,8 +681,9 @@ namespace astia::ext4 {
                         if (first != minimum)
                             return false;
                     }
-                    else if (first <= previous)
+                    else if (first <= previous) {
                         return false;
+                    }
 
                     if (load16(entry + 10) != 0 || child == 0 ||
                         child >= _v.blocks_count())
@@ -700,8 +715,8 @@ namespace astia::ext4 {
                 split_result sub;
 
                 if (!insert_at(child_buffer, false, child_block,
-                               static_cast<u16>(depth - 1), child_key, logical,
-                               physical, sub))
+                               static_cast<u16>(depth - 1), child_key, logical, physical,
+                               sub))
                     return false;
 
                 if (!sub.split) {
@@ -768,8 +783,9 @@ namespace astia::ext4 {
                     if (!insert_index_entry(block, sub.key, sub.block))
                         return false;
                 }
-                else if (!insert_index_entry(right, sub.key, sub.block))
+                else if (!insert_index_entry(right, sub.key, sub.block)) {
                     return false;
+                }
 
                 if (!write_node(new_block, right))
                     return false;
@@ -827,8 +843,7 @@ namespace astia::ext4 {
             return true;
         }
 
-        bool release_extent(space& alloc, const u8* entry, u32 from,
-                            u32& freed) {
+        bool release_extent(space& alloc, const u8* entry, u32 from, u32& freed) {
             const u16 encoded = load16(entry + 4);
             const u32 length  = extent_length(encoded);
             const u64 start   = extent_start(entry);
@@ -841,8 +856,7 @@ namespace astia::ext4 {
             return free_range(alloc, start + from, length - from, freed);
         }
 
-        bool prune_leaf(space& alloc, u8* block, u32 keep, u32& freed,
-                        bool& changed) {
+        bool prune_leaf(space& alloc, u8* block, u32 keep, u32& freed, bool& changed) {
             u16 entries = load16(block + 2);
 
             changed = false;
@@ -850,7 +864,8 @@ namespace astia::ext4 {
             u16 position = 0;
 
             while (position < entries) {
-                u8*       entry   = node_entry(block, position);
+                u8* entry = node_entry(block, position);
+
                 const u32 first   = load32(entry);
                 const u16 encoded = load16(entry + 4);
                 const u32 length  = extent_length(encoded);
@@ -866,6 +881,7 @@ namespace astia::ext4 {
 
                     --entries;
                     store16(block + 2, entries);
+
                     changed = true;
 
                     continue;
@@ -878,6 +894,7 @@ namespace astia::ext4 {
                         return false;
 
                     store16(entry + 4, static_cast<u16>(keep_length));
+
                     changed = true;
                 }
 
@@ -887,9 +904,9 @@ namespace astia::ext4 {
             return true;
         }
 
-        bool prune_node(volume& v, space& alloc, const geometry& g,
-                        inode_record& node, u8* block, bool root,
-                        u64 block_number, u16 depth, u32 keep, u32& freed) {
+        bool prune_node(volume& v, space& alloc, const geometry& g, inode_record& node,
+                        u8* block, bool root, u64 block_number, u16 depth, u32 keep,
+                        u32& freed) {
             u16 entries = 0;
             u16 maximum = 0;
 
@@ -903,8 +920,7 @@ namespace astia::ext4 {
                     return false;
 
                 if (changed && !root) {
-                    store_node_checksum(g, block, node.number,
-                                        node.generation());
+                    store_node_checksum(g, block, node.number, node.generation());
 
                     if (!v.write_block(block_number, block))
                         return false;
@@ -913,7 +929,7 @@ namespace astia::ext4 {
                 return true;
             }
 
-            bool changed = false;
+            bool changed  = false;
             u16  position = 0;
 
             while (position < entries) {
@@ -929,8 +945,7 @@ namespace astia::ext4 {
                 if (!v.read_block(child, child_block))
                     return false;
 
-                if (!verify_node_checksum(g, child_block, node.number,
-                                          node.generation()))
+                if (!verify_node_checksum(g, child_block, node.number, node.generation()))
                     return false;
 
                 if (!prune_node(v, alloc, g, node, child_block, false, child,
@@ -950,6 +965,7 @@ namespace astia::ext4 {
 
                     --entries;
                     store16(block + 2, entries);
+
                     changed = true;
 
                     continue;
@@ -959,6 +975,7 @@ namespace astia::ext4 {
 
                 if (child_key != load32(entry)) {
                     store32(entry, child_key);
+
                     changed = true;
                 }
 
@@ -992,8 +1009,7 @@ namespace astia::ext4 {
         }
     } // namespace
 
-    bool extent::map(volume& v, const inode_record& node, u32 logical,
-                     u64& physical) {
+    bool extent::map(volume& v, const inode_record& node, u32 logical, u64& physical) {
         if ((node.flags() & inode_inline_data) != 0)
             return false;
 
@@ -1002,14 +1018,14 @@ namespace astia::ext4 {
 
         const geometry g    = make_geometry(v);
         const u8*      root = node.block_area();
-        const u16      depth = load16(root + 6);
+
+        const u16 depth = load16(root + 6);
 
         bool found = false;
 
         physical = 0;
 
-        return locate_node(v, g, node, root, true, depth, 0, logical, physical,
-                           found);
+        return locate_node(v, g, node, root, true, depth, 0, logical, physical, found);
     }
 
     u64 extent::next_physical(const inode_record& node) {
@@ -1017,7 +1033,8 @@ namespace astia::ext4 {
             (node.flags() & inode_extents) == 0)
             return 0;
 
-        const u8* root  = node.block_area();
+        const u8* root = node.block_area();
+
         const u16 depth = load16(root + 6);
 
         if (load16(root) != extent_magic || depth != 0)
@@ -1034,8 +1051,8 @@ namespace astia::ext4 {
         return extent_start(last) + extent_length(load16(last + 4));
     }
 
-    bool extent::map_or_alloc(volume& v, space& alloc, inode_record& node,
-                              u32 logical, u64& physical) {
+    bool extent::map_or_alloc(volume& v, space& alloc, inode_record& node, u32 logical,
+                              u64& physical) {
         if (v.has_bigalloc())
             return false;
 
@@ -1048,15 +1065,15 @@ namespace astia::ext4 {
         if ((node.flags() & inode_extents) == 0)
             return indirect::map_or_alloc(v, alloc, node, logical, physical);
 
-        const geometry g     = make_geometry(v);
-        const u8*      root  = node.block_area();
-        const u16      depth = load16(root + 6);
+        const geometry g    = make_geometry(v);
+        const u8*      root = node.block_area();
+
+        const u16 depth = load16(root + 6);
 
         bool found    = false;
         u64  existing = 0;
 
-        if (!locate_node(v, g, node, root, true, depth, 0, logical, existing,
-                         found))
+        if (!locate_node(v, g, node, root, true, depth, 0, logical, existing, found))
             return false;
 
         if (found) {
@@ -1074,7 +1091,8 @@ namespace astia::ext4 {
             return false;
 
         editor edit(v, node, alloc);
-        bool   merged = false;
+
+        bool merged = false;
 
         if (!edit.try_merge(logical, block, merged)) {
             (void) alloc.free_block(block);
@@ -1097,8 +1115,7 @@ namespace astia::ext4 {
         return true;
     }
 
-    bool extent::truncate(volume& v, space& alloc, inode_record& node,
-                          u64 new_size) {
+    bool extent::truncate(volume& v, space& alloc, inode_record& node, u64 new_size) {
         if (v.has_bigalloc())
             return false;
 
@@ -1112,7 +1129,6 @@ namespace astia::ext4 {
             return indirect::truncate(v, alloc, node, new_size);
 
         const u64 block_size = v.block_size();
-
         if (block_size == 0)
             return false;
 
@@ -1130,7 +1146,8 @@ namespace astia::ext4 {
 
         const geometry g    = make_geometry(v);
         u8*            root = node.block_area();
-        const u16      depth = load16(root + 6);
+
+        const u16 depth = load16(root + 6);
 
         if (load16(root) != extent_magic || depth > extent_max_depth)
             return false;
@@ -1144,8 +1161,7 @@ namespace astia::ext4 {
         const u64 sectors   = block_size / 512;
         const u64 reclaimed = static_cast<u64>(freed) * sectors;
 
-        node.set_blocks(node.blocks() > reclaimed ? node.blocks() - reclaimed
-                                                  : 0);
+        node.set_blocks(node.blocks() > reclaimed ? node.blocks() - reclaimed : 0);
         node.set_size(new_size);
 
         if (new_size == 0)
@@ -1171,8 +1187,9 @@ namespace astia::ext4 {
         if ((node.flags() & (inode_inline_data | inode_extents)) == 0)
             return indirect::max_blocks(v);
 
-        const geometry g     = make_geometry(v);
-        const u64      bound = u64{1} << 32;
+        const geometry g = make_geometry(v);
+
+        const u64 bound = u64{1} << 32;
 
         if (g.node_max == 0)
             return 0;

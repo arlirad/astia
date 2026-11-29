@@ -38,8 +38,7 @@ namespace astia::ext4 {
         }
 
         template <typename fn_type>
-        void md4_round(u32& a, u32 b, u32 c, u32 d, u32 x, u32 shift,
-                       fn_type fn) {
+        void md4_round(u32& a, u32 b, u32 c, u32 d, u32 x, u32 shift, fn_type fn) {
             a = rotate_left(a + fn(b, c, d) + x, shift);
         }
 
@@ -85,8 +84,7 @@ namespace astia::ext4 {
         }
 
         u32 signed_byte(const char* name, u32 index) {
-            return static_cast<u32>(
-                static_cast<i32>(static_cast<i8>(name[index])));
+            return static_cast<u32>(static_cast<i32>(static_cast<i8>(name[index])));
         }
 
         u32 unsigned_byte(const char* name, u32 index) {
@@ -104,33 +102,33 @@ namespace astia::ext4 {
             i32 index = 0;
 
             while (length >= 4) {
-                const u32 value =
-                    (signed_byte(msg, static_cast<u32>(index)) << 24) +
-                    (signed_byte(msg, static_cast<u32>(index + 1)) << 16) +
-                    (signed_byte(msg, static_cast<u32>(index + 2)) << 8) +
-                    signed_byte(msg, static_cast<u32>(index + 3));
+                const u32 value = (signed_byte(msg, static_cast<u32>(index)) << 24) +
+                                  (signed_byte(msg, static_cast<u32>(index + 1)) << 16) +
+                                  (signed_byte(msg, static_cast<u32>(index + 2)) << 8) +
+                                  signed_byte(msg, static_cast<u32>(index + 3));
 
                 *buf++ = value;
                 index += 4;
                 length -= 4;
+
                 --num;
             }
 
             u32 value = pad;
 
-            for (i32 i = 0; i < length; ++i)
-                value = signed_byte(msg, static_cast<u32>(index + i)) +
-                        (value << 8);
+            for (i32 i = 0; i < length; ++i) {
+                value = signed_byte(msg, static_cast<u32>(index + i)) + (value << 8);
+            }
 
             if (--num >= 0)
                 *buf++ = value;
 
-            while (--num >= 0)
+            while (--num >= 0) {
                 *buf++ = pad;
+            }
         }
 
-        void str2hashbuf_unsigned(const char* msg, i32 length, u32* buf,
-                                  i32 num) {
+        void str2hashbuf_unsigned(const char* msg, i32 length, u32* buf, i32 num) {
             u32 pad = static_cast<u32>(length) | (static_cast<u32>(length) << 8);
 
             pad |= pad << 16;
@@ -150,20 +148,22 @@ namespace astia::ext4 {
                 *buf++ = value;
                 index += 4;
                 length -= 4;
+
                 --num;
             }
 
             u32 value = pad;
 
-            for (i32 i = 0; i < length; ++i)
-                value = unsigned_byte(msg, static_cast<u32>(index + i)) +
-                        (value << 8);
+            for (i32 i = 0; i < length; ++i) {
+                value = unsigned_byte(msg, static_cast<u32>(index + i)) + (value << 8);
+            }
 
             if (--num >= 0)
                 *buf++ = value;
 
-            while (--num >= 0)
+            while (--num >= 0) {
                 *buf++ = pad;
+            }
         }
 
         u32 legacy_hash_signed(const char* name, u32 length) {
@@ -171,10 +171,9 @@ namespace astia::ext4 {
             u32 hash1 = 0x37abe8f9;
 
             for (u32 i = 0; i < length; ++i) {
-                u32 hash = hash1 + (hash0 ^
-                                    (static_cast<i32>(
-                                         static_cast<i8>(name[i])) *
-                                     7152373));
+                u32 hash =
+                    hash1 +
+                    (hash0 ^ (static_cast<i32>(static_cast<i8>(name[i])) * 7152373));
 
                 if ((hash & 0x80000000u) != 0)
                     hash -= 0x7fffffffu;
@@ -191,10 +190,9 @@ namespace astia::ext4 {
             u32 hash1 = 0x37abe8f9;
 
             for (u32 i = 0; i < length; ++i) {
-                u32 hash = hash1 + (hash0 ^
-                                    (static_cast<u32>(
-                                         static_cast<u8>(name[i])) *
-                                     7152373));
+                u32 hash =
+                    hash1 +
+                    (hash0 ^ (static_cast<u32>(static_cast<u8>(name[i])) * 7152373));
 
                 if ((hash & 0x80000000u) != 0)
                     hash -= 0x7fffffffu;
@@ -214,8 +212,9 @@ namespace astia::ext4 {
 
             for (u32 i = 0; i < 4; ++i) {
                 if (v.sb().hash_seed(i) != 0) {
-                    for (u32 j = 0; j < 4; ++j)
+                    for (u32 j = 0; j < 4; ++j) {
                         buf[j] = v.sb().hash_seed(j);
+                    }
 
                     return;
                 }
@@ -228,24 +227,23 @@ namespace astia::ext4 {
     }
 
     u8 effective_hash_version(u8 stored_version, u32 flags) {
-        if (stored_version <= 2 &&
-            (flags & superblock_flag_unsigned_hash) != 0)
+        if (stored_version <= 2 && (flags & superblock_flag_unsigned_hash) != 0)
             return static_cast<u8>(stored_version + 3);
 
         return stored_version;
     }
 
-    u32 directory_hash(const volume& v, const char* name, u32 length,
-                       u8 stored_version, u32 flags) {
+    u32 directory_hash(const volume& v, const char* name, u32 length, u8 stored_version,
+                       u32 flags) {
         const u8 version = effective_hash_version(stored_version, flags);
 
         if (name == nullptr || length == 0 || length > 255 || version > 5)
             return 0;
 
-        u32       hash = 0;
-        u32       buf[4];
-        u32       in[8];
-        const u32 words = version == 1 || version == 4 ? 8 : 4;
+        u32        hash = 0;
+        u32        buf[4];
+        u32        in[8];
+        const u32  words         = version == 1 || version == 4 ? 8 : 4;
         const bool unsigned_hash = version >= 3;
 
         seed_buffer(v, buf);
@@ -255,8 +253,8 @@ namespace astia::ext4 {
                                 : legacy_hash_unsigned(name, length);
         }
         else {
-            i32  remaining = static_cast<i32>(length);
-            u32  offset    = 0;
+            i32 remaining = static_cast<i32>(length);
+            u32 offset    = 0;
 
             while (remaining > 0) {
                 if (version == 1 || version == 4) {
@@ -274,6 +272,7 @@ namespace astia::ext4 {
                         str2hashbuf_signed(name + offset, remaining, in, 4);
 
                     tea_transform(buf, in);
+
                     hash = buf[0];
                 }
 
@@ -283,7 +282,6 @@ namespace astia::ext4 {
         }
 
         hash &= ~u32{1};
-
         if (hash == 0xfffffffeu)
             hash = 0xfffffffcu;
 

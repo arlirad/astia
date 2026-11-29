@@ -6,10 +6,10 @@ namespace astia::ext4 {
     namespace {
         constexpr u16 superblock_magic_value = 0xEF53;
         constexpr u32 crc32c_polynomial      = 0x82F63B78u;
-        constexpr u32 superblock_block    = 1024;
-        constexpr u32 superblock_checksum = 0x3FC;
-        constexpr u32 superblock_kbytes   = 0x178;
-        constexpr u32 group_count_limit   = 1u << 24;
+        constexpr u32 superblock_block       = 1024;
+        constexpr u32 superblock_checksum    = 0x3FC;
+        constexpr u32 superblock_kbytes      = 0x178;
+        constexpr u32 group_count_limit      = 1u << 24;
 
         constexpr u32 inode_atime_offset        = 0x08;
         constexpr u32 inode_ctime_offset        = 0x0C;
@@ -55,10 +55,9 @@ namespace astia::ext4 {
         }
 
         bool has_backup_superblock(const superblock& sb, u32 group) {
-            if ((sb.feature_compat() & compat_sparse_super2) != 0) {
+            if ((sb.feature_compat() & compat_sparse_super2) != 0)
                 return group == 0 || group == sb.backup_bgs(0) ||
                        group == sb.backup_bgs(1);
-            }
 
             if ((sb.feature_ro_compat() & ro_sparse_super) == 0)
                 return true;
@@ -69,11 +68,12 @@ namespace astia::ext4 {
             static constexpr u32 bases[3] = {3, 5, 7};
 
             for (u32 index = 0; index < 3; ++index) {
-                const u32 base = bases[index];
+                const u32 base  = bases[index];
                 u64       value = base;
 
-                while (value < group && value <= group / base)
+                while (value < group && value <= group / base) {
                     value *= base;
+                }
 
                 if (value == group)
                     return true;
@@ -99,8 +99,8 @@ namespace astia::ext4 {
         return crc;
     }
 
-    u32 orphan_block_checksum(u32 seed, u32 inode_number, u32 generation,
-                              u64 physical, const void* block, u32 block_size) {
+    u32 orphan_block_checksum(u32 seed, u32 inode_number, u32 generation, u64 physical,
+                              const void* block, u32 block_size) {
         if (block == nullptr || block_size < 12)
             return 0;
 
@@ -122,6 +122,7 @@ namespace astia::ext4 {
             return false;
 
         copy_bytes(raw, bytes, sizeof raw);
+
         valid = get16(0x38) == superblock_magic_value;
 
         return valid;
@@ -513,8 +514,7 @@ namespace astia::ext4 {
     void superblock::add_kbytes_written(u64 amount) {
         const u64 current = get64(superblock_kbytes);
 
-        set64(superblock_kbytes, amount > ~u64{0} - current ? ~u64{0}
-                                                           : current + amount);
+        set64(superblock_kbytes, amount > ~u64{0} - current ? ~u64{0} : current + amount);
     }
 
     u32 superblock::flags() const {
@@ -862,8 +862,7 @@ namespace astia::ext4 {
             if (name_len == 0)
                 return false;
 
-            const u32 entry_size =
-                inode_xattr_header_size + ((name_len + 3u) & ~u32{3});
+            const u32 entry_size = inode_xattr_header_size + ((name_len + 3u) & ~u32{3});
 
             if (entry_size > limit - entry)
                 return false;
@@ -1097,8 +1096,7 @@ namespace astia::ext4 {
         return inode_extra_base + extra >= offset + 4;
     }
 
-    inode_time inode_record::read_time(u32 seconds_offset,
-                                       u32 extra_offset) const {
+    inode_time inode_record::read_time(u32 seconds_offset, u32 extra_offset) const {
         inode_time result;
 
         if (seconds_offset + 4 > inode_size)
@@ -1126,8 +1124,8 @@ namespace astia::ext4 {
         return result;
     }
 
-    bool inode_record::write_time(u32 seconds_offset, u32 extra_offset,
-                                  u64 seconds, u32 nanoseconds) {
+    bool inode_record::write_time(u32 seconds_offset, u32 extra_offset, u64 seconds,
+                                  u32 nanoseconds) {
         if (seconds_offset + 4 > inode_size)
             return false;
 
@@ -1144,11 +1142,9 @@ namespace astia::ext4 {
         if (nanoseconds >= nanoseconds_per_second)
             nanoseconds = nanoseconds_per_second - 1;
 
-        const i64 base = static_cast<i64>(
-            static_cast<i32>(static_cast<u32>(seconds)));
+        const i64 base = static_cast<i64>(static_cast<i32>(static_cast<u32>(seconds)));
         const u32 epoch =
-            static_cast<u32>(
-                ((static_cast<i64>(seconds) - base) >> 32) & 3);
+            static_cast<u32>(((static_cast<i64>(seconds) - base) >> 32) & 3);
 
         set32(extra_offset, static_cast<u32>(nanoseconds << 2) | epoch);
 
@@ -1295,16 +1291,16 @@ namespace astia::ext4 {
     }
 
     bool volume::open(const device_io& io, bool writable) {
-        _io               = io;
-        _sb               = superblock{};
-        _journal          = nullptr;
-        _hooks            = journal_hooks{};
-        _writable         = false;
-        _dirty            = false;
-        _failed           = false;
-        _metadata_csum    = false;
-        _checksum_seed    = 0;
-        _group_count      = 0;
+        _io            = io;
+        _sb            = superblock{};
+        _journal       = nullptr;
+        _hooks         = journal_hooks{};
+        _writable      = false;
+        _dirty         = false;
+        _failed        = false;
+        _metadata_csum = false;
+        _checksum_seed = 0;
+        _group_count   = 0;
 
         if (_io.read == nullptr || !valid_sector_size(_io.sector_size))
             return false;
@@ -1319,10 +1315,10 @@ namespace astia::ext4 {
             incompat_filetype | incompat_recover | incompat_extents | incompat_64bit |
             incompat_csum_seed | incompat_largedir | incompat_flex_bg |
             incompat_inline_data | incompat_meta_bg;
-        const u32 allowed_ro =
-            ro_sparse_super | ro_large_file | ro_huge_file | ro_gdt_csum | ro_dir_nlink |
-            ro_extra_isize | ro_quota | ro_bigalloc | ro_metadata_csum | ro_project |
-            ro_verity | ro_orphan_present;
+        const u32 allowed_ro = ro_sparse_super | ro_large_file | ro_huge_file |
+                               ro_gdt_csum | ro_dir_nlink | ro_extra_isize | ro_quota |
+                               ro_bigalloc | ro_metadata_csum | ro_project | ro_verity |
+                               ro_orphan_present;
 
         if ((incompat & ~allowed_incompat) != 0)
             return false;
@@ -1338,7 +1334,6 @@ namespace astia::ext4 {
             return false;
 
         const u32 log_block_size = _sb.log_block_size();
-
         if (log_block_size > 6)
             return false;
 
@@ -1358,11 +1353,10 @@ namespace astia::ext4 {
                 log_cluster_size - log_block_size > 16)
                 return false;
 
-            const u32 ratio = 1u << (log_cluster_size - log_block_size);
+            const u32 ratio              = 1u << (log_cluster_size - log_block_size);
             const u32 clusters_per_group = _sb.clusters_per_group();
 
-            if (clusters_per_group == 0 ||
-                _sb.blocks_per_group() % ratio != 0 ||
+            if (clusters_per_group == 0 || _sb.blocks_per_group() % ratio != 0 ||
                 clusters_per_group != _sb.blocks_per_group() / ratio)
                 return false;
         }
@@ -1382,7 +1376,6 @@ namespace astia::ext4 {
             return false;
 
         u32 descriptor_size = _sb.desc_size();
-
         if (descriptor_size == 0)
             descriptor_size = 32;
 
@@ -1397,14 +1390,12 @@ namespace astia::ext4 {
             return false;
 
         const u32 first_data_block_value = _sb.first_data_block();
-        const u32 expected_first =
-            block_size_value == 1024 ? 1u : 0u;
+        const u32 expected_first         = block_size_value == 1024 ? 1u : 0u;
 
         if (first_data_block_value != expected_first)
             return false;
 
         const u64 blocks = _sb.blocks_count();
-
         if (blocks <= first_data_block_value)
             return false;
 
@@ -1415,8 +1406,7 @@ namespace astia::ext4 {
 
         u64 volume_bytes = 0;
 
-        if (mul_overflow(blocks, static_cast<u64>(block_size_value),
-                         volume_bytes) ||
+        if (mul_overflow(blocks, static_cast<u64>(block_size_value), volume_bytes) ||
             volume_bytes > _io.size)
             return false;
 
@@ -1427,8 +1417,7 @@ namespace astia::ext4 {
         if (groups == 0 || groups > group_count_limit)
             return false;
 
-        const u64 descriptor_base =
-            block_size_value == 1024 ? 2048u : block_size_value;
+        const u64 descriptor_base = block_size_value == 1024 ? 2048u : block_size_value;
         const u32 descriptor_per_block = block_size_value / descriptor_size;
 
         if (descriptor_per_block == 0)
@@ -1436,7 +1425,6 @@ namespace astia::ext4 {
 
         const u64 descriptor_blocks =
             (groups + descriptor_per_block - 1) / descriptor_per_block;
-
         if (descriptor_blocks == 0)
             return false;
 
@@ -1445,16 +1433,13 @@ namespace astia::ext4 {
                 return false;
 
             for (u64 index = 0; index < descriptor_blocks; ++index) {
-                const u64 group =
-                    index * static_cast<u64>(descriptor_per_block);
+                const u64 group = index * static_cast<u64>(descriptor_per_block);
                 const u64 block = descriptor_block(static_cast<u32>(group));
                 u64       end   = 0;
 
                 if (block >= blocks ||
-                    mul_overflow(block, static_cast<u64>(block_size_value),
-                                 end) ||
-                    add_overflow(end, block_size_value, end) ||
-                    end > _io.size)
+                    mul_overflow(block, static_cast<u64>(block_size_value), end) ||
+                    add_overflow(end, block_size_value, end) || end > _io.size)
                     return false;
             }
         }
@@ -1471,12 +1456,10 @@ namespace astia::ext4 {
 
         _group_count = static_cast<u32>(groups);
 
-        if ((incompat & incompat_csum_seed) != 0) {
+        if ((incompat & incompat_csum_seed) != 0)
             _checksum_seed = _sb.checksum_seed();
-        }
-        else {
+        else
             _checksum_seed = crc32c(~u32{0}, _sb.uuid(), 16);
-        }
 
         _metadata_csum = (ro & ro_metadata_csum) != 0;
         _writable      = writable && _io.write != nullptr;
@@ -1638,9 +1621,8 @@ namespace astia::ext4 {
             // (and the parked request's completion handle) stays valid instead
             // of being destroyed from under the device.  This leak is
             // intentional and only happens on an already-dead device.
-            auto* grave = new (std::nothrow)
-                core::task<T>(static_cast<core::task<T>&&>(task));
-
+            auto* grave =
+                new (std::nothrow) core::task<T>(static_cast<core::task<T>&&>(task));
             if (grave == nullptr)
                 __builtin_trap();
 
@@ -1668,12 +1650,10 @@ namespace astia::ext4 {
             co_return false;
 
         const u64 available = _io.size - aligned;
-        const u32 amount =
-            available < length ? static_cast<u32>(available) : length;
+        const u32 amount    = available < length ? static_cast<u32>(available) : length;
 
         if (amount != 0) {
-            auto result =
-                co_await _io.read(_io.context, scratch, amount, aligned, token);
+            auto result = co_await _io.read(_io.context, scratch, amount, aligned, token);
 
             if (!result || result.value != static_cast<i64>(amount))
                 co_return false;
@@ -1696,9 +1676,10 @@ namespace astia::ext4 {
         if (offset > _io.size || length > _io.size - offset)
             co_return false;
 
-        auto* output    = static_cast<u8*>(buffer);
-        u64   position  = offset;
-        usz   remaining = length;
+        auto* output = static_cast<u8*>(buffer);
+
+        u64 position  = offset;
+        usz remaining = length;
 
         while (remaining != 0) {
             const u64 sector  = _io.sector_size;
@@ -1708,9 +1689,8 @@ namespace astia::ext4 {
             const usz amount  = remaining < span ? remaining : span;
 
             if (within == 0 && amount == sector) {
-                auto result = co_await _io.read(_io.context, output,
-                                                static_cast<u32>(amount), position,
-                                                token);
+                auto result = co_await _io.read(
+                    _io.context, output, static_cast<u32>(amount), position, token);
 
                 if (!result || result.value != static_cast<i64>(amount))
                     co_return false;
@@ -1718,8 +1698,7 @@ namespace astia::ext4 {
             else {
                 u8 scratch[4096];
 
-                if (!co_await read_sector_async(aligned, _io.sector_size, scratch,
-                                                token))
+                if (!co_await read_sector_async(aligned, _io.sector_size, scratch, token))
                     co_return false;
 
                 for (usz i = 0; i < amount; ++i) {
@@ -1736,8 +1715,7 @@ namespace astia::ext4 {
     }
 
     bool volume::write_bytes(u64 offset, const void* buffer, usz length) {
-        if (_failed || _io.write == nullptr ||
-            (buffer == nullptr && length != 0))
+        if (_failed || _io.write == nullptr || (buffer == nullptr && length != 0))
             return false;
 
         if (offset > _io.size || length > _io.size - offset)
@@ -1759,23 +1737,24 @@ namespace astia::ext4 {
                 return false;
 
             const auto* source = static_cast<const u8*>(buffer);
-            const u64   end    = offset + length;
-            u64         block  = offset / block_size_value;
-            const u64   last   = (end - 1) / block_size_value;
+
+            const u64 end   = offset + length;
+            u64       block = offset / block_size_value;
+            const u64 last  = (end - 1) / block_size_value;
 
             for (; block <= last; ++block) {
                 u8        scratch[4096];
                 const u64 start = block * static_cast<u64>(block_size_value);
                 const u64 low   = offset > start ? offset : start;
-                const u64 high  = end < start + block_size_value
-                                      ? end
-                                      : start + block_size_value;
+                const u64 high =
+                    end < start + block_size_value ? end : start + block_size_value;
 
                 if (!read_block(block, scratch))
                     return false;
 
-                for (u64 i = low; i < high; ++i)
+                for (u64 i = low; i < high; ++i) {
                     scratch[i - start] = source[i - offset];
+                }
 
                 if (!write_block(block, scratch))
                     return false;
@@ -1787,31 +1766,27 @@ namespace astia::ext4 {
         return write_direct_bytes(offset, buffer, length);
     }
 
-    core::task<bool> volume::write_bytes_async(u64 offset, const void* buffer,
-                                               usz length, core::cltoken token) {
+    core::task<bool> volume::write_bytes_async(u64 offset, const void* buffer, usz length,
+                                               core::cltoken token) {
         if (_failed)
             co_return false;
 
         if (_hooks.crashed != nullptr && _hooks.crashed(_hooks.context))
             co_return false;
 
-        auto result =
-            co_await write_direct_bytes_async(offset, buffer, length, token);
+        auto result = co_await write_direct_bytes_async(offset, buffer, length, token);
 
-        co_return result && result.value;
+        co_return result&& result.value;
     }
 
     bool volume::write_direct_bytes(u64 offset, const void* buffer, usz length) {
-        auto result =
-            run_io(write_direct_bytes_async(offset, buffer, length, {}));
+        auto result = run_io(write_direct_bytes_async(offset, buffer, length, {}));
 
         return result && result.value;
     }
 
-    core::task<bool> volume::write_direct_bytes_async(u64 offset,
-                                                      const void* buffer,
-                                                      usz length,
-                                                      core::cltoken token) {
+    core::task<bool> volume::write_direct_bytes_async(u64 offset, const void* buffer,
+                                                      usz length, core::cltoken token) {
         if (_failed)
             co_return false;
 
@@ -1824,9 +1799,10 @@ namespace astia::ext4 {
         if (_hooks.crashed != nullptr && _hooks.crashed(_hooks.context))
             co_return false;
 
-        const auto* input     = static_cast<const u8*>(buffer);
-        u64         position  = offset;
-        usz         remaining = length;
+        const auto* input = static_cast<const u8*>(buffer);
+
+        u64 position  = offset;
+        usz remaining = length;
 
         while (remaining != 0) {
             const u64 sector  = _io.sector_size;
@@ -1836,9 +1812,8 @@ namespace astia::ext4 {
             const usz amount  = remaining < span ? remaining : span;
 
             if (within == 0 && amount == sector) {
-                auto result = co_await _io.write(_io.context, input,
-                                                 static_cast<u32>(amount), position,
-                                                 token);
+                auto result = co_await _io.write(
+                    _io.context, input, static_cast<u32>(amount), position, token);
 
                 if (!result || result.value != static_cast<i64>(amount)) {
                     _failed = true;
@@ -1863,8 +1838,8 @@ namespace astia::ext4 {
 
                 copy_bytes(scratch + within, input, amount);
 
-                auto result = co_await _io.write(_io.context, scratch,
-                                                 _io.sector_size, aligned, token);
+                auto result = co_await _io.write(_io.context, scratch, _io.sector_size,
+                                                 aligned, token);
 
                 if (!result || result.value != static_cast<i64>(_io.sector_size)) {
                     _failed = true;
@@ -1883,10 +1858,8 @@ namespace astia::ext4 {
 
     bool volume::read_block(u64 block, void* output) {
         if (_hooks.active != nullptr && _hooks.active(_hooks.context) &&
-            _hooks.has_staged != nullptr &&
-            _hooks.has_staged(_hooks.context, block)) {
+            _hooks.has_staged != nullptr && _hooks.has_staged(_hooks.context, block))
             return _hooks.read_staged(_hooks.context, *this, block, output);
-        }
 
         return read_home_block(block, output);
     }
@@ -1939,6 +1912,7 @@ namespace astia::ext4 {
 
     void volume::count_written_block() {
         _sb.add_kbytes_written(block_size() / 1024);
+
         _dirty = true;
     }
 
@@ -1992,14 +1966,11 @@ namespace astia::ext4 {
         const u32 index     = group / per_block;
 
         if (has_meta_bg() && index >= first_meta_bg()) {
-            const u64 meta_group =
-                static_cast<u64>(index) * per_block;
+            const u64 meta_group = static_cast<u64>(index) * per_block;
             const u64 base =
-                static_cast<u64>(first_data_block()) +
-                meta_group * blocks_per_group();
+                static_cast<u64>(first_data_block()) + meta_group * blocks_per_group();
 
-            return base +
-                   (has_backup_super(static_cast<u32>(meta_group)) ? 1u : 0u);
+            return base + (has_backup_super(static_cast<u32>(meta_group)) ? 1u : 0u);
         }
 
         return static_cast<u64>(first_data_block()) + 1 + index;
@@ -2025,8 +1996,9 @@ namespace astia::ext4 {
             block >= _sb.blocks_count() || !read_block(block, bytes))
             return false;
 
-        for (u32 i = 0; i < size; ++i)
+        for (u32 i = 0; i < size; ++i) {
             raw[i] = bytes[within + i];
+        }
 
         if (!result.parse(raw))
             return false;
@@ -2084,18 +2056,17 @@ namespace astia::ext4 {
         const u64 block  = table_offset / block_size();
         const u32 within = static_cast<u32>(table_offset % block_size());
 
-        if (_sb.inode_size() > sizeof raw ||
-            within + _sb.inode_size() > block_size()) {
+        if (_sb.inode_size() > sizeof raw || within + _sb.inode_size() > block_size())
             return false;
-        }
 
         u8 bytes[4096];
 
         if (!read_block(block, bytes))
             return false;
 
-        for (u32 i = 0; i < _sb.inode_size(); ++i)
+        for (u32 i = 0; i < _sb.inode_size(); ++i) {
             raw[i] = bytes[within + i];
+        }
 
         if (!result.parse(raw, _sb.inode_size(), number))
             return false;
@@ -2177,7 +2148,6 @@ namespace astia::ext4 {
         const bool written =
             direct ? write_direct_bytes(superblock_block, _sb.raw, sizeof _sb.raw)
                    : write_bytes(superblock_block, _sb.raw, sizeof _sb.raw);
-
         if (!written)
             return false;
 
@@ -2216,8 +2186,7 @@ namespace astia::ext4 {
         return static_cast<volume*>(context)->read_bytes(offset, buffer, length);
     }
 
-    bool volume::write_thunk(void* context, u64 offset, const void* buffer,
-                             usz length) {
+    bool volume::write_thunk(void* context, u64 offset, const void* buffer, usz length) {
         if (context == nullptr)
             return false;
 

@@ -108,8 +108,7 @@ namespace {
         u32  inode = 0;
     };
 
-    bool find_known(void*                                                context,
-                    const astia::ext4::directory_entry& entry) {
+    bool find_known(void* context, const astia::ext4::directory_entry& entry) {
         auto& state = *static_cast<directory_state*>(context);
 
         if (entry.name_length == 9 && std::memcmp(entry.name, "known.txt", 9) == 0) {
@@ -139,8 +138,8 @@ namespace {
     void make_checksum_metadata(image& image) {
         make_checksum_superblock(image);
 
-        const u32 seed = astia::ext4::reader::crc32c(
-            ~u32{0}, image.bytes.data() + 1024 + 0x68, 16);
+        const u32 seed =
+            astia::ext4::reader::crc32c(~u32{0}, image.bytes.data() + 1024 + 0x68, 16);
 
         u8 descriptor[32]{};
 
@@ -148,9 +147,9 @@ namespace {
 
         descriptor[0x1E] = descriptor[0x1F] = 0;
 
-        const u32 descriptor_crc = astia::ext4::reader::crc32c(
-            astia::ext4::reader::crc32c(seed, "\0\0\0\0", 4), descriptor,
-            sizeof descriptor);
+        const u32 descriptor_crc =
+            astia::ext4::reader::crc32c(astia::ext4::reader::crc32c(seed, "\0\0\0\0", 4),
+                                        descriptor, sizeof descriptor);
 
         image.put16(2048 + 0x1E, static_cast<u16>(descriptor_crc));
 
@@ -165,13 +164,10 @@ namespace {
             u8  number_bytes[4] = {static_cast<u8>(number), static_cast<u8>(number >> 8),
                                    static_cast<u8>(number >> 16),
                                    static_cast<u8>(number >> 24)};
-            u32 checksum =
-                astia::ext4::reader::crc32c(seed, number_bytes, 4);
+            u32 checksum        = astia::ext4::reader::crc32c(seed, number_bytes, 4);
 
-            checksum =
-                astia::ext4::reader::crc32c(checksum, raw + 0x64, 4);
-            checksum =
-                astia::ext4::reader::crc32c(checksum, raw, sizeof raw);
+            checksum = astia::ext4::reader::crc32c(checksum, raw + 0x64, 4);
+            checksum = astia::ext4::reader::crc32c(checksum, raw, sizeof raw);
 
             image.put16(offset + 0x7C, static_cast<u16>(checksum));
         }
@@ -179,17 +175,15 @@ namespace {
 
     void update_extent_checksum(image& image) {
         const u64 extent = 8 * 1024;
-        const u32 seed   = astia::ext4::reader::crc32c(
-            ~u32{0}, image.bytes.data() + 1024 + 0x68, 16);
+        const u32 seed =
+            astia::ext4::reader::crc32c(~u32{0}, image.bytes.data() + 1024 + 0x68, 16);
         u8  number_bytes[4]     = {12, 0, 0, 0};
         u8  generation_bytes[4] = {1, 0, 0, 0};
-        u32 checksum =
-            astia::ext4::reader::crc32c(seed, number_bytes, 4);
+        u32 checksum            = astia::ext4::reader::crc32c(seed, number_bytes, 4);
 
+        checksum = astia::ext4::reader::crc32c(checksum, generation_bytes, 4);
         checksum =
-            astia::ext4::reader::crc32c(checksum, generation_bytes, 4);
-        checksum = astia::ext4::reader::crc32c(
-            checksum, image.bytes.data() + extent, 1020);
+            astia::ext4::reader::crc32c(checksum, image.bytes.data() + extent, 1020);
 
         image.put32(extent + 1020, checksum);
     }
@@ -276,8 +270,8 @@ namespace {
         make_indexed_directory(image);
         make_checksum_superblock(image);
 
-        const u32 seed = astia::ext4::reader::crc32c(
-            ~u32{0}, image.bytes.data() + 1024 + 0x68, 16);
+        const u32 seed =
+            astia::ext4::reader::crc32c(~u32{0}, image.bytes.data() + 1024 + 0x68, 16);
 
         u8 descriptor[32]{};
 
@@ -285,9 +279,9 @@ namespace {
 
         descriptor[0x1E] = descriptor[0x1F] = 0;
 
-        const u32 descriptor_crc = astia::ext4::reader::crc32c(
-            astia::ext4::reader::crc32c(seed, "\0\0\0\0", 4), descriptor,
-            sizeof descriptor);
+        const u32 descriptor_crc =
+            astia::ext4::reader::crc32c(astia::ext4::reader::crc32c(seed, "\0\0\0\0", 4),
+                                        descriptor, sizeof descriptor);
 
         image.put16(2048 + 0x1E, static_cast<u16>(descriptor_crc));
 
@@ -302,13 +296,10 @@ namespace {
             u8  number_bytes[4] = {static_cast<u8>(number), static_cast<u8>(number >> 8),
                                    static_cast<u8>(number >> 16),
                                    static_cast<u8>(number >> 24)};
-            u32 checksum =
-                astia::ext4::reader::crc32c(seed, number_bytes, 4);
+            u32 checksum        = astia::ext4::reader::crc32c(seed, number_bytes, 4);
 
-            checksum =
-                astia::ext4::reader::crc32c(checksum, raw + 0x64, 4);
-            checksum =
-                astia::ext4::reader::crc32c(checksum, raw, sizeof raw);
+            checksum = astia::ext4::reader::crc32c(checksum, raw + 0x64, 4);
+            checksum = astia::ext4::reader::crc32c(checksum, raw, sizeof raw);
 
             image.put16(offset + 0x7C, static_cast<u16>(checksum));
         }
@@ -324,15 +315,12 @@ namespace {
                                    static_cast<u8>(number >> 24)};
             u8  generation_bytes[4] = {1, 0, 0, 0};
             u8  tail[8]{};
-            u32 checksum =
-                astia::ext4::reader::crc32c(seed, number_bytes, 4);
+            u32 checksum = astia::ext4::reader::crc32c(seed, number_bytes, 4);
 
-            checksum = astia::ext4::reader::crc32c(checksum,
-                                                                    generation_bytes, 4);
-            checksum = astia::ext4::reader::crc32c(
-                checksum, image.bytes.data() + offset, count_offset + 8);
-            checksum =
-                astia::ext4::reader::crc32c(checksum, tail, sizeof tail);
+            checksum = astia::ext4::reader::crc32c(checksum, generation_bytes, 4);
+            checksum = astia::ext4::reader::crc32c(checksum, image.bytes.data() + offset,
+                                                   count_offset + 8);
+            checksum = astia::ext4::reader::crc32c(checksum, tail, sizeof tail);
 
             image.put32(offset + 1020, checksum);
         };
@@ -352,20 +340,17 @@ namespace {
 
         u8  number_bytes[4]     = {2, 0, 0, 0};
         u8  generation_bytes[4] = {1, 0, 0, 0};
-        u32 checksum =
-            astia::ext4::reader::crc32c(seed, number_bytes, 4);
+        u32 checksum            = astia::ext4::reader::crc32c(seed, number_bytes, 4);
 
-        checksum =
-            astia::ext4::reader::crc32c(checksum, generation_bytes, 4);
-        checksum = astia::ext4::reader::crc32c(
-            checksum, image.bytes.data() + leaf, 1012);
+        checksum = astia::ext4::reader::crc32c(checksum, generation_bytes, 4);
+        checksum = astia::ext4::reader::crc32c(checksum, image.bytes.data() + leaf, 1012);
 
         image.put32(leaf + 1020, checksum);
     }
 } // namespace
 
 ASTIA_TEST(ext4_reads_extent_file_and_directory) {
-    image                                image_data;
+    image               image_data;
     astia::ext4::reader reader;
 
     ASTIA_CHECK(reader.open(read_image, &image_data));
@@ -521,7 +506,7 @@ ASTIA_TEST(ext4_validates_extent_tree_bounds_and_checksums) {
 }
 
 ASTIA_TEST(ext4_rejects_magic_feature_and_checksum_errors) {
-    image                                image_data;
+    image               image_data;
     astia::ext4::reader reader;
 
     image_data.put16(1024 + 0x38, 0);
@@ -532,8 +517,7 @@ ASTIA_TEST(ext4_rejects_magic_feature_and_checksum_errors) {
 
     image_data.put32(1024 + 0x5C, 0x0004);
     ASTIA_CHECK(!reader.open(read_image, &image_data));
-    ASTIA_CHECK(reader.last_error() ==
-                astia::ext4::error::unsupported_feature);
+    ASTIA_CHECK(reader.last_error() == astia::ext4::error::unsupported_feature);
 
     image_data = image{};
 

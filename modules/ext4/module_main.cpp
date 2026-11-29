@@ -1,16 +1,16 @@
-#include "ext4.hpp"
-
 #include <astia/api/errno.h>
 #include <astia/core/task.hpp>
 #include <astia/error.hpp>
 #include <astia/log.hpp>
 #include <astia/module.hpp>
 
+#include "ext4.hpp"
+
 namespace astia::ext4 {
     using logs = astia::log::context<"ext4">;
 
     namespace {
-        filesystem                 instance;
+        filesystem                  instance;
         fs::filesystem_registration registration;
     }
 

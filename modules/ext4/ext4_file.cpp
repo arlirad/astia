@@ -14,7 +14,6 @@ namespace astia::ext4 {
             return {};
 
         auto handle = mm::share<file>(owner, node);
-
         if (!handle)
             (void) owner->release_inode(node.number);
 
@@ -59,7 +58,6 @@ namespace astia::ext4 {
             auto result = co_await _owner->read_file_async(
                 _node, entry.data, static_cast<u32>(entry.length),
                 offset + static_cast<u64>(total), token);
-
             if (!result) {
                 if (total != 0)
                     co_return total;
@@ -134,7 +132,6 @@ namespace astia::ext4 {
             auto result = co_await _owner->write_file_async(
                 _node, entry.data, static_cast<u32>(entry.length),
                 offset + static_cast<u64>(total), token);
-
             if (!result) {
                 if (total != 0)
                     co_return total;
@@ -200,9 +197,8 @@ namespace astia::ext4 {
 
         const u64 on_disk = _owner->inode_size(_node.number);
 
-        return on_disk > static_cast<u64>(~i64{0} >> 1)
-                   ? -EOVERFLOW
-                   : static_cast<long>(on_disk);
+        return on_disk > static_cast<u64>(~i64{0} >> 1) ? -EOVERFLOW
+                                                        : static_cast<long>(on_disk);
     }
 
     fs::file_mode file::mode() const {

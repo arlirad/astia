@@ -32,8 +32,7 @@ namespace {
         u32         inode = 0;
     };
 
-    bool find_entry(void*                                                context,
-                    const astia::ext4::directory_entry& entry) {
+    bool find_entry(void* context, const astia::ext4::directory_entry& entry) {
         auto& state = *static_cast<find_state*>(context);
 
         u32 length = 0;
@@ -52,8 +51,7 @@ namespace {
         return true;
     }
 
-    bool find_inode(astia::ext4::reader&      reader,
-                    const astia::ext4::inode& directory,
+    bool find_inode(astia::ext4::reader& reader, const astia::ext4::inode& directory,
                     const char* name, astia::ext4::inode& result) {
         find_state state{name};
 

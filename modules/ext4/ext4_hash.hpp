@@ -16,6 +16,6 @@ namespace astia::ext4 {
 
     /// ext4fs_dirhash() equivalent for the requested stored hash version and
     /// superblock flags.  Returns 0 when the version is unsupported.
-    u32 directory_hash(const volume& v, const char* name, u32 length,
-                       u8 stored_version, u32 flags);
+    u32 directory_hash(const volume& v, const char* name, u32 length, u8 stored_version,
+                       u32 flags);
 } // namespace astia::ext4

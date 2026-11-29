@@ -1,8 +1,8 @@
 #include "ext4_reader.hpp"
 
-#include "ext4_disk.hpp"
-
 #include <astia/core/endian.hpp>
+
+#include "ext4_disk.hpp"
 
 namespace astia::ext4 {
     namespace {

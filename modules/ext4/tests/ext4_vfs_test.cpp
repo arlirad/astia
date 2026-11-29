@@ -23,8 +23,8 @@ alignas(16) unsigned char ext4_test_heap_storage[256 * 1024];
 
 #include <astia/dev/blk/blkdev.hpp>
 
-#include "device_file.hpp"
 #include "devfs.hpp"
+#include "device_file.hpp"
 
 namespace astia::proc {
     mm::shptr<fs::open_file> controlling_terminal() {
@@ -248,13 +248,13 @@ namespace {
         u32 _reads = 0;
     };
 
-    fake_blkdev                          fake_device;
-    astia::dev::device_file              fake_file(&fake_device);
-    astia::fs::filesystems::devfs        devfs_type;
-    astia::fs::filesystems::devfs_mount  devfs_mount;
-    astia::fs::device_node_handle        fake_handle{};
-    bool                                 fake_registered = false;
-    bool                                 fake_mountpoint = false;
+    fake_blkdev                         fake_device;
+    astia::dev::device_file             fake_file(&fake_device);
+    astia::fs::filesystems::devfs       devfs_type;
+    astia::fs::filesystems::devfs_mount devfs_mount;
+    astia::fs::device_node_handle       fake_handle{};
+    bool                                fake_registered = false;
+    bool                                fake_mountpoint = false;
 
     bool no_mapping(u64, u64) {
         return true;
@@ -516,4 +516,3 @@ namespace astia::module {
         return true;
     }
 } // namespace astia::module
-

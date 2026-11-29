@@ -1,16 +1,16 @@
 #pragma once
 
-#include "ext4_dir.hpp"
-#include "ext4_disk.hpp"
-#include "ext4_extent.hpp"
-#include "ext4_journal.hpp"
-#include "ext4_space.hpp"
-
 #include <astia/core/spinlock.hpp>
 #include <astia/fs/filesystem.hpp>
 #include <astia/fs/open_file.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/mm/shptr.hpp>
+
+#include "ext4_dir.hpp"
+#include "ext4_disk.hpp"
+#include "ext4_extent.hpp"
+#include "ext4_journal.hpp"
+#include "ext4_space.hpp"
 
 namespace astia::ext4 {
     class mount;
@@ -22,6 +22,7 @@ namespace astia::ext4 {
                        public fs::syncable {
         public:
         file(mount* owner, const inode_record& node) : _owner(owner), _node(node) {}
+
         ~file() override;
 
         /// Create a file object while holding the mount lock, taking one open
@@ -67,14 +68,14 @@ namespace astia::ext4 {
             return _node.links_count();
         }
 
-        core::task<i64> truncate(u64 length, core::cltoken token) override;
-        core::task<i64> sync(core::cltoken token) override;
-        long            chmod(fs::file_permissions permissions) override;
-        long            chown(uid_t uid, gid_t gid) override;
-        long            touch(const fs::file_timestamps& times) override;
+        core::task<i64>     truncate(u64 length, core::cltoken token) override;
+        core::task<i64>     sync(core::cltoken token) override;
+        long                chmod(fs::file_permissions permissions) override;
+        long                chown(uid_t uid, gid_t gid) override;
+        long                touch(const fs::file_timestamps& times) override;
         fs::file_timestamps timestamps() const override;
-        u64             mtime_sec() const override;
-        u64             mtime_nsec() const override;
+        u64                 mtime_sec() const override;
+        u64                 mtime_nsec() const override;
 
         private:
         long read_ready(void* buffer, u32 length, u64 offset) override;
@@ -94,14 +95,13 @@ namespace astia::ext4 {
                                       long* error = nullptr) override;
         long read_directory(const char* path, u64 index, char* name, u32 capacity,
                             fs::file_type* type, u64* inode) override;
-        fs::file_type node_type(const char* path) const override;
-        fs::file_mode node_mode(const char* path) const override;
-        u64           node_inode(const char* path) const override;
-        uid_t         node_uid(const char* path) const override;
-        gid_t         node_gid(const char* path) const override;
+        fs::file_type       node_type(const char* path) const override;
+        fs::file_mode       node_mode(const char* path) const override;
+        u64                 node_inode(const char* path) const override;
+        uid_t               node_uid(const char* path) const override;
+        gid_t               node_gid(const char* path) const override;
         fs::file_timestamps node_timestamps(const char* path) const override;
-        long                readlink(const char* path, char* buffer,
-                                     u32 capacity) const override;
+        long readlink(const char* path, char* buffer, u32 capacity) const override;
 
         bool read_only() const override {
             return !_writable;
@@ -117,10 +117,8 @@ namespace astia::ext4 {
         long chown(const char* path, uid_t uid, gid_t gid) override;
         long symlink(const char* target, const char* path) override;
 
-        long read_file(const inode_record& node, void* buffer, u32 length,
-                       u64 offset);
-        long write_file(inode_record& node, const void* buffer, u32 length,
-                        u64 offset);
+        long read_file(const inode_record& node, void* buffer, u32 length, u64 offset);
+        long write_file(inode_record& node, const void* buffer, u32 length, u64 offset);
         /// Coroutine data path.  The mount spinlock is only held for short
         /// metadata pieces (extent mapping/allocation, inode mutation) and is
         /// always released before awaiting device I/O.
@@ -133,34 +131,29 @@ namespace astia::ext4 {
         /// serialised under `_lock`.  File-data requests are awaited with
         /// `_lock` released.
         core::task<i64> read_file_async(const inode_record& node, void* buffer,
-                                        u32 length, u64 offset,
-                                        core::cltoken token);
+                                        u32 length, u64 offset, core::cltoken token);
         core::task<i64> write_file_async(inode_record& node, const void* buffer,
-                                         u32 length, u64 offset,
-                                         core::cltoken token);
-        long truncate_file(inode_record& node, u64 size);
-        long chmod_node(inode_record& node, fs::file_permissions permissions);
-        long chown_node(inode_record& node, uid_t uid, gid_t gid);
-        long touch_node(inode_record& node, const fs::file_timestamps& times);
+                                         u32 length, u64 offset, core::cltoken token);
+        long            truncate_file(inode_record& node, u64 size);
+        long            chmod_node(inode_record& node, fs::file_permissions permissions);
+        long            chown_node(inode_record& node, uid_t uid, gid_t gid);
+        long            touch_node(inode_record& node, const fs::file_timestamps& times);
 
         private:
         friend class file;
 
         long finish(long result);
 
-        static core::task<i64> source_read(void* context, void* buffer,
-                                           u32 length, u64 offset,
-                                           core::cltoken token);
-        static core::task<i64> source_write(void* context, const void* buffer,
-                                            u32 length, u64 offset,
-                                            core::cltoken token);
+        static core::task<i64> source_read(void* context, void* buffer, u32 length,
+                                           u64 offset, core::cltoken token);
+        static core::task<i64> source_write(void* context, const void* buffer, u32 length,
+                                            u64 offset, core::cltoken token);
         static void            source_service(void* context);
 
         static bool split_parent(const char* path, char* parent, u32 parent_capacity,
                                  char* name, u32 name_capacity);
         bool        lookup(const char* path, inode_record& node) const;
-        long resolve_parent(const char* path, inode_record& parent,
-                            char name[256]) const;
+        long resolve_parent(const char* path, inode_record& parent, char name[256]) const;
         bool parent_lookup(const char* path, inode_record& parent, char* name) const;
 
         long do_read_file(const inode_record& node, void* buffer, u32 length,
@@ -189,12 +182,10 @@ namespace astia::ext4 {
         void release_inode_reference(u32 inode);
         u16  open_count_for(u32 inode) const;
 
-        long remove_entry(inode_record& parent, const char* name,
-                          inode_record& node);
+        long remove_entry(inode_record& parent, const char* name, inode_record& node);
         long release_node(inode_record& parent, inode_record& node);
         long rewrite_parent_entry(inode_record& directory, u32 parent);
-        bool descends_from(const inode_record& ancestor,
-                           const inode_record& node) const;
+        bool descends_from(const inode_record& ancestor, const inode_record& node) const;
 
         bool cleanup_orphan_inode(inode_record& node);
         bool cleanup_orphan_file();
@@ -202,8 +193,8 @@ namespace astia::ext4 {
         bool orphan_add(inode_record& node);
         bool orphan_remove(inode_record& node);
 
-        static fs::file_type vfs_type(ext4::node_type type);
-        static fs::file_mode vfs_mode(const inode_record& node);
+        static fs::file_type       vfs_type(ext4::node_type type);
+        static fs::file_mode       vfs_mode(const inode_record& node);
         static fs::file_timestamps timestamps_of(const inode_record& node);
 
         char _source_path[fs::path_max]{};
@@ -212,7 +203,7 @@ namespace astia::ext4 {
         mutable volume           _volume;
         space                    _space{_volume};
         journal                  _journal;
-        open_reference _open_refs[open_reference_capacity]{};
+        open_reference           _open_refs[open_reference_capacity]{};
 
         mutable core::spinlock _lock;
         bool                   _writable = false;

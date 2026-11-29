@@ -13,13 +13,13 @@ namespace astia::fs {
 } // namespace astia::fs
 
 namespace {
-    using astia::ext4::dirent_view;
-    using astia::ext4::inode_record;
     using astia::u16;
     using astia::u32;
     using astia::u64;
     using astia::u8;
     using astia::usz;
+    using astia::ext4::dirent_view;
+    using astia::ext4::inode_record;
 
     constexpr u32 test_block_size = 1024;
 
@@ -42,8 +42,7 @@ namespace {
         return std::fread(buffer, 1, length, device.file) == length;
     }
 
-    bool host_write(host_device& device, u64 offset, const void* buffer,
-                    usz length) {
+    bool host_write(host_device& device, u64 offset, const void* buffer, usz length) {
         if (device.file == nullptr || offset > device.size ||
             length > device.size - offset)
             return false;
@@ -60,24 +59,23 @@ namespace {
         return std::fflush(device.file) == 0;
     }
 
-    astia::core::task<astia::i64> device_read(void* context, void* buffer,
-                                              u32 length, u64 offset,
-                                              astia::core::cltoken) {
+    astia::core::task<astia::i64> device_read(void* context, void* buffer, u32 length,
+                                              u64 offset, astia::core::cltoken) {
         auto& device = *static_cast<host_device*>(context);
 
         co_return host_read(device, offset, buffer, length)
-                      ? static_cast<astia::i64>(length)
-                      : static_cast<astia::i64>(-EIO);
+            ? static_cast<astia::i64>(length)
+            : static_cast<astia::i64>(-EIO);
     }
 
     astia::core::task<astia::i64> device_write(void* context, const void* buffer,
                                                u32 length, u64 offset,
-                                              astia::core::cltoken) {
+                                               astia::core::cltoken) {
         auto& device = *static_cast<host_device*>(context);
 
         co_return host_write(device, offset, buffer, length)
-                      ? static_cast<astia::i64>(length)
-                      : static_cast<astia::i64>(-EIO);
+            ? static_cast<astia::i64>(length)
+            : static_cast<astia::i64>(-EIO);
     }
 
     bool check(bool condition, const char* description) {
@@ -102,23 +100,21 @@ namespace {
         return true;
     }
 
-    bool write_data_blocks(astia::ext4::volume& volume,
-                           astia::ext4::space& alloc, inode_record& node,
-                           u32 count) {
+    bool write_data_blocks(astia::ext4::volume& volume, astia::ext4::space& alloc,
+                           inode_record& node, u32 count) {
         u8 block[4096];
 
         for (u32 logical = 0; logical < count; ++logical) {
             u64 physical = 0;
 
-            if (!check(astia::ext4::extent::map_or_alloc(volume, alloc, node,
-                                                         logical, physical),
+            if (!check(astia::ext4::extent::map_or_alloc(volume, alloc, node, logical,
+                                                         physical),
                        "map_or_alloc data block"))
                 return false;
 
             fill_block(block, test_block_size, logical);
 
-            if (!check(volume.write_block(physical, block),
-                       "write data block"))
+            if (!check(volume.write_block(physical, block), "write data block"))
                 return false;
         }
 
@@ -127,15 +123,14 @@ namespace {
         return true;
     }
 
-    bool verify_data_blocks(astia::ext4::volume& volume,
-                            const inode_record& node, u32 count) {
+    bool verify_data_blocks(astia::ext4::volume& volume, const inode_record& node,
+                            u32 count) {
         u8 block[4096];
 
         for (u32 logical = 0; logical < count; ++logical) {
             u64 physical = 0;
 
-            if (!check(astia::ext4::extent::map(volume, node, logical,
-                                                physical),
+            if (!check(astia::ext4::extent::map(volume, node, logical, physical),
                        "map data block") ||
                 !check(physical != 0, "data block allocated") ||
                 !check(volume.read_block(physical, block), "read data block") ||
@@ -166,6 +161,7 @@ int main(int argc, char** argv) {
     }
 
     host_device device;
+
     device.file = std::fopen(argv[1], "r+b");
 
     if (device.file == nullptr) {
@@ -181,7 +177,6 @@ int main(int argc, char** argv) {
     }
 
     const long image_end = std::ftell(device.file);
-
     if (image_end < 0) {
         std::printf("FAIL: size image\n");
 
@@ -190,8 +185,8 @@ int main(int argc, char** argv) {
 
     device.size = static_cast<u64>(image_end);
 
-    astia::ext4::device_io io{device_read, device_write, nullptr, &device,
-                              device.size, 512};
+    astia::ext4::device_io io{device_read, device_write, nullptr,
+                              &device,     device.size,  512};
 
     astia::ext4::volume volume;
 
@@ -218,12 +213,11 @@ int main(int argc, char** argv) {
 
     newdir.set_mode(040755);
 
-    if (!check(astia::ext4::directory::initialize(volume, alloc, newdir,
-                                                  newdir.number, 2) == 0,
+    if (!check(astia::ext4::directory::initialize(volume, alloc, newdir, newdir.number,
+                                                  2) == 0,
                "initialize directory") ||
         !check(volume.write_inode(newdir), "write directory inode") ||
-        !check(astia::ext4::directory::add(volume, alloc, root, "newdir",
-                                           newdir.number,
+        !check(astia::ext4::directory::add(volume, alloc, root, "newdir", newdir.number,
                                            astia::ext4::dirent_directory) == 0,
                "add newdir to root"))
         return 1;
@@ -243,8 +237,7 @@ int main(int argc, char** argv) {
 
     if (!write_data_blocks(volume, alloc, file, 3) ||
         !check(volume.write_inode(file), "write file inode") ||
-        !check(astia::ext4::directory::add(volume, alloc, newdir, "file",
-                                           file.number,
+        !check(astia::ext4::directory::add(volume, alloc, newdir, "file", file.number,
                                            astia::ext4::dirent_regular) == 0,
                "add file to newdir") ||
         !check(volume.write_inode(newdir), "write newdir inode"))
@@ -253,12 +246,12 @@ int main(int argc, char** argv) {
     u32 found_inode = 0;
     u8  found_type  = 0;
 
-    if (!check(astia::ext4::directory::find(volume, root, "newdir",
-                                            found_inode, found_type) &&
+    if (!check(astia::ext4::directory::find(volume, root, "newdir", found_inode,
+                                            found_type) &&
                    found_inode == newdir.number,
                "find newdir from root") ||
-        !check(astia::ext4::directory::find(volume, newdir, "file",
-                                            found_inode, found_type) &&
+        !check(astia::ext4::directory::find(volume, newdir, "file", found_inode,
+                                            found_type) &&
                    found_inode == file.number &&
                    found_type == astia::ext4::dirent_regular,
                "find file from newdir") ||
@@ -266,23 +259,21 @@ int main(int argc, char** argv) {
         return 1;
 
     const u64 size_before = newdir.size();
-    char    long_names[6][201];
+    char      long_names[6][201];
+
     inode_record long_files[6];
 
     for (u32 i = 0; i < 6; ++i) {
         build_long_name(long_names[i], static_cast<u8>(i));
 
-        if (!check(alloc.alloc_inode(astia::ext4::node_type::regular,
-                                     long_files[i]),
+        if (!check(alloc.alloc_inode(astia::ext4::node_type::regular, long_files[i]),
                    "allocate long-name inode"))
             return 1;
 
         long_files[i].set_mode(0100644);
 
-        if (!check(volume.write_inode(long_files[i]),
-                   "write long-name inode") ||
-            !check(astia::ext4::directory::add(volume, alloc, newdir,
-                                               long_names[i],
+        if (!check(volume.write_inode(long_files[i]), "write long-name inode") ||
+            !check(astia::ext4::directory::add(volume, alloc, newdir, long_names[i],
                                                long_files[i].number,
                                                astia::ext4::dirent_regular) == 0,
                    "add long-name file"))
@@ -327,8 +318,7 @@ int main(int argc, char** argv) {
                "find file after reopen") ||
         !check(reopened.read_inode(found_inode, file_reopened),
                "read file after reopen") ||
-        !check(newdir_reopened.size() > size_before,
-               "directory size persisted"))
+        !check(newdir_reopened.size() > size_before, "directory size persisted"))
         return 1;
 
     u32 etc_inode   = 0;
@@ -337,46 +327,41 @@ int main(int argc, char** argv) {
     inode_record etc;
     inode_record known;
 
-    if (!check(astia::ext4::directory::find(reopened, root_reopened, "etc",
-                                            etc_inode, found_type),
+    if (!check(astia::ext4::directory::find(reopened, root_reopened, "etc", etc_inode,
+                                            found_type),
                "find etc") ||
         !check(reopened.read_inode(etc_inode, etc), "read etc inode") ||
-        !check(astia::ext4::directory::find(reopened, etc, "known.txt",
-                                            known_inode, found_type),
+        !check(astia::ext4::directory::find(reopened, etc, "known.txt", known_inode,
+                                            found_type),
                "find known.txt") ||
-        !check(reopened.read_inode(known_inode, known),
-               "read known.txt inode") ||
+        !check(reopened.read_inode(known_inode, known), "read known.txt inode") ||
         !write_data_blocks(reopened, reopen_alloc, known, 200) ||
         !check(reopened.write_inode(known), "write grown known.txt"))
         return 1;
 
-    if (!check(astia::ext4::extent::truncate(reopened, reopen_alloc, known,
-                                             1500),
+    if (!check(astia::ext4::extent::truncate(reopened, reopen_alloc, known, 1500),
                "truncate known.txt") ||
         !check(known.size() == 1500, "truncated size is 1500"))
         return 1;
 
-    u8 first[1500];
+    u8  first[1500];
     u32 copied = 0;
 
     for (u32 logical = 0; logical < 2; ++logical) {
         u64 physical = 0;
 
-        if (!check(astia::ext4::extent::map(reopened, known, logical,
-                                            physical),
+        if (!check(astia::ext4::extent::map(reopened, known, logical, physical),
                    "map truncated block") ||
             !check(physical != 0, "truncated block kept"))
             return 1;
 
         u8 block[4096];
 
-        if (!check(reopened.read_block(physical, block),
-                   "read truncated block"))
+        if (!check(reopened.read_block(physical, block), "read truncated block"))
             return 1;
 
-        const u32 amount = 1500 - copied < test_block_size
-                               ? 1500 - copied
-                               : test_block_size;
+        const u32 amount =
+            1500 - copied < test_block_size ? 1500 - copied : test_block_size;
 
         for (u32 i = 0; i < amount; ++i) {
             first[copied + i] = block[i];
@@ -389,29 +374,25 @@ int main(int argc, char** argv) {
         const u32 logical = i / test_block_size;
         const u32 within  = i % test_block_size;
 
-        if (!check(first[i] ==
-                       static_cast<u8>((logical * 17u + within) & 0xFFu),
+        if (!check(first[i] == static_cast<u8>((logical * 17u + within) & 0xFFu),
                    "truncated bytes match pattern"))
             return 1;
     }
 
     u64 beyond = 1;
 
-    if (!check(astia::ext4::extent::map(reopened, known, 2, beyond) &&
-                   beyond == 0,
+    if (!check(astia::ext4::extent::map(reopened, known, 2, beyond) && beyond == 0,
                "blocks beyond truncation freed") ||
         !check(reopened.write_inode(known), "write truncated known.txt"))
         return 1;
 
     u32 removed_inode = 0;
 
-    if (!check(astia::ext4::directory::remove(reopened, reopen_alloc,
-                                              newdir_reopened, "file",
-                                              removed_inode) == 0 &&
+    if (!check(astia::ext4::directory::remove(reopened, reopen_alloc, newdir_reopened,
+                                              "file", removed_inode) == 0 &&
                    removed_inode == file_reopened.number,
                "remove file from newdir") ||
-        !check(astia::ext4::extent::free_all(reopened, reopen_alloc,
-                                             file_reopened),
+        !check(astia::ext4::extent::free_all(reopened, reopen_alloc, file_reopened),
                "free file extents") ||
         !check(reopen_alloc.free_inode(file_reopened), "free file inode"))
         return 1;
@@ -421,35 +402,28 @@ int main(int argc, char** argv) {
 
         if (!check(reopened.read_inode(long_files[i].number, long_file),
                    "read long-name inode after reopen") ||
-            !check(astia::ext4::directory::remove(reopened, reopen_alloc,
-                                                  newdir_reopened,
-                                                  long_names[i],
-                                                  removed_inode) == 0 &&
+            !check(astia::ext4::directory::remove(reopened, reopen_alloc, newdir_reopened,
+                                                  long_names[i], removed_inode) == 0 &&
                        removed_inode == long_file.number,
                    "remove long-name file") ||
-            !check(astia::ext4::extent::free_all(reopened, reopen_alloc,
-                                                 long_file),
+            !check(astia::ext4::extent::free_all(reopened, reopen_alloc, long_file),
                    "free long-name extents") ||
-            !check(reopen_alloc.free_inode(long_file),
-                   "free long-name inode"))
+            !check(reopen_alloc.free_inode(long_file), "free long-name inode"))
             return 1;
     }
 
     if (!check(astia::ext4::directory::is_empty(reopened, newdir_reopened),
                "newdir is empty") ||
-        !check(astia::ext4::directory::remove(reopened, reopen_alloc,
-                                              root_reopened, "newdir",
-                                              removed_inode) == 0 &&
+        !check(astia::ext4::directory::remove(reopened, reopen_alloc, root_reopened,
+                                              "newdir", removed_inode) == 0 &&
                    removed_inode == newdir_reopened.number,
                "remove newdir from root"))
         return 1;
 
-    root_reopened.set_links_count(
-        static_cast<u16>(root_reopened.links_count() - 1));
+    root_reopened.set_links_count(static_cast<u16>(root_reopened.links_count() - 1));
 
     if (!check(reopened.write_inode(root_reopened), "write root after remove") ||
-        !check(astia::ext4::extent::free_all(reopened, reopen_alloc,
-                                             newdir_reopened),
+        !check(astia::ext4::extent::free_all(reopened, reopen_alloc, newdir_reopened),
                "free newdir extents") ||
         !check(reopen_alloc.free_inode(newdir_reopened), "free newdir inode") ||
         !check(reopen_alloc.flush(), "flush metadata after delete"))

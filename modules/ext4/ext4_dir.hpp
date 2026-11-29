@@ -19,17 +19,16 @@ namespace astia::ext4 {
 
         static bool iterate(volume& v, const inode_record& dir, visit_fn fn,
                             void* context);
-        static bool find(volume& v, const inode_record& dir, const char* name,
-                         u32& inode, u8& type);
-        static bool parent_inode(volume& v, const inode_record& dir,
-                                 u32& inode);
-        static long add(volume& v, space& alloc, inode_record& dir,
-                        const char* name, u32 inode, u8 type);
-        static long remove(volume& v, space& alloc, inode_record& dir,
-                           const char* name, u32& inode_out);
+        static bool find(volume& v, const inode_record& dir, const char* name, u32& inode,
+                         u8& type);
+        static bool parent_inode(volume& v, const inode_record& dir, u32& inode);
+        static long add(volume& v, space& alloc, inode_record& dir, const char* name,
+                        u32 inode, u8 type);
+        static long remove(volume& v, space& alloc, inode_record& dir, const char* name,
+                           u32& inode_out);
         static bool is_empty(volume& v, const inode_record& dir);
-        static long initialize(volume& v, space& alloc, inode_record& dir,
-                               u32 self, u32 parent);
+        static long initialize(volume& v, space& alloc, inode_record& dir, u32 self,
+                               u32 parent);
         static void finish_block(volume& v, const inode_record& dir, u8* block);
         static bool set_parent(volume& v, inode_record& dir, u32 parent);
     };

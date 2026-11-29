@@ -1,5 +1,5 @@
-#include "arena.hpp"
-
+#include <astia/dev/blk/blkdev.hpp>
+#include <astia/dev/device_file.hpp>
 #include <astia/fs.hpp>
 #include <astia/fs/device_node.hpp>
 #include <astia/fs/filesystem.hpp>
@@ -7,9 +7,7 @@
 #include <astia/mm/frame_allocator.hpp>
 #include <astia/mm/heap.hpp>
 
-#include <astia/dev/blk/blkdev.hpp>
-#include <astia/dev/device_file.hpp>
-
+#include "arena.hpp"
 #include "devfs.hpp"
 #include "ext4.hpp"
 
@@ -26,22 +24,22 @@ namespace astia::proc {
 }
 
 namespace {
+    using astia::i32;
+    using astia::i64;
     using astia::u16;
     using astia::u32;
     using astia::u64;
     using astia::u8;
     using astia::usz;
-    using astia::i32;
-    using astia::i64;
 
-    constexpr u32 sector_size    = 512;
-    constexpr u32 payload_size   = 100000;
-    constexpr u32 legacy_payload_size = 200 * 1024;
+    constexpr u32 sector_size                = 512;
+    constexpr u32 payload_size               = 100000;
+    constexpr u32 legacy_payload_size        = 200 * 1024;
     constexpr u32 legacy_unlink_payload_size = 700;
-    constexpr u32 legacy_rw_payload_size = 200 * 1024;
-    constexpr u32 ext3_payload_size = 400 * 1024;
-    constexpr u32 ext3_truncated_size = 100 * 1024;
-    constexpr u32 ext3_initial_write = 300 * 1024;
+    constexpr u32 legacy_rw_payload_size     = 200 * 1024;
+    constexpr u32 ext3_payload_size          = 400 * 1024;
+    constexpr u32 ext3_truncated_size        = 100 * 1024;
+    constexpr u32 ext3_initial_write         = 300 * 1024;
 
     u8 payload[payload_size];
     u8 readback[payload_size];
@@ -64,10 +62,8 @@ namespace {
     }
 
     u64 ext4_round_trip_seconds(u64 seconds) {
-        const i64 base =
-            static_cast<i64>(static_cast<i32>(static_cast<u32>(seconds)));
-        const u64 epoch =
-            (static_cast<u64>(static_cast<i64>(seconds) - base) >> 32) & 3u;
+        const i64 base  = static_cast<i64>(static_cast<i32>(static_cast<u32>(seconds)));
+        const u64 epoch = (static_cast<u64>(static_cast<i64>(seconds) - base) >> 32) & 3u;
 
         return static_cast<u64>(base) + (epoch << 32);
     }
@@ -87,7 +83,6 @@ namespace {
 
         bool load(const char* path) {
             std::FILE* file = std::fopen(path, "rb");
-
             if (file == nullptr)
                 return false;
 
@@ -126,6 +121,7 @@ namespace {
             std::fclose(file);
 
             _size = size;
+
             configure_geometry(size, sector_size);
 
             return true;
@@ -133,7 +129,6 @@ namespace {
 
         bool store(const char* path) const {
             std::FILE* file = std::fopen(path, "wb");
-
             if (file == nullptr)
                 return false;
 
@@ -168,10 +163,8 @@ namespace {
 
             const long result =
                 request.direction() == astia::io::direction::input
-                    ? read_blocks(request.buffer(), request.length(),
-                                  request.offset())
-                    : write_blocks(request.buffer(), request.length(),
-                                   request.offset());
+                    ? read_blocks(request.buffer(), request.length(), request.offset())
+                    : write_blocks(request.buffer(), request.length(), request.offset());
 
             if (result == 0)
                 request.complete(true);
@@ -210,35 +203,30 @@ namespace {
     astia::fs::filesystems::devfs_mount devfs_mount;
     astia::fs::device_node_handle       fake_handle{};
 
-    astia::core::task<astia::i64> image_read(void*, void* buffer, u32 length,
-                                             u64 offset,
+    astia::core::task<astia::i64> image_read(void*, void* buffer, u32 length, u64 offset,
                                              astia::core::cltoken) {
         const long result = fake_device.read(buffer, length, offset);
 
-        co_return result == static_cast<long>(length)
-                      ? static_cast<astia::i64>(length)
-                      : static_cast<astia::i64>(-EIO);
+        co_return result == static_cast<long>(length) ? static_cast<astia::i64>(length)
+                                                      : static_cast<astia::i64>(-EIO);
     }
 
-    astia::core::task<astia::i64> image_write(void*, const void* buffer,
-                                              u32 length, u64 offset,
-                                              astia::core::cltoken) {
+    astia::core::task<astia::i64> image_write(void*, const void* buffer, u32 length,
+                                              u64 offset, astia::core::cltoken) {
         const long result = fake_device.write(buffer, length, offset);
 
-        co_return result == static_cast<long>(length)
-                      ? static_cast<astia::i64>(length)
-                      : static_cast<astia::i64>(-EIO);
+        co_return result == static_cast<long>(length) ? static_cast<astia::i64>(length)
+                                                      : static_cast<astia::i64>(-EIO);
     }
 
     bool open_volume(astia::ext4::volume& v, bool writable) {
-        astia::ext4::device_io io{image_read, image_write, nullptr, nullptr,
-                                  fake_device.size(), sector_size};
+        astia::ext4::device_io io{image_read, image_write,        nullptr,
+                                  nullptr,    fake_device.size(), sector_size};
 
         return v.open(io, writable);
     }
 
-    bool make_orphan_list(astia::ext4::volume& v, u32 inode_number,
-                          u32 next_number) {
+    bool make_orphan_list(astia::ext4::volume& v, u32 inode_number, u32 next_number) {
         if (next_number != 0) {
             astia::ext4::inode_record following;
 
@@ -270,7 +258,6 @@ namespace {
 
     bool make_orphan_file(astia::ext4::volume& v, u32 inode_number) {
         const u32 file_inode = v.sb().orphan_file_inum();
-
         if (file_inode == 0)
             return false;
 
@@ -291,14 +278,12 @@ namespace {
             return false;
 
         astia::ext4::store32(block, inode_number);
-        astia::ext4::store32(block + block_size - 8,
-                             astia::ext4::orphan_file_magic);
+        astia::ext4::store32(block + block_size - 8, astia::ext4::orphan_file_magic);
         astia::ext4::store32(block + block_size - 4, 0);
-        astia::ext4::store32(
-            block + block_size - 4,
-            astia::ext4::orphan_block_checksum(
-                v.checksum_seed(), file_inode, file.generation(), physical,
-                block, block_size));
+        astia::ext4::store32(block + block_size - 4,
+                             astia::ext4::orphan_block_checksum(
+                                 v.checksum_seed(), file_inode, file.generation(),
+                                 physical, block, block_size));
 
         if (!v.write_block(physical, block))
             return false;
@@ -322,7 +307,6 @@ namespace {
 
     bool corrupt_orphan_file(astia::ext4::volume& v) {
         const u32 file_inode = v.sb().orphan_file_inum();
-
         if (file_inode == 0)
             return false;
 
@@ -366,8 +350,8 @@ namespace {
         map.add(astia_test::arena_base, astia_test::arena_size,
                 astia::mm::memory_type::usable);
         astia::mm::kernel_frames().init(map);
-        astia::mm::heap::configure(ext4_rw_heap_storage,
-                                   sizeof ext4_rw_heap_storage, no_mapping);
+        astia::mm::heap::configure(ext4_rw_heap_storage, sizeof ext4_rw_heap_storage,
+                                   no_mapping);
         astia::fs::set_realtime_source(fixed_clock);
 
         if (!check(astia::mm::heap::init(), "heap init") ||
@@ -408,10 +392,8 @@ namespace {
             return false;
 
         return writable
-                   ? check(!astia::fs::read_only_path("/tmp/ext4"),
-                           "mount is writable")
-                   : check(astia::fs::read_only_path("/tmp/ext4"),
-                           "mount is read-only");
+                   ? check(!astia::fs::read_only_path("/tmp/ext4"), "mount is writable")
+                   : check(astia::fs::read_only_path("/tmp/ext4"), "mount is read-only");
     }
 
     bool verify_payload_prefix(const u8* data, u32 length) {
@@ -441,26 +423,24 @@ namespace {
         big = {};
 
         const char* plain_text = "filetype-less ext2 payload\n";
-        const u32   plain_length = static_cast<u32>(std::strlen(plain_text));
+
+        const u32 plain_length = static_cast<u32>(std::strlen(plain_text));
 
         auto plain = astia::fs::open("/tmp/ext4/plain.txt", ASTIA_AIO_O_RDONLY);
 
         char plain_read[64]{};
 
         if (!check_handle(plain, "open legacy plain.txt") ||
-            !check(plain.get() != nullptr &&
-                       plain->read(plain_read, sizeof plain_read) ==
-                           static_cast<long>(plain_length),
+            !check(plain.get() != nullptr && plain->read(plain_read, sizeof plain_read) ==
+                                                 static_cast<long>(plain_length),
                    "read legacy plain.txt") ||
-            !check(std::strcmp(plain_read, plain_text) == 0,
-                   "legacy plain.txt content"))
+            !check(std::strcmp(plain_read, plain_text) == 0, "legacy plain.txt content"))
             return false;
 
         plain = {};
 
         if (!writable &&
-            (!check(astia::fs::remove_path("/tmp/ext4/big.bin", false) ==
-                        -EROFS,
+            (!check(astia::fs::remove_path("/tmp/ext4/big.bin", false) == -EROFS,
                     "legacy unlink is read-only") ||
              !check(astia::fs::make_directory(
                         "/tmp/ext4/newdir",
@@ -473,18 +453,17 @@ namespace {
         return true;
     }
 
-    bool write_pattern(astia::fs::open_file& target, u8* buffer, u32 length,
-                       u32 offset) {
-        for (u32 i = 0; i < length; ++i)
+    bool write_pattern(astia::fs::open_file& target, u8* buffer, u32 length, u32 offset) {
+        for (u32 i = 0; i < length; ++i) {
             buffer[offset + i] = pattern_byte(offset + i);
+        }
 
-        return target.write(buffer + offset, length) ==
-               static_cast<long>(length);
+        return target.write(buffer + offset, length) == static_cast<long>(length);
     }
 } // namespace
 
 int main(int argc, char** argv) {
-    const char* input = argc > 1 ? argv[1] : std::getenv("EXT4_RW_IMAGE");
+    const char* input  = argc > 1 ? argv[1] : std::getenv("EXT4_RW_IMAGE");
     const char* output = argc > 2 ? argv[2] : std::getenv("EXT4_RW_OUTPUT");
     const char* mode   = argc > 3 ? argv[3] : std::getenv("EXT4_RW_MODE");
 
@@ -501,8 +480,9 @@ int main(int argc, char** argv) {
         return 1;
 
     const char* parking_env = std::getenv("EXT4_RW_PARKING");
-    const bool  parking     = parking_env != nullptr && parking_env[0] != '\0' &&
-                          std::strcmp(parking_env, "0") != 0;
+
+    const bool parking = parking_env != nullptr && parking_env[0] != '\0' &&
+                         std::strcmp(parking_env, "0") != 0;
 
     fake_device.set_parking(parking);
 
@@ -518,10 +498,10 @@ int main(int argc, char** argv) {
             return 2;
         }
 
-        const u32 inode_number =
-            static_cast<u32>(std::strtoul(argv[4], nullptr, 10));
+        const u32 inode_number = static_cast<u32>(std::strtoul(argv[4], nullptr, 10));
         const u32 next_number =
             chain ? static_cast<u32>(std::strtoul(argv[5], nullptr, 10)) : 0;
+
         astia::ext4::volume volume;
 
         if (!check(inode_number != 0 && open_volume(volume, true),
@@ -531,8 +511,8 @@ int main(int argc, char** argv) {
         bool built = false;
 
         if (chain)
-            built = next_number != 0 &&
-                    make_orphan_list(volume, inode_number, next_number);
+            built =
+                next_number != 0 && make_orphan_list(volume, inode_number, next_number);
         else if (std::strcmp(mode, "orphan-make-list") == 0)
             built = make_orphan_list(volume, inode_number, 0);
         else
@@ -550,8 +530,7 @@ int main(int argc, char** argv) {
     if (std::strcmp(mode, "orphan-corrupt-file") == 0) {
         astia::ext4::volume volume;
 
-        if (!check(open_volume(volume, true),
-                   "open volume for orphan corruption") ||
+        if (!check(open_volume(volume, true), "open volume for orphan corruption") ||
             !check(corrupt_orphan_file(volume), "corrupt orphan file") ||
             !check(fake_device.store(output), "store corrupted orphan fixture"))
             return 1;
@@ -579,12 +558,10 @@ int main(int argc, char** argv) {
         std::strcmp(mode, "legacy-rw-read") == 0) {
         const bool writable = std::strcmp(mode, "legacy-rw-read") == 0;
 
-        if (!initialize_runtime(writable) ||
-            !verify_legacy_files(writable))
+        if (!initialize_runtime(writable) || !verify_legacy_files(writable))
             return 1;
 
-        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
-                   "unmount legacy image") ||
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0, "unmount legacy image") ||
             !check(fake_device.store(output), "store legacy image"))
             return 1;
 
@@ -597,12 +574,11 @@ int main(int argc, char** argv) {
         if (!initialize_runtime())
             return 1;
 
-        auto big = astia::fs::open("/tmp/ext4/big.bin",
-                                   ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+        auto big =
+            astia::fs::open("/tmp/ext4/big.bin", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
 
         if (!check_handle(big, "create big.bin") ||
-            !check(big.get() != nullptr,
-                   "big.bin handle") ||
+            !check(big.get() != nullptr, "big.bin handle") ||
             !check(write_pattern(*big, ext3_buffer, ext3_initial_write, 0),
                    "write initial big.bin payload") ||
             !check(big->size() == static_cast<long>(ext3_initial_write),
@@ -630,16 +606,14 @@ int main(int argc, char** argv) {
 
         grown = {};
 
-        auto truncated = astia::fs::open("/tmp/ext4/big.bin",
-                                         ASTIA_AIO_O_RDWR);
+        auto truncated = astia::fs::open("/tmp/ext4/big.bin", ASTIA_AIO_O_RDWR);
 
         if (!check_handle(truncated, "reopen big.bin for truncate") ||
             !check(truncated.get() != nullptr &&
                        truncated->truncate(ext3_truncated_size) == 0,
                    "truncate big.bin") ||
             !check(truncated.get() != nullptr &&
-                       truncated->size() ==
-                           static_cast<long>(ext3_truncated_size),
+                       truncated->size() == static_cast<long>(ext3_truncated_size),
                    "truncated big.bin size"))
             return 1;
 
@@ -665,16 +639,16 @@ int main(int argc, char** argv) {
                    "mkdir sub2"))
             return 1;
 
-        const char* chunk      = "indirect ext3 payload\n";
-        const u32   chunk_size = static_cast<u32>(std::strlen(chunk));
+        const char* chunk = "indirect ext3 payload\n";
+
+        const u32 chunk_size = static_cast<u32>(std::strlen(chunk));
 
         auto data = astia::fs::open("/tmp/ext4/sub2/data",
                                     ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY);
 
         if (!check_handle(data, "create sub2/data") ||
             !check(data.get() != nullptr &&
-                       data->write(chunk, chunk_size) ==
-                           static_cast<long>(chunk_size),
+                       data->write(chunk, chunk_size) == static_cast<long>(chunk_size),
                    "write sub2/data"))
             return 1;
 
@@ -686,8 +660,7 @@ int main(int argc, char** argv) {
             !check(astia::fs::link_path("/tmp/ext4/sub2/moved",
                                         "/tmp/ext4/sub2/moved2") == 0,
                    "link sub2/moved") ||
-            !check(astia::fs::make_symlink("moved",
-                                           "/tmp/ext4/sub2/link") == 0,
+            !check(astia::fs::make_symlink("moved", "/tmp/ext4/sub2/link") == 0,
                    "symlink sub2/link"))
             return 1;
 
@@ -696,8 +669,7 @@ int main(int argc, char** argv) {
         if (!check(astia::fs::read_symlink("/tmp/ext4/sub2/link", target,
                                            sizeof target) == 5,
                    "read sub2/link length") ||
-            !check(std::strcmp(target, "moved") == 0,
-                   "read sub2/link target"))
+            !check(std::strcmp(target, "moved") == 0, "read sub2/link target"))
             return 1;
 
         if (!check(astia::fs::remove_path("/tmp/ext4/sub2/moved2", false) == 0,
@@ -706,12 +678,10 @@ int main(int argc, char** argv) {
                    "unlink sub2/moved") ||
             !check(astia::fs::remove_path("/tmp/ext4/sub2/link", false) == 0,
                    "unlink sub2/link") ||
-            !check(astia::fs::remove_path("/tmp/ext4/sub2", true) == 0,
-                   "rmdir sub2"))
+            !check(astia::fs::remove_path("/tmp/ext4/sub2", true) == 0, "rmdir sub2"))
             return 1;
 
-        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
-                   "unmount ext3 image") ||
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0, "unmount ext3 image") ||
             !check(fake_device.store(output), "store ext3 image"))
             return 1;
 
@@ -724,16 +694,14 @@ int main(int argc, char** argv) {
         if (!initialize_runtime())
             return 1;
 
-        auto phase = astia::fs::open("/tmp/ext4/phase.bin",
-                                     ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+        auto phase =
+            astia::fs::open("/tmp/ext4/phase.bin", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
 
         if (!check_handle(phase, "create phase.bin") ||
             !check(phase.get() != nullptr &&
-                       write_pattern(*phase, legacy_rw_buffer,
-                                     legacy_rw_payload_size, 0),
+                       write_pattern(*phase, legacy_rw_buffer, legacy_rw_payload_size, 0),
                    "write phase.bin") ||
-            !check(phase->size() ==
-                       static_cast<long>(legacy_rw_payload_size),
+            !check(phase->size() == static_cast<long>(legacy_rw_payload_size),
                    "phase.bin size"))
             return 1;
 
@@ -746,8 +714,7 @@ int main(int argc, char** argv) {
                        reread->read(legacy_rw_buffer, legacy_rw_payload_size) ==
                            static_cast<long>(legacy_rw_payload_size),
                    "read phase.bin") ||
-            !check(verify_payload_prefix(legacy_rw_buffer,
-                                         legacy_rw_payload_size),
+            !check(verify_payload_prefix(legacy_rw_buffer, legacy_rw_payload_size),
                    "phase.bin matches pattern"))
             return 1;
 
@@ -760,8 +727,7 @@ int main(int argc, char** argv) {
                    "phase.bin is gone"))
             return 1;
 
-        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
-                   "unmount ext2 image") ||
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0, "unmount ext2 image") ||
             !check(fake_device.store(output), "store ext2 image"))
             return 1;
 
@@ -791,29 +757,29 @@ int main(int argc, char** argv) {
 
         for (const inline_file& entry : files) {
             auto handle = astia::fs::open(entry.path, ASTIA_AIO_O_RDONLY);
-            u8   content[200]{};
+
+            u8 content[200]{};
 
             if (!check_handle(handle, "open inline file") ||
                 !check(handle.get() != nullptr &&
                            handle->size() == static_cast<long>(entry.size),
                        "inline file size") ||
-                !check(handle.get() != nullptr &&
-                           handle->read(content, sizeof content) ==
-                               static_cast<long>(entry.size),
+                !check(handle.get() != nullptr && handle->read(content, sizeof content) ==
+                                                      static_cast<long>(entry.size),
                        "read inline file") ||
-                !check(verify_payload_prefix(content, entry.size),
-                       "inline file content"))
+                !check(verify_payload_prefix(content, entry.size), "inline file content"))
                 return 1;
         }
 
         bool nested_seen = false;
 
         for (u64 index = 0; index < 32; ++index) {
-            char                 name[256]{};
+            char name[256]{};
+
             astia::fs::file_type entry_type{};
-            const long           rc = astia::fs::read_directory(
-                "/tmp/ext4/inl", index, name, sizeof name, &entry_type,
-                nullptr);
+
+            const long rc = astia::fs::read_directory("/tmp/ext4/inl", index, name,
+                                                      sizeof name, &entry_type, nullptr);
 
             if (rc == 0)
                 break;
@@ -837,15 +803,15 @@ int main(int argc, char** argv) {
                    "inline /inl parent is the root inode"))
             return 1;
 
-        const char* nested_text   = "inline nested payload\n";
-        const char* dir_text      = "dir nested payload\n";
+        const char* nested_text    = "inline nested payload\n";
+        const char* dir_text       = "dir nested payload\n";
         const char* nested_paths[] = {"/tmp/ext4/inl/nested.txt",
                                       "/tmp/ext4/dir/nested.txt"};
         const char* nested_texts[] = {nested_text, dir_text};
 
         for (u32 i = 0; i < 2; ++i) {
-            auto nested =
-                astia::fs::open(nested_paths[i], ASTIA_AIO_O_RDONLY);
+            auto nested = astia::fs::open(nested_paths[i], ASTIA_AIO_O_RDONLY);
+
             char content[64]{};
 
             if (!check_handle(nested, "open inline nested file") ||
@@ -889,15 +855,13 @@ int main(int argc, char** argv) {
 
         if (!check_handle(legacy, "open legacy.bin") ||
             !check(legacy.get() != nullptr &&
-                       legacy->size() ==
-                           static_cast<long>(legacy_unlink_payload_size),
+                       legacy->size() == static_cast<long>(legacy_unlink_payload_size),
                    "legacy.bin size") ||
             !check(legacy.get() != nullptr &&
                        legacy->read(legacy_buffer, legacy_unlink_payload_size) ==
                            static_cast<long>(legacy_unlink_payload_size),
                    "read legacy.bin") ||
-            !check(verify_payload_prefix(legacy_buffer,
-                                         legacy_unlink_payload_size),
+            !check(verify_payload_prefix(legacy_buffer, legacy_unlink_payload_size),
                    "legacy.bin matches pattern"))
             return 1;
 
@@ -924,8 +888,7 @@ int main(int argc, char** argv) {
         payload[i] = pattern_byte(i);
     }
 
-    if (std::strcmp(mode, "crash") == 0 ||
-        std::strcmp(mode, "crash-checkpoint") == 0) {
+    if (std::strcmp(mode, "crash") == 0 || std::strcmp(mode, "crash-checkpoint") == 0) {
         if (!check(astia::fs::make_directory(
                        "/tmp/ext4/crash",
                        astia::fs::file_mode(astia::fs::directory_dir,
@@ -950,14 +913,13 @@ int main(int argc, char** argv) {
 
         u8 crash_data[8192];
 
-        for (u32 i = 0; i < sizeof crash_data; ++i)
+        for (u32 i = 0; i < sizeof crash_data; ++i) {
             crash_data[i] = pattern_byte(i);
+        }
 
-        const long written =
-            keep->write(crash_data, sizeof crash_data, 0);
+        const long written = keep->write(crash_data, sizeof crash_data, 0);
 
-        if (!check(written == static_cast<long>(sizeof crash_data) ||
-                       written == -EIO,
+        if (!check(written == static_cast<long>(sizeof crash_data) || written == -EIO,
                    "crash write attempted"))
             return 1;
 
@@ -972,27 +934,23 @@ int main(int argc, char** argv) {
     }
 
     if (std::strcmp(mode, "recover") == 0) {
-        auto keep = astia::fs::open("/tmp/ext4/crash/keep.txt",
-                                    ASTIA_AIO_O_RDONLY);
+        auto keep = astia::fs::open("/tmp/ext4/crash/keep.txt", ASTIA_AIO_O_RDONLY);
 
         if (!check_handle(keep, "open recovered crash/keep.txt") ||
             !check(keep.get() != nullptr && keep->size() == 8192,
                    "recovered keep.txt size") ||
-            !check(keep.get() != nullptr &&
-                       keep->read(readback, 8192) == 8192,
+            !check(keep.get() != nullptr && keep->read(readback, 8192) == 8192,
                    "read recovered keep.txt"))
             return 1;
 
         for (u32 i = 0; i < 8192; ++i) {
-            if (!check(readback[i] == pattern_byte(i),
-                       "recovered keep.txt pattern"))
+            if (!check(readback[i] == pattern_byte(i), "recovered keep.txt pattern"))
                 return 1;
         }
 
         keep = {};
 
-        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
-                   "unmount recovered ext4") ||
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0, "unmount recovered ext4") ||
             !check(fake_device.store(output), "store recovered image"))
             return 1;
 
@@ -1020,8 +978,7 @@ int main(int argc, char** argv) {
 
         astia::ext4::journal::test_set_crash_after_commit(true);
 
-        if (!check(astia::fs::remove_path("/tmp/ext4/crashdir/victim",
-                                          false) == 0,
+        if (!check(astia::fs::remove_path("/tmp/ext4/crashdir/victim", false) == 0,
                    "deferred unlink of crashdir/victim"))
             return 1;
 
@@ -1034,21 +991,21 @@ int main(int argc, char** argv) {
     }
 
     if (std::strcmp(mode, "recover-orphan") == 0) {
-        auto victim = astia::fs::open("/tmp/ext4/crashdir/victim",
-                                      ASTIA_AIO_O_RDONLY);
+        auto victim = astia::fs::open("/tmp/ext4/crashdir/victim", ASTIA_AIO_O_RDONLY);
 
-        if (!check(victim.get() == nullptr,
-                   "unlinked orphan is gone after recovery"))
+        if (!check(victim.get() == nullptr, "unlinked orphan is gone after recovery"))
             return 1;
 
         bool seen = false;
 
         for (u64 index = 0; index < 64; ++index) {
-            char                 entry_name[256]{};
+            char entry_name[256]{};
+
             astia::fs::file_type entry_type{};
-            const long           rc = astia::fs::read_directory(
-                "/tmp/ext4/crashdir", index, entry_name, sizeof entry_name,
-                &entry_type, nullptr);
+
+            const long rc =
+                astia::fs::read_directory("/tmp/ext4/crashdir", index, entry_name,
+                                          sizeof entry_name, &entry_type, nullptr);
 
             if (rc == 0)
                 break;
@@ -1079,19 +1036,20 @@ int main(int argc, char** argv) {
                        astia::fs::file_mode(astia::fs::directory_dir,
                                             astia::fs::file_permissions(0755))) == 0,
                    "mkdir /other") ||
-            !check(astia::fs::rename_path("/tmp/ext4/big",
-                                          "/tmp/ext4/other/big") == 0,
+            !check(astia::fs::rename_path("/tmp/ext4/big", "/tmp/ext4/other/big") == 0,
                    "rename indexed /big into /other"))
             return 1;
 
         bool known_seen = false;
 
         for (u64 index = 0; index < 2048; ++index) {
-            char                 entry_name[256]{};
+            char entry_name[256]{};
+
             astia::fs::file_type entry_type{};
-            const long           rc = astia::fs::read_directory(
-                "/tmp/ext4/other/big", index, entry_name, sizeof entry_name,
-                &entry_type, nullptr);
+
+            const long rc =
+                astia::fs::read_directory("/tmp/ext4/other/big", index, entry_name,
+                                          sizeof entry_name, &entry_type, nullptr);
 
             if (rc == 0)
                 break;
@@ -1106,50 +1064,48 @@ int main(int argc, char** argv) {
         if (!check(known_seen, "known file visible in indexed /big"))
             return 1;
 
-        const char* known_text   = "indexed fixture known payload\n";
-        const u32   known_length = static_cast<u32>(std::strlen(known_text));
+        const char* known_text = "indexed fixture known payload\n";
 
-        auto known = astia::fs::open("/tmp/ext4/other/big/known.txt",
-                                     ASTIA_AIO_O_RDONLY);
+        const u32 known_length = static_cast<u32>(std::strlen(known_text));
+
+        auto known = astia::fs::open("/tmp/ext4/other/big/known.txt", ASTIA_AIO_O_RDONLY);
 
         char known_read[64]{};
 
         if (!check_handle(known, "open known.txt in indexed /other/big") ||
-            !check(known.get() != nullptr &&
-                       known->read(known_read, sizeof known_read) ==
-                           static_cast<long>(known_length),
+            !check(known.get() != nullptr && known->read(known_read, sizeof known_read) ==
+                                                 static_cast<long>(known_length),
                    "read known.txt") ||
-            !check(std::strcmp(known_read, known_text) == 0,
-                   "known.txt content"))
+            !check(std::strcmp(known_read, known_text) == 0, "known.txt content"))
             return 1;
 
         known = {};
 
-        const char* added_text   = "added to indexed directory\n";
-        const u32   added_length = static_cast<u32>(std::strlen(added_text));
+        const char* added_text = "added to indexed directory\n";
+
+        const u32 added_length = static_cast<u32>(std::strlen(added_text));
 
         auto added = astia::fs::open("/tmp/ext4/other/big/added.txt",
                                      ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY);
 
         if (!check_handle(added, "create /other/big/added.txt") ||
-            !check(added.get() != nullptr &&
-                       added->write(added_text, added_length) ==
-                           static_cast<long>(added_length),
+            !check(added.get() != nullptr && added->write(added_text, added_length) ==
+                                                 static_cast<long>(added_length),
                    "write /other/big/added.txt"))
             return 1;
 
         added = {};
 
-        const char* second_text   = "second indexed insertion\n";
-        const u32   second_length = static_cast<u32>(std::strlen(second_text));
+        const char* second_text = "second indexed insertion\n";
+
+        const u32 second_length = static_cast<u32>(std::strlen(second_text));
 
         auto second = astia::fs::open("/tmp/ext4/other/big/added2.txt",
                                       ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY);
 
         if (!check_handle(second, "create /other/big/added2.txt") ||
-            !check(second.get() != nullptr &&
-                       second->write(second_text, second_length) ==
-                           static_cast<long>(second_length),
+            !check(second.get() != nullptr && second->write(second_text, second_length) ==
+                                                  static_cast<long>(second_length),
                    "write /other/big/added2.txt"))
             return 1;
 
@@ -1166,13 +1122,11 @@ int main(int argc, char** argv) {
             std::snprintf(text, sizeof text, "indexed payload %03u\n",
                           static_cast<unsigned>(i));
 
-            auto created =
-                astia::fs::open(path, ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY);
+            auto created = astia::fs::open(path, ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY);
 
             if (!check_handle(created, "create indexed payload file") ||
                 !check(created.get() != nullptr &&
-                           created->write(text,
-                                          static_cast<u32>(std::strlen(text))) ==
+                           created->write(text, static_cast<u32>(std::strlen(text))) ==
                                static_cast<long>(std::strlen(text)),
                        "write indexed payload file"))
                 return 1;
@@ -1195,13 +1149,13 @@ int main(int argc, char** argv) {
                            created->read(read_text, sizeof read_text) ==
                                static_cast<long>(std::strlen(text)),
                        "read indexed payload file") ||
-                !check(std::strcmp(read_text, text) == 0,
-                       "indexed payload file content"))
+                !check(std::strcmp(read_text, text) == 0, "indexed payload file content"))
                 return 1;
         }
 
-        const char* sample_path  = std::getenv("EXT4_INDEXED_SAMPLES");
-        u32         sample_count = 0;
+        const char* sample_path = std::getenv("EXT4_INDEXED_SAMPLES");
+
+        u32 sample_count = 0;
 
         if (sample_path != nullptr && sample_path[0] != '\0') {
             std::FILE* samples = std::fopen(sample_path, "r");
@@ -1218,23 +1172,21 @@ int main(int argc, char** argv) {
             while (std::fgets(sample, sizeof sample, samples) != nullptr) {
                 usz end = std::strlen(sample);
 
-                while (end > 0 &&
-                       (sample[end - 1] == '\n' || sample[end - 1] == '\r'))
+                while (end > 0 && (sample[end - 1] == '\n' || sample[end - 1] == '\r')) {
                     sample[--end] = '\0';
+                }
 
                 if (end == 0)
                     continue;
 
                 char path[512];
 
-                std::snprintf(path, sizeof path, "/tmp/ext4/other/big/%s",
-                              sample);
+                std::snprintf(path, sizeof path, "/tmp/ext4/other/big/%s", sample);
 
                 auto found = astia::fs::open(path, ASTIA_AIO_O_RDONLY);
 
                 if (!check_handle(found, "open indexed leaf sample") ||
-                    !check(astia::fs::node_type(path) ==
-                               astia::fs::directory_reg,
+                    !check(astia::fs::node_type(path) == astia::fs::directory_reg,
                            "indexed leaf sample type")) {
                     std::fclose(samples);
 
@@ -1255,14 +1207,13 @@ int main(int argc, char** argv) {
             std::printf("INDEXED_HITS %llu\n",
                         static_cast<unsigned long long>(indexed_hits));
 
-            if (!check(indexed_hits > 0,
-                       "indexed samples used the HTree lookup"))
+            if (!check(indexed_hits > 0, "indexed samples used the HTree lookup"))
                 return 1;
 #endif
         }
 
-        auto missing = astia::fs::open("/tmp/ext4/other/big/does-not-exist",
-                                       ASTIA_AIO_O_RDONLY);
+        auto missing =
+            astia::fs::open("/tmp/ext4/other/big/does-not-exist", ASTIA_AIO_O_RDONLY);
 
         if (!check(missing.get() == nullptr,
                    "missing name absent from indexed directory"))
@@ -1270,8 +1221,8 @@ int main(int argc, char** argv) {
 
         missing = {};
 
-        auto verify_added = astia::fs::open("/tmp/ext4/other/big/added.txt",
-                                            ASTIA_AIO_O_RDONLY);
+        auto verify_added =
+            astia::fs::open("/tmp/ext4/other/big/added.txt", ASTIA_AIO_O_RDONLY);
 
         char added_read[64]{};
 
@@ -1286,8 +1237,7 @@ int main(int argc, char** argv) {
 
         verify_added = {};
 
-        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
-                   "unmount indexed ext4") ||
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0, "unmount indexed ext4") ||
             !check(fake_device.store(output), "store indexed image"))
             return 1;
 
@@ -1297,10 +1247,9 @@ int main(int argc, char** argv) {
     }
 
     if (std::strcmp(mode, "indexed-unlink") == 0) {
-        const char* victims[] = {"/tmp/ext4/other/big/new-000.txt",
-                                 "/tmp/ext4/other/big/new-050.txt",
-                                 "/tmp/ext4/other/big/new-199.txt",
-                                 "/tmp/ext4/other/big/added.txt"};
+        const char* victims[] = {
+            "/tmp/ext4/other/big/new-000.txt", "/tmp/ext4/other/big/new-050.txt",
+            "/tmp/ext4/other/big/new-199.txt", "/tmp/ext4/other/big/added.txt"};
 
         for (const char* victim : victims) {
             if (!check(astia::fs::remove_path(victim, false) == 0,
@@ -1309,15 +1258,13 @@ int main(int argc, char** argv) {
 
             auto gone = astia::fs::open(victim, ASTIA_AIO_O_RDONLY);
 
-            if (!check(gone.get() == nullptr,
-                       "unlinked indexed name absent"))
+            if (!check(gone.get() == nullptr, "unlinked indexed name absent"))
                 return 1;
         }
 
-        const char* survivors[] = {"/tmp/ext4/other/big/new-001.txt",
-                                   "/tmp/ext4/other/big/new-100.txt",
-                                   "/tmp/ext4/other/big/new-198.txt",
-                                   "/tmp/ext4/other/big/known.txt"};
+        const char* survivors[] = {
+            "/tmp/ext4/other/big/new-001.txt", "/tmp/ext4/other/big/new-100.txt",
+            "/tmp/ext4/other/big/new-198.txt", "/tmp/ext4/other/big/known.txt"};
 
         for (const char* survivor : survivors) {
             auto found = astia::fs::open(survivor, ASTIA_AIO_O_RDONLY);
@@ -1353,12 +1300,11 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    auto hello = astia::fs::open("/tmp/ext4/hello",
-                                 ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+    auto hello = astia::fs::open("/tmp/ext4/hello", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
 
     if (!check_handle(hello, "create hello") ||
-        !check(hello.get() != nullptr && hello->write(payload, payload_size) ==
-                            static_cast<long>(payload_size),
+        !check(hello.get() != nullptr &&
+                   hello->write(payload, payload_size) == static_cast<long>(payload_size),
                "write hello payload"))
         return 1;
 
@@ -1369,12 +1315,10 @@ int main(int argc, char** argv) {
     auto reopened = astia::fs::open("/tmp/ext4/hello", ASTIA_AIO_O_RDONLY);
 
     if (!check_handle(reopened, "reopen hello") ||
-        !check(reopened.get() != nullptr &&
-                   reopened->read(readback, payload_size) ==
-                       static_cast<long>(payload_size),
+        !check(reopened.get() != nullptr && reopened->read(readback, payload_size) ==
+                                                static_cast<long>(payload_size),
                "read hello payload") ||
-        !check(verify_payload_prefix(readback, payload_size),
-               "hello payload matches") ||
+        !check(verify_payload_prefix(readback, payload_size), "hello payload matches") ||
         !check(astia::fs::node_inode("/tmp/ext4/hello") == hello_inode,
                "hello inode is stable"))
         return 1;
@@ -1386,14 +1330,12 @@ int main(int argc, char** argv) {
 
     if (!check_handle(grow, "open hello for growth") ||
         !check_handle(stale, "open hello second handle") ||
-        !check(grow->truncate(200000) == 0,
-               "grow hello through first handle"))
+        !check(grow->truncate(200000) == 0, "grow hello through first handle"))
         return 1;
 
     const u8 marker = 0x5A;
 
-    if (!check(stale->write(&marker, 1, 150000) == 1,
-               "write through second handle") ||
+    if (!check(stale->write(&marker, 1, 150000) == 1, "write through second handle") ||
         !check(grow->size() == 200000, "first handle sees grown size") ||
         !check(stale->size() == 200000, "second handle keeps grown size"))
         return 1;
@@ -1414,29 +1356,27 @@ int main(int argc, char** argv) {
                "mkdir sub"))
         return 1;
 
-    auto data = astia::fs::open("/tmp/ext4/sub/data",
-                                ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY);
+    auto data =
+        astia::fs::open("/tmp/ext4/sub/data", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY);
 
     const char* chunk = "journaled ext4 payload\n";
-    const u32   chunk_length = static_cast<u32>(std::strlen(chunk));
+
+    const u32 chunk_length = static_cast<u32>(std::strlen(chunk));
 
     if (!check_handle(data, "create sub/data"))
         return 1;
 
     for (u32 i = 0; i < 8; ++i) {
-        if (!check(data->write(chunk, chunk_length) ==
-                       static_cast<long>(chunk_length),
+        if (!check(data->write(chunk, chunk_length) == static_cast<long>(chunk_length),
                    "write sub/data chunk"))
             return 1;
     }
 
     data = {};
 
-    if (!check(astia::fs::rename_path("/tmp/ext4/sub/data",
-                                      "/tmp/ext4/sub/moved") == 0,
+    if (!check(astia::fs::rename_path("/tmp/ext4/sub/data", "/tmp/ext4/sub/moved") == 0,
                "rename data to moved") ||
-        !check(astia::fs::link_path("/tmp/ext4/sub/moved",
-                                    "/tmp/ext4/sub/moved2") == 0,
+        !check(astia::fs::link_path("/tmp/ext4/sub/moved", "/tmp/ext4/sub/moved2") == 0,
                "hard link moved to moved2") ||
         !check(astia::fs::make_symlink("moved", "/tmp/ext4/sub/link") == 0,
                "create symlink"))
@@ -1444,18 +1384,15 @@ int main(int argc, char** argv) {
 
     char target[32]{};
 
-    if (!check(astia::fs::read_symlink("/tmp/ext4/sub/link", target,
-                                       sizeof target) == 5,
+    if (!check(astia::fs::read_symlink("/tmp/ext4/sub/link", target, sizeof target) == 5,
                "read symlink length") ||
         !check(std::strcmp(target, "moved") == 0, "read symlink target") ||
-        !check(astia::fs::chmod_path(
-                   "/tmp/ext4/sub/moved",
-                   astia::fs::file_permissions(0640)) == 0,
+        !check(astia::fs::chmod_path("/tmp/ext4/sub/moved",
+                                     astia::fs::file_permissions(0640)) == 0,
                "chmod moved"))
         return 1;
 
-    if (!check(astia::fs::node_mode("/tmp/ext4/sub/moved").permissions().raw() ==
-                   0640,
+    if (!check(astia::fs::node_mode("/tmp/ext4/sub/moved").permissions().raw() == 0640,
                "moved mode is 0640"))
         return 1;
 
@@ -1478,8 +1415,7 @@ int main(int argc, char** argv) {
         return 1;
 
     if (!check(truncating->read(readback, 1500) == 1500, "read truncated hello") ||
-        !check(verify_payload_prefix(readback, 1500),
-               "truncated hello matches prefix"))
+        !check(verify_payload_prefix(readback, 1500), "truncated hello matches prefix"))
         return 1;
 
     truncating = {};
@@ -1488,12 +1424,9 @@ int main(int argc, char** argv) {
                "unlink moved2") ||
         !check(astia::fs::remove_path("/tmp/ext4/sub/moved", false) == 0,
                "unlink moved") ||
-        !check(astia::fs::remove_path("/tmp/ext4/sub/link", false) == 0,
-               "unlink link") ||
-        !check(astia::fs::remove_path("/tmp/ext4/sub", true) == 0,
-               "rmdir sub") ||
-        !check(astia::fs::remove_path("/tmp/ext4/hello", false) == 0,
-               "unlink hello"))
+        !check(astia::fs::remove_path("/tmp/ext4/sub/link", false) == 0, "unlink link") ||
+        !check(astia::fs::remove_path("/tmp/ext4/sub", true) == 0, "rmdir sub") ||
+        !check(astia::fs::remove_path("/tmp/ext4/hello", false) == 0, "unlink hello"))
         return 1;
 
     char root_names[20][61]{};
@@ -1505,8 +1438,7 @@ int main(int argc, char** argv) {
         root_names[i][3] = 't';
 
         for (u32 j = 4; j < 58; ++j) {
-            root_names[i][j] =
-                static_cast<char>('a' + (i * 7 + j) % 26);
+            root_names[i][j] = static_cast<char>('a' + (i * 7 + j) % 26);
         }
 
         root_names[i][58] = static_cast<char>('0' + (i / 10) % 10);
@@ -1533,11 +1465,12 @@ int main(int argc, char** argv) {
     u32  root_entries = 0;
 
     for (u64 index = 0; index < 256; ++index) {
-        char                entry_name[256]{};
+        char entry_name[256]{};
+
         astia::fs::file_type entry_type{};
-        const long          rc = astia::fs::read_directory(
-            "/tmp/ext4", index, entry_name, sizeof entry_name, &entry_type,
-            nullptr);
+
+        const long rc = astia::fs::read_directory(
+            "/tmp/ext4", index, entry_name, sizeof entry_name, &entry_type, nullptr);
 
         if (rc == 0)
             break;
@@ -1566,8 +1499,7 @@ int main(int argc, char** argv) {
 
         std::snprintf(path, sizeof path, "/tmp/ext4/%s", root_names[i]);
 
-        if (!check(astia::fs::remove_path(path, false) == 0,
-                   "unlink root entry"))
+        if (!check(astia::fs::remove_path(path, false) == 0, "unlink root entry"))
             return 1;
     }
 
@@ -1577,8 +1509,8 @@ int main(int argc, char** argv) {
         victim_data[i] = pattern_byte(i);
     }
 
-    auto victim = astia::fs::open("/tmp/ext4/victim",
-                                  ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+    auto victim =
+        astia::fs::open("/tmp/ext4/victim", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
 
     if (!check_handle(victim, "create victim") ||
         !check(victim->write(victim_data, sizeof victim_data) ==
@@ -1588,8 +1520,7 @@ int main(int argc, char** argv) {
 
     if (!check(astia::fs::remove_path("/tmp/ext4/victim", false) == 0,
                "unlink open victim") ||
-        !check(astia::fs::node_type("/tmp/ext4/victim") ==
-                   astia::fs::directory_unknown,
+        !check(astia::fs::node_type("/tmp/ext4/victim") == astia::fs::directory_unknown,
                "victim name is gone"))
         return 1;
 
@@ -1612,8 +1543,7 @@ int main(int argc, char** argv) {
         auto root_handle = astia::fs::open_directory("/tmp/ext4");
 
         if (!check_handle(root_handle, "open root for link count") ||
-            !check(root_handle->parent() &&
-                       root_handle->parent()->nlink() != 0,
+            !check(root_handle->parent() && root_handle->parent()->nlink() != 0,
                    "root link count readable"))
             return 1;
 
@@ -1633,21 +1563,17 @@ int main(int argc, char** argv) {
         auto root_handle = astia::fs::open_directory("/tmp/ext4");
 
         if (!check_handle(root_handle, "reopen root after mkdir") ||
-            !check(root_handle->parent() &&
-                       root_handle->parent()->nlink() != 0,
+            !check(root_handle->parent() && root_handle->parent()->nlink() != 0,
                    "root link count readable after mkdir"))
             return 1;
 
         root_links_mkdir = root_handle->parent()->nlink();
     }
 
-    if (!check(root_links_mkdir == root_links_before + 1,
-               "mkdir adds one root link") ||
-        !check(astia::fs::rename_path("/tmp/ext4/ren1",
-                                      "/tmp/ext4/ren2") == 0,
+    if (!check(root_links_mkdir == root_links_before + 1, "mkdir adds one root link") ||
+        !check(astia::fs::rename_path("/tmp/ext4/ren1", "/tmp/ext4/ren2") == 0,
                "rename ren1 to ren2") ||
-        !check(astia::fs::rename_path("/tmp/ext4/ren2",
-                                      "/tmp/ext4/ren3") == 0,
+        !check(astia::fs::rename_path("/tmp/ext4/ren2", "/tmp/ext4/ren3") == 0,
                "rename ren2 to ren3"))
         return 1;
 
@@ -1657,8 +1583,7 @@ int main(int argc, char** argv) {
         auto root_handle = astia::fs::open_directory("/tmp/ext4");
 
         if (!check_handle(root_handle, "reopen root for link count") ||
-            !check(root_handle->parent() &&
-                       root_handle->parent()->nlink() != 0,
+            !check(root_handle->parent() && root_handle->parent()->nlink() != 0,
                    "root link count readable after rename"))
             return 1;
 
@@ -1667,11 +1592,9 @@ int main(int argc, char** argv) {
 
     if (!check(root_links_after == root_links_mkdir,
                "same-parent rename keeps root link count") ||
-        !check(astia::fs::node_type("/tmp/ext4/ren3") ==
-                   astia::fs::directory_dir,
+        !check(astia::fs::node_type("/tmp/ext4/ren3") == astia::fs::directory_dir,
                "ren3 is a directory") ||
-        !check(astia::fs::remove_path("/tmp/ext4/ren3", true) == 0,
-               "rmdir ren3"))
+        !check(astia::fs::remove_path("/tmp/ext4/ren3", true) == 0, "rmdir ren3"))
         return 1;
 
     if (!check(astia::fs::make_directory(
@@ -1685,13 +1608,13 @@ int main(int argc, char** argv) {
                                      ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY);
 
     const char* persisted_text = "persisted through ext4 module\n";
-    const u32   persisted_length =
-        static_cast<u32>(std::strlen(persisted_text));
+
+    const u32 persisted_length = static_cast<u32>(std::strlen(persisted_text));
 
     if (!check_handle(persisted, "create persisted.txt") ||
         !check(persisted.get() != nullptr &&
                    persisted->write(persisted_text, persisted_length) ==
-                                static_cast<long>(persisted_length),
+                       static_cast<long>(persisted_length),
                "write persisted.txt"))
         return 1;
 
@@ -1702,18 +1625,16 @@ int main(int argc, char** argv) {
                "remount ext4"))
         return 1;
 
-    auto verify = astia::fs::open("/tmp/ext4/result/persisted.txt",
-                                  ASTIA_AIO_O_RDONLY);
+    auto verify = astia::fs::open("/tmp/ext4/result/persisted.txt", ASTIA_AIO_O_RDONLY);
 
     char persisted_read[64]{};
 
     if (!check_handle(verify, "reopen persisted.txt") ||
         !check(verify.get() != nullptr &&
                    verify->read(persisted_read, sizeof persisted_read) ==
-                             static_cast<long>(persisted_length),
+                       static_cast<long>(persisted_length),
                "read persisted.txt") ||
-        !check(std::strcmp(persisted_read, persisted_text) == 0,
-               "persisted.txt content"))
+        !check(std::strcmp(persisted_read, persisted_text) == 0, "persisted.txt content"))
         return 1;
 
     verify = {};
@@ -1734,8 +1655,7 @@ int main(int argc, char** argv) {
     times.ctime_sec  = 1700000003;
     times.ctime_nsec = 500000000;
 
-    if (!check(astia::fs::touch_path("/tmp/ext4/times", times, true) == 0,
-               "touch times"))
+    if (!check(astia::fs::touch_path("/tmp/ext4/times", times, true) == 0, "touch times"))
         return 1;
 
     const astia::fs::file_timestamps recorded =
@@ -1753,14 +1673,12 @@ int main(int argc, char** argv) {
     auto times_handle = astia::fs::open("/tmp/ext4/times", ASTIA_AIO_O_RDONLY);
 
     if (!check_handle(times_handle, "open times") ||
-        !check(times_handle.get() != nullptr &&
-                   times_handle->parent().get() != nullptr,
+        !check(times_handle.get() != nullptr && times_handle->parent().get() != nullptr,
                "times handle has parent"))
         return 1;
 
     const astia::fs::file_timestamps via_handle = times_handle->timestamps();
-    const astia::fs::file_timestamps via_parent =
-        times_handle->parent()->timestamps();
+    const astia::fs::file_timestamps via_parent = times_handle->parent()->timestamps();
 
     if (!check(via_handle.atime_sec == times.atime_sec &&
                    via_handle.atime_nsec == times.atime_nsec &&
@@ -1859,4 +1777,3 @@ namespace astia::module {
         return true;
     }
 } // namespace astia::module
-
