@@ -1192,6 +1192,7 @@ int vsnprintf(char* str, size_t size, const char* fmt, va_list ap) {
             size_t i;
             int    negative;
             int    upper;
+            int    pad_after_prefix;
 
             if (len_mod == 8)
                 value = (double) va_arg(ap, long double);
@@ -1204,11 +1205,13 @@ int vsnprintf(char* str, size_t size, const char* fmt, va_list ap) {
             if (negative)
                 value = -value;
 
-            body_len   = float_body(body_buf, value, spec, prec, prec_set, alt);
-            prefix_len = (negative || sign != 0) ? 1 : 0;
-            body_pad   = ((size_t) width > prefix_len + body_len)
-                             ? (size_t) width - prefix_len - body_len
-                             : 0;
+            body_len         = float_body(body_buf, value, spec, prec, prec_set, alt);
+            prefix_len       = (negative || sign != 0) ? 1 : 0;
+            body_pad         = ((size_t) width > prefix_len + body_len)
+                                   ? (size_t) width - prefix_len - body_len
+                                   : 0;
+            pad_after_prefix = !left && zero && body_len > 2 && body_buf[0] == '0' &&
+                               (body_buf[1] == 'x' || body_buf[1] == 'X');
 
             if (!left && !zero)
                 sink_pad(&s, ' ', body_pad);
@@ -1218,11 +1221,14 @@ int vsnprintf(char* str, size_t size, const char* fmt, va_list ap) {
             else if (sign != 0)
                 sink_putc(&s, (char) sign);
 
-            if (!left && zero)
+            if (!left && zero && !pad_after_prefix)
                 sink_pad(&s, '0', body_pad);
 
             for (i = 0; i < body_len; i++) {
                 char c = body_buf[i];
+
+                if (pad_after_prefix && i == 2)
+                    sink_pad(&s, '0', body_pad);
 
                 if (upper && c >= 'a' && c <= 'z')
                     c = (char) (c - 'a' + 'A');
