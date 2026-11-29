@@ -65,7 +65,19 @@ export const DOCS_SOURCE = new InjectionToken<DocsSource>('DOCS_SOURCE', {
 const SAFE_PROTOCOLS = /^(?:https?:|mailto:|tel:)/i;
 const IMAGE_PROTOCOLS = /^https?:/i;
 const ABSOLUTE_PROTOCOL = /^[a-z][a-z0-9+.-]*:/i;
-const FILE_LIKE = new Set(['LICENSE', 'Makefile', 'CMakeLists.txt', 'Dockerfile']);
+export const FILE_LIKE_NAMES: ReadonlySet<string> = new Set([
+  'AUTHORS',
+  'CHANGELOG',
+  'CONTRIBUTORS',
+  'COPYING',
+  'LICENSE',
+  'NOTICE',
+  'README',
+  'VERSION',
+  'Makefile',
+  'CMakeLists.txt',
+  'Dockerfile',
+]);
 
 const encodeSegments = (value: string): string =>
   value
@@ -105,7 +117,7 @@ const resolveRelative = (base: string, target: string): string | null => {
 
 const looksLikeDirectory = (target: string, decoded: string): boolean => {
   const name = decoded.split('/').filter(Boolean).at(-1) ?? '';
-  return target.endsWith('/') || (!name.includes('.') && !FILE_LIKE.has(name));
+  return target.endsWith('/') || (!name.includes('.') && !FILE_LIKE_NAMES.has(name));
 };
 
 const languageFor = (path: string): string => {

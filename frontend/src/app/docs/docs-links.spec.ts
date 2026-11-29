@@ -37,14 +37,14 @@ describe('Runtime documentation links', () => {
     }).compileComponents();
   });
 
-  async function render(): Promise<{
+  async function render(markdown = Markdown): Promise<{
     fixture: ReturnType<typeof TestBed.createComponent<DocsBrowser>>;
     element: HTMLElement;
   }> {
     const fixture = TestBed.createComponent(DocsBrowser);
     fixture.componentRef.setInput('pages', [PAGE]);
     fixture.componentRef.setInput('selectedSlug', PAGE.slug);
-    fixture.componentRef.setInput('renderedContent', RENDERER.render(Markdown, PAGE.sourcePath));
+    fixture.componentRef.setInput('renderedContent', RENDERER.render(markdown, PAGE.sourcePath));
     fixture.componentRef.setInput('status', 'ready');
     fixture.componentRef.setInput('sourceUrl', SOURCE.sourceUrl(PAGE));
     fixture.detectChanges();
@@ -144,6 +144,30 @@ describe('Runtime documentation links', () => {
     } finally {
       history.replaceState(null, '', `${location.pathname}${location.search}`);
     }
+  });
+
+  it('opens extensionless repository files with a blob URL', async () => {
+    const { element } = await render(
+      [
+        '[notice](docs/NOTICE)',
+        '',
+        '[license](LICENSE)',
+        '',
+        '[guide](docs/ctest.md)',
+        '',
+        '[boot](docs/aarch64-virt-boot.md)',
+      ].join('\n'),
+    );
+    const hrefs = [...element.querySelectorAll<HTMLAnchorElement>('.doc-markdown a')].map(
+      (link) => link.getAttribute('href'),
+    );
+
+    expect(hrefs).toEqual([
+      'https://github.com/arlirad/astia/blob/main/docs/NOTICE',
+      'https://github.com/arlirad/astia/blob/main/LICENSE',
+      'https://github.com/arlirad/astia/blob/main/docs/ctest.md',
+      'https://github.com/arlirad/astia/blob/main/docs/aarch64-virt-boot.md',
+    ]);
   });
 
   it('keeps the manifest free of Markdown body snapshots', () => {
