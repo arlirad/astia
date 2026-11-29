@@ -24,7 +24,10 @@
  *
  * Floating output is implemented locally for the decimal and hexadecimal
  * forms (%f/%e/%g/%a and their uppercase variants), including finite
- * values, infinities, NaNs, signs, width and precision.
+ * values, infinities, NaNs, signs, width and precision.  The L modifier is
+ * parsed and consumes a long double at its proper width, then narrows it to
+ * double for formatting: this engine is a double formatter, so precision
+ * beyond double is not rendered, but the varargs cursor stays synchronized.
  */
 
 struct sink {
@@ -785,7 +788,7 @@ int vsnprintf(char* str, size_t size, const char* fmt, va_list ap) {
         int                alt      = 0;
         int                sign     = 0; /* '+', ' ', or none */
         int                width    = 0;
-        int                len_mod  = 0; /* 0, h=1, hh=2, l=3, ll=4, z=5 */
+        int                len_mod  = 0; /* 0, h=1, hh=2, l=3, ll=4, z=5, j=6, t=7, L=8 */
         unsigned long long mag      = 0;
         unsigned           base     = 10;
         char               spec;
@@ -906,6 +909,21 @@ int vsnprintf(char* str, size_t size, const char* fmt, va_list ap) {
 
             len_mod = 5;
         }
+        else if (*p == 'j') {
+            p++;
+
+            len_mod = 6;
+        }
+        else if (*p == 't') {
+            p++;
+
+            len_mod = 7;
+        }
+        else if (*p == 'L') {
+            p++;
+
+            len_mod = 8;
+        }
 
         spec = *p;
         if (spec == '\0') {
@@ -939,6 +957,14 @@ int vsnprintf(char* str, size_t size, const char* fmt, va_list ap) {
                     break;
                 case 5:
                     v = va_arg(ap, long);
+
+                    break;
+                case 6:
+                    v = va_arg(ap, intmax_t);
+
+                    break;
+                case 7:
+                    v = va_arg(ap, ptrdiff_t);
 
                     break;
                 default:
@@ -981,6 +1007,14 @@ int vsnprintf(char* str, size_t size, const char* fmt, va_list ap) {
 
                     break;
                 case 5:
+                    v = va_arg(ap, size_t);
+
+                    break;
+                case 6:
+                    v = va_arg(ap, uintmax_t);
+
+                    break;
+                case 7:
                     v = va_arg(ap, size_t);
 
                     break;
@@ -1082,6 +1116,14 @@ int vsnprintf(char* str, size_t size, const char* fmt, va_list ap) {
                 *va_arg(ap, ptrdiff_t*) = (ptrdiff_t) s.len;
 
                 break;
+            case 6:
+                *va_arg(ap, intmax_t*) = (intmax_t) s.len;
+
+                break;
+            case 7:
+                *va_arg(ap, ptrdiff_t*) = (ptrdiff_t) s.len;
+
+                break;
             default:
                 *va_arg(ap, int*) = (int) s.len;
 
@@ -1143,13 +1185,21 @@ int vsnprintf(char* str, size_t size, const char* fmt, va_list ap) {
         else if (spec == 'a' || spec == 'A' || spec == 'e' || spec == 'E' ||
                  spec == 'f' || spec == 'F' || spec == 'g' || spec == 'G') {
             char   body_buf[FLOAT_BODY_SIZE];
-            double value = va_arg(ap, double);
+            double value;
             size_t body_len;
             size_t prefix_len;
             size_t body_pad;
             size_t i;
-            int    negative = float_negative(value);
-            int    upper    = spec == 'A' || spec == 'E' || spec == 'F' || spec == 'G';
+            int    negative;
+            int    upper;
+
+            if (len_mod == 8)
+                value = (double) va_arg(ap, long double);
+            else
+                value = va_arg(ap, double);
+
+            negative = float_negative(value);
+            upper    = spec == 'A' || spec == 'E' || spec == 'F' || spec == 'G';
 
             if (negative)
                 value = -value;
