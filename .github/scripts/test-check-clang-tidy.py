@@ -83,34 +83,120 @@ if os.environ.get("SKIP_OUTPUT") == "1":
     return path
 
 
-def check(repo, build, base, head, tidy, flags=None, cwd=None, extra=None):
+def check(
+    repo,
+    build,
+    base,
+    head,
+    tidy,
+    flags=None,
+    cwd=None,
+    extra=None,
+    timeout=10,
+    timeout_retry=None,
+):
     env = os.environ.copy()
     env["TIDY_RECORD"] = str(repo / "record")
     env.update(flags or {})
-    return run(
-        [
-            sys.executable,
-            str(SCRIPTS / "check-clang-tidy.py"),
-            *(extra or []),
-            "--root",
-            str(repo),
-            "--build",
-            str(build),
-            "--base",
-            base,
-            "--head",
-            head,
-            "--clang-tidy",
-            str(tidy),
-            "--jobs",
-            "2",
-            "--timeout",
-            "10",
-        ],
-        cwd or repo,
-        env=env,
-        check=False,
+    command = [
+        sys.executable,
+        str(SCRIPTS / "check-clang-tidy.py"),
+        *(extra or []),
+        "--root",
+        str(repo),
+        "--build",
+        str(build),
+        "--base",
+        base,
+        "--head",
+        head,
+        "--clang-tidy",
+        str(tidy),
+        "--jobs",
+        "2",
+        "--timeout",
+        str(timeout),
+    ]
+    if timeout_retry is not None:
+        command += ["--timeout-retry", str(timeout_retry)]
+    return run(command, cwd or repo, env=env, check=False)
+
+
+def fake_timeout_tidy(repo):
+    path = repo / "fake-timeout-tidy"
+    path.write_text(
+        """#!/bin/sh
+set -eu
+count=0
+if [ -f "$TIMEOUT_COUNTER" ]; then
+    count=$(cat "$TIMEOUT_COUNTER")
+fi
+count=$((count + 1))
+printf '%s\\n' "$count" > "$TIMEOUT_COUNTER"
+if [ "$count" -le "$TIMEOUT_FAILURES" ]; then
+    exec sleep "$TIMEOUT_SLEEP"
+fi
+exit 0
+""",
+        encoding="utf-8",
     )
+    path.chmod(0o755)
+    return path
+
+
+def timeout_fixture():
+    repo = repo_fixture()
+    source = repo / "kernel/src/main.cpp"
+    source.write_text("int x;\n", encoding="utf-8")
+    base = commit(repo, "base")
+    source.write_text("int x;\nint y;\n", encoding="utf-8")
+    head = commit(repo, "change")
+    return repo, base, head, database(repo, ["kernel/src/main.cpp"])
+
+
+def timeout_flags(repo, failures):
+    return {
+        "TIMEOUT_COUNTER": str(repo / "timeout-count"),
+        "TIMEOUT_FAILURES": str(failures),
+        "TIMEOUT_SLEEP": "30",
+    }
+
+
+def test_timeout_is_retried_serially():
+    repo, base, head, build = timeout_fixture()
+    result = check(
+        repo,
+        build,
+        base,
+        head,
+        fake_timeout_tidy(repo),
+        timeout_flags(repo, 1),
+        timeout=1,
+        timeout_retry=2,
+    )
+    assert result.returncode == 0, result.stdout
+    assert "timed out for" in result.stdout, result.stdout
+    assert "retrying" in result.stdout and "serially" in result.stdout, result.stdout
+    assert (repo / "timeout-count").read_text().strip() == "2", result.stdout
+
+
+def test_double_timeout_reports_timeout_not_invocation_failure():
+    repo, base, head, build = timeout_fixture()
+    result = check(
+        repo,
+        build,
+        base,
+        head,
+        fake_timeout_tidy(repo),
+        timeout_flags(repo, 2),
+        timeout=1,
+        timeout_retry=2,
+    )
+    assert result.returncode == 1, result.stdout
+    assert "timeout, not a diagnostic" in result.stdout, result.stdout
+    assert "1 seconds" in result.stdout and "2 seconds" in result.stdout, result.stdout
+    assert "invocation failed" not in result.stdout, result.stdout
+    assert (repo / "timeout-count").read_text().strip() == "2", result.stdout
 
 
 def test_special_paths_and_hunk_content():
@@ -489,6 +575,8 @@ def test_split_line_filter_under_argument_limit():
 
 
 def main():
+    test_timeout_is_retried_serially()
+    test_double_timeout_reports_timeout_not_invocation_failure()
     test_special_paths_and_hunk_content()
     test_mixed_header_source_fails_on_header()
     test_missing_compile_entry_fails()
