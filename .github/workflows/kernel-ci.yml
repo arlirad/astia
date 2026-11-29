@@ -29,6 +29,9 @@ jobs:
       LLVM_VERSION: "18"
       CC: clang-18
       CXX: clang++-18
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 3G
     steps:
       - name: Check out repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -63,6 +66,7 @@ jobs:
             autoconf \
             automake \
             build-essential \
+            ccache \
             gperf \
             gettext \
             help2man \
@@ -89,6 +93,14 @@ jobs:
           clang++-${LLVM_VERSION} --version
           /usr/lib/llvm-${LLVM_VERSION}/bin/llvm-objcopy --version
 
+      - name: Restore compiler cache
+        uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: ${{ runner.os }}-ccache-clang-${{ env.LLVM_VERSION }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-clang-${{ env.LLVM_VERSION }}-
+
       - name: Configure test build
         run: |
           set -o pipefail
@@ -105,6 +117,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_COMPILER=clang-${LLVM_VERSION} \
             -DCMAKE_CXX_COMPILER=clang++-${LLVM_VERSION} \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld \
             2>&1 | tee build-tests/configure.log
 
@@ -133,6 +147,10 @@ jobs:
             --output-on-failure \
             --test-timeout 120 \
             2>&1 | tee build-tests/aarch64-fdt-test.log
+
+      - name: Report compiler cache statistics
+        if: always()
+        run: ccache --show-stats
 
       - name: Upload configure, build, and test logs
         if: always()
