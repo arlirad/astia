@@ -122,6 +122,46 @@ def check_production_layout(repository: Path) -> None:
         assert "legacy_dispatch" not in path.read_text()
 
 
+def check_documented_abi(repository: Path, entries: dict[str, int]) -> None:
+    numbers = sorted(entries.values())
+    assert numbers == list(range(len(entries)))
+    highest = numbers[-1]
+    count = len(entries)
+
+    prototype = (repository / "docs" / "syscall-handler-prototype.md").read_text()
+    match = re.search(r"contiguous 0[–-](\d+)[^\d]*?(\d+) numbers", prototype)
+    assert match is not None, "prototype must state the contiguous public ID range"
+    assert int(match.group(1)) == highest, "prototype range must end at the ABI's highest ID"
+    assert int(match.group(2)) == count, "prototype range must match the ABI's entry count"
+
+    match = re.search(r"`uname` is ID (\d+)", prototype)
+    assert match is not None, "prototype must state the uname ID"
+    assert int(match.group(1)) == entries["UNAME"]
+
+    match = re.search(
+        r"resumes at (\d+) \(`([a-z_]+)`\) and ends at (\d+) \(`([a-z_]+)`\)",
+        prototype,
+    )
+    assert match is not None, "prototype must state the append-only tail"
+    first_id, first_name, last_id, last_name = match.groups()
+    assert int(first_id) == entries[first_name.upper()]
+    assert int(last_id) == entries[last_name.upper()]
+
+    match = re.search(r"\b(\d+)\s+is the next available public ID", prototype)
+    assert match is not None, "prototype must state the next available ID"
+    assert int(match.group(1)) == highest + 1
+
+    readme = (repository / "frontend" / "README.md").read_text()
+    match = re.search(
+        r"all (\d+) canonical syscall IDs \(0-(\d+), with `uname` at (\d+)\)",
+        readme,
+    )
+    assert match is not None, "frontend README must state the canonical syscall count"
+    assert int(match.group(1)) == count
+    assert int(match.group(2)) == highest
+    assert int(match.group(3)) == entries["UNAME"]
+
+
 def check_public_abi(repository: Path) -> None:
     abi_path = repository / "kernel" / "include" / "astia" / "api" / "syscalls.h"
     abi = abi_path.read_text()
@@ -138,6 +178,7 @@ def check_public_abi(repository: Path) -> None:
         "SOCKET", "SOCKETPAIR", "BIND", "CONNECT", "LISTEN", "ACCEPT", "SEND",
         "RECV", "SENDTO", "RECVFROM", "SHUTDOWN", "GETSOCKOPT", "READ", "WRITE",
     } & entries.keys()
+    check_documented_abi(repository, entries)
 
 
 def check_no_stale_syscall_82(repository: Path) -> None:

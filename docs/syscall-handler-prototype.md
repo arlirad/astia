@@ -1,9 +1,15 @@
 # Syscall handler dispatch
 
-The x86-64 entry packs only the return-side register image (`arch::syscall_return`);
-the syscall number and its six argument registers travel as ordinary C
-parameters into the architecture-independent dispatcher. The C door maps the raw
-number through `mapper<sys::syscall_id>` before dispatching. A handler derives
+The x86-64 `SYSCALL` entry takes the call number in `%rax` and up to six
+arguments, in ABI order, in `%rdi`, `%rsi`, `%rdx`, `%r10`, `%r8`, and `%r9`;
+the result returns to userspace in `%rax`. The entry packs only the return-side
+register image (`arch::syscall_return`); the syscall number and its six
+argument registers travel as ordinary C parameters into the
+architecture-independent dispatcher. The C door treats the number as an `i64`:
+negative values and values at or above `sys::syscall_table_capacity` (128, from
+`astia/resource_limits.hpp`) become `-ENOSYS`; any other value is cast to
+`sys::syscall_id` and looked up in the dispatch table. An in-range number with
+no registered descriptor is also `-ENOSYS`. A handler derives
 from the mode-last template `sys::syscall_handler<Impl, syscall_id,
 syscall_mode>`. `sync` implementations return `i64`; `async` implementations
 return `core::task<i64>`. Separate CRTP specializations enforce these contracts
@@ -43,15 +49,18 @@ struct io_setup_example
 
 Handlers take syscall arguments as direct typed parameters in ABI order; the
 generic dispatcher performs the register-to-parameter conversion from six `u64`
-registers, and the handler's parameter type decides signedness. The CRTP
+registers, and the handler's parameter type decides signedness. Handlers
+return `i64`: non-negative on success or a negated errno from
+`<astia/api/errno.h>`. Dispatch returns that `i64` to the entry, which leaves
+it in `%rax`; the result is not part of the return image. The CRTP
 handler trait centrally enforces the six-register ABI limit at compile time.
 Pointer, array, and string ABI arguments use `sys::user_ptr<T>` so handlers
 never reinterpret raw registers; handlers perform their own `validate()` and
 copy-in/copy-out with their original null and `-EFAULT` semantics. The three
 handlers that need the trap itself (`fork`, `execve`, and `sigreturn`) lead with
-`sys::syscall_trap`, which borrows the six registers and the return image; that
-parameter is not an ABI argument and consumes no register. The syscall number
-and arguments are never stored in the return image.
+`sys::syscall_trap`, which owns a copy of the six registers and borrows the
+return image; that parameter is not an ABI argument and consumes no register.
+The syscall number and arguments are never stored in the return image.
 
 Each handler declares itself: `sys::syscall_handler<Impl, id, mode>` emits a
 `constexpr` descriptor into the `astia_syscall_handlers` link section, so the
@@ -61,12 +70,15 @@ header. The kernel linker brackets the section with
 `sys::validate_registry()` (called once at boot) rejects duplicate,
 out-of-range, or null entries. The section is statically initialized, so the
 freestanding kernel still runs no dynamic initializers. Public IDs are
-contiguous 0–70: the 0–69 calls plus the system identity call `uname` at ID 70,
-and 71 is the next available append-only public ID. This is a deliberate
-breaking, repository-only ABI migration: the former identity ID 82 and the
-private socket syscall stubs at 70–81 were removed. There is no legacy 82
-alias and no dual ABI. `API_VERSION` is unchanged: it versions the AIO ring
-layout, not the syscall table. Rebuild userspace, initrds, and generated
+contiguous 0–82 — 83 numbers, one per public syscall. `uname` is ID 70; the
+append-only tail resumes at 71 (`dlmap`) and ends at 82 (`setresgid`), so 83
+is the next available public ID. The numbers are defined once in
+`sys::syscall_id` in `kernel/src/sys/syscall.hpp` and mirrored by the `SYS_*`
+constants in `kernel/include/astia/api/syscalls.h`. An earlier migration moved
+`uname` from the former identity ID 82 to 70 and removed the private socket
+syscall stubs that had occupied 70–81; 82 is now `setresgid`. There is no
+legacy alias and no dual ABI. `API_VERSION` is unchanged: it versions the AIO
+ring layout, not the syscall table. Rebuild userspace, initrds, and generated
 syscall assets against this tree; stale objects produced before the migration
 are invalid. Tests audit complete ID coverage and exercise the sync/async
 adapters, completion semantics, and unknown-ID handling.
@@ -93,10 +105,10 @@ The syscall entry remains the C ABI boundary: `syscall.S` calls
 pointer to the return image. The C door maps the number through
 `mapper<sys::syscall_id>` and preserves the registers for signal delivery; the
 return image carries only the caller's return state (return mode,
-caller-saved image, RIP/RFLAGS/RSP, callee-saved image). The production C++
-dispatcher scans the link-time descriptor section. Each descriptor
-directly invokes the implementation owned by its subsystem; subsystem
-registration tables are not part of syscall dispatch.
+caller-saved image, RIP/RFLAGS/RSP, callee-saved image), never the `i64`
+result. The production C++ dispatcher scans the link-time descriptor section.
+Each descriptor directly invokes the implementation owned by its subsystem;
+subsystem registration tables are not part of syscall dispatch.
 
 An async handler is a `core::task<i64>` contract with the same typed arguments
 as a sync handler. Dispatch runs it through the process task runner, so the
