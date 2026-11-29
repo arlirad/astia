@@ -1,4 +1,7 @@
+#include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
+#include <sys/uio.h>
 #include <sys/un.h>
 
 #include <errno.h>
@@ -6,6 +9,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <unistd.h>
+
+extern long syscall(long number, ...);
 
 static int failures;
 
@@ -69,6 +74,250 @@ static void sendto_null_destination_unconnected(void) {
     }
 }
 
+static int bind_loopback_ephemeral(int fd, struct sockaddr_in* address) {
+    struct sockaddr_in local;
+    socklen_t          length = sizeof *address;
+
+    __builtin_memset(&local, 0, sizeof local);
+
+    local.sin_family      = AF_INET;
+    local.sin_port        = 0;
+    local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+    if (bind(fd, (struct sockaddr*) &local, sizeof local) != 0)
+        return -1;
+
+    __builtin_memset(address, 0, sizeof *address);
+
+    return syscall(SYS_getsockname, fd, address, &length) == 0 ? 0 : -1;
+}
+
+static int make_udp_pair(int fds[2], struct sockaddr_in addresses[2]) {
+    fds[0] = -1;
+    fds[1] = -1;
+
+    fds[0] = socket(AF_INET, SOCK_DGRAM, 0);
+
+    if (fds[0] < 0)
+        return -1;
+
+    fds[1] = socket(AF_INET, SOCK_DGRAM, 0);
+
+    if (fds[1] < 0 || bind_loopback_ephemeral(fds[0], &addresses[0]) != 0 ||
+        bind_loopback_ephemeral(fds[1], &addresses[1]) != 0) {
+        close(fds[0]);
+        close(fds[1]);
+
+        return -1;
+    }
+
+    return 0;
+}
+
+static void recvmsg_reports_udp_source_unconnected(void) {
+    int fds[2];
+
+    struct sockaddr_in addresses[2];
+    struct sockaddr_in from;
+    struct sockaddr_in from_recvfrom;
+
+    static const char payload[] = "udp-unconnected";
+
+    char received[sizeof payload];
+
+    struct iovec  iov      = {received, sizeof received};
+    struct msghdr incoming = {0};
+
+    socklen_t from_recvfrom_length;
+
+    if (make_udp_pair(fds, addresses) != 0) {
+        CHECK(0);
+
+        return;
+    }
+
+    incoming.msg_name    = &from;
+    incoming.msg_namelen = sizeof from;
+    incoming.msg_iov     = &iov;
+    incoming.msg_iovlen  = 1;
+
+    CHECK(sendto(fds[1], payload, sizeof payload, 0, (struct sockaddr*) &addresses[0],
+                 sizeof addresses[0]) == (long) sizeof payload);
+    CHECK(recvmsg(fds[0], &incoming, 0) == (long) sizeof payload);
+    CHECK(__builtin_memcmp(received, payload, sizeof payload) == 0);
+    CHECK(incoming.msg_namelen == sizeof from);
+    CHECK(from.sin_family == AF_INET);
+    CHECK(from.sin_port == addresses[1].sin_port);
+    CHECK(from.sin_addr.s_addr == addresses[1].sin_addr.s_addr);
+
+    from_recvfrom_length = sizeof from_recvfrom;
+
+    CHECK(sendto(fds[1], payload, sizeof payload, 0, (struct sockaddr*) &addresses[0],
+                 sizeof addresses[0]) == (long) sizeof payload);
+    CHECK(recvfrom(fds[0], received, sizeof received, 0,
+                   (struct sockaddr*) &from_recvfrom,
+                   &from_recvfrom_length) == (long) sizeof payload);
+    CHECK(__builtin_memcmp(received, payload, sizeof payload) == 0);
+    CHECK(from_recvfrom_length == sizeof from_recvfrom);
+    CHECK(from_recvfrom.sin_family == AF_INET);
+    CHECK(from_recvfrom.sin_port == addresses[1].sin_port);
+    CHECK(from_recvfrom.sin_addr.s_addr == addresses[1].sin_addr.s_addr);
+
+    close(fds[0]);
+    close(fds[1]);
+}
+
+static void recvmsg_reports_udp_source_connected(void) {
+    int fds[2];
+
+    struct sockaddr_in addresses[2];
+    struct sockaddr_in from;
+
+    static const char payload[] = "udp-connected";
+
+    char received[sizeof payload];
+
+    struct iovec  iov      = {received, sizeof received};
+    struct msghdr incoming = {0};
+
+    if (make_udp_pair(fds, addresses) != 0) {
+        CHECK(0);
+
+        return;
+    }
+
+    CHECK(connect(fds[0], (struct sockaddr*) &addresses[1], sizeof addresses[1]) == 0);
+    CHECK(connect(fds[1], (struct sockaddr*) &addresses[0], sizeof addresses[0]) == 0);
+
+    incoming.msg_name    = &from;
+    incoming.msg_namelen = sizeof from;
+    incoming.msg_iov     = &iov;
+    incoming.msg_iovlen  = 1;
+
+    CHECK(send(fds[1], payload, sizeof payload, 0) == (long) sizeof payload);
+    CHECK(recvmsg(fds[0], &incoming, 0) == (long) sizeof payload);
+    CHECK(__builtin_memcmp(received, payload, sizeof payload) == 0);
+    CHECK(incoming.msg_namelen == sizeof from);
+    CHECK(from.sin_family == AF_INET);
+    CHECK(from.sin_port == addresses[1].sin_port);
+    CHECK(from.sin_addr.s_addr == addresses[1].sin_addr.s_addr);
+
+    close(fds[0]);
+    close(fds[1]);
+}
+
+static void recvmsg_truncates_udp_source_silently(void) {
+    int fds[2];
+
+    struct sockaddr_in addresses[2];
+
+    static const char payload[] = "udp-truncated-source";
+
+    char received[sizeof payload];
+
+    struct {
+        struct sockaddr_in address;
+        unsigned char      canary[16];
+    } truncated;
+
+    struct iovec  iov      = {received, sizeof received};
+    struct msghdr incoming = {0};
+
+    if (make_udp_pair(fds, addresses) != 0) {
+        CHECK(0);
+
+        return;
+    }
+
+    __builtin_memset(&truncated, 0xaa, sizeof truncated);
+
+    incoming.msg_name    = &truncated.address;
+    incoming.msg_namelen = 8;
+    incoming.msg_iov     = &iov;
+    incoming.msg_iovlen  = 1;
+
+    CHECK(sendto(fds[1], payload, sizeof payload, 0, (struct sockaddr*) &addresses[0],
+                 sizeof addresses[0]) == (long) sizeof payload);
+    CHECK(recvmsg(fds[0], &incoming, 0) == (long) sizeof payload);
+    CHECK(__builtin_memcmp(received, payload, sizeof payload) == 0);
+    CHECK(incoming.msg_namelen == sizeof(struct sockaddr_in));
+    CHECK(truncated.address.sin_family == AF_INET);
+
+    for (unsigned long i = 0; i < sizeof truncated.address.sin_zero; ++i) {
+        CHECK(truncated.address.sin_zero[i] == 0xaa);
+    }
+
+    for (unsigned long i = 0; i < sizeof truncated.canary; ++i) {
+        CHECK(truncated.canary[i] == 0xaa);
+    }
+
+    close(fds[0]);
+    close(fds[1]);
+}
+
+static void recvmsg_without_name_still_receives(void) {
+    int fds[2];
+
+    struct sockaddr_in addresses[2];
+
+    static const char payload[] = "udp-no-name";
+
+    char received[sizeof payload];
+
+    struct iovec  iov      = {received, sizeof received};
+    struct msghdr incoming = {0};
+
+    if (make_udp_pair(fds, addresses) != 0) {
+        CHECK(0);
+
+        return;
+    }
+
+    incoming.msg_iov    = &iov;
+    incoming.msg_iovlen = 1;
+
+    CHECK(sendto(fds[1], payload, sizeof payload, 0, (struct sockaddr*) &addresses[0],
+                 sizeof addresses[0]) == (long) sizeof payload);
+    CHECK(recvmsg(fds[0], &incoming, 0) == (long) sizeof payload);
+    CHECK(__builtin_memcmp(received, payload, sizeof payload) == 0);
+
+    close(fds[0]);
+    close(fds[1]);
+}
+
+static void recvmsg_unnamed_unix_peer_reports_zero(void) {
+    int fds[2] = {-1, -1};
+
+    static const char payload[] = "unix-unnamed";
+
+    char received[sizeof payload];
+
+    struct sockaddr_un from;
+    struct iovec       iov      = {received, sizeof received};
+    struct msghdr      incoming = {0};
+
+    if (socketpair(AF_UNIX, SOCK_DGRAM, 0, fds) != 0) {
+        CHECK(0);
+
+        return;
+    }
+
+    __builtin_memset(&from, 0xaa, sizeof from);
+
+    incoming.msg_name    = &from;
+    incoming.msg_namelen = sizeof from;
+    incoming.msg_iov     = &iov;
+    incoming.msg_iovlen  = 1;
+
+    CHECK(send(fds[0], payload, sizeof payload, 0) == (long) sizeof payload);
+    CHECK(recvmsg(fds[1], &incoming, 0) == (long) sizeof payload);
+    CHECK(__builtin_memcmp(received, payload, sizeof payload) == 0);
+    CHECK(incoming.msg_namelen == 0);
+
+    close(fds[0]);
+    close(fds[1]);
+}
+
 int main(void) {
     int fds[2] = {-1, -1};
     int value  = 0;
@@ -79,6 +328,11 @@ int main(void) {
 
     sendto_null_destination_connected();
     sendto_null_destination_unconnected();
+    recvmsg_reports_udp_source_unconnected();
+    recvmsg_reports_udp_source_connected();
+    recvmsg_truncates_udp_source_silently();
+    recvmsg_without_name_still_receives();
+    recvmsg_unnamed_unix_peer_reports_zero();
 
     CHECK(socketpair(AF_UNIX, SOCK_DGRAM, 0, fds) == 0);
 
@@ -157,6 +411,31 @@ int main(void) {
                                    &from_len) == (long) sizeof payload);
                     CHECK(__builtin_memcmp(received, payload, sizeof payload) == 0);
                     CHECK(from_len == (socklen_t) written + 3);
+                    CHECK(from.sun_family == AF_UNIX);
+                    CHECK(__builtin_memcmp(from.sun_path, peer_path,
+                                           (unsigned long) written + 1) == 0);
+                }
+
+                {
+                    static const char payload[] = "recvmsg-address";
+                    char              received[sizeof payload];
+
+                    struct sockaddr_un from;
+                    struct iovec       iov      = {received, sizeof received};
+                    struct msghdr      incoming = {0};
+
+                    __builtin_memset(&from, 0, sizeof from);
+
+                    incoming.msg_name    = &from;
+                    incoming.msg_namelen = sizeof from;
+                    incoming.msg_iov     = &iov;
+                    incoming.msg_iovlen  = 1;
+
+                    CHECK(send(rf[0], payload, sizeof payload, 0) ==
+                          (long) sizeof payload);
+                    CHECK(recvmsg(rf[1], &incoming, 0) == (long) sizeof payload);
+                    CHECK(__builtin_memcmp(received, payload, sizeof payload) == 0);
+                    CHECK(incoming.msg_namelen == (socklen_t) written + 3);
                     CHECK(from.sun_family == AF_UNIX);
                     CHECK(__builtin_memcmp(from.sun_path, peer_path,
                                            (unsigned long) written + 1) == 0);

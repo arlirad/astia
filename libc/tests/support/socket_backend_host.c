@@ -20,7 +20,8 @@ typedef struct {
 static long host_sockaddr(const void* address, unsigned char* raw, unsigned int* length) {
     const astia_sockaddr_shim* in = address;
 
-    if (!in || in->family != AF_UNIX || in->length < 3 || in->length > 2 + 108)
+    if (!in || (in->family != AF_UNIX && in->family != AF_INET) || in->length < 2 ||
+        in->length > 2 + sizeof in->data)
         return -EINVAL;
 
     raw[0] = (unsigned char) (in->family & 0xff);
@@ -31,6 +32,27 @@ static long host_sockaddr(const void* address, unsigned char* raw, unsigned int*
     *length = in->length;
 
     return 0;
+}
+
+static void read_host_sockaddr(const unsigned char* raw, unsigned int raw_length,
+                               void* address) {
+    astia_sockaddr_shim* out = address;
+
+    __builtin_memset(out, 0, sizeof *out);
+
+    unsigned int copied = raw_length > 2 ? raw_length - 2 : 0;
+
+    if (copied > sizeof out->data)
+        copied = sizeof out->data;
+
+    out->length = copied + (raw_length >= 2 ? 2 : raw_length);
+
+    if (raw_length >= 2) {
+        out->family = (uint32_t) raw[0] | ((uint32_t) raw[1] << 8);
+
+        if (copied)
+            __builtin_memcpy(out->data, raw + 2, copied);
+    }
 }
 
 long __astia_fio_socket(int domain, int type, int protocol) {
@@ -62,7 +84,7 @@ long __astia_fio_sendmsg(int fd, const void* buffer, unsigned long length,
     struct iovec  iov     = {(void*) buffer, length};
     struct msghdr message = {0};
 
-    unsigned char raw[2 + 108];
+    unsigned char raw[2 + 120];
     unsigned int  raw_length = 0;
 
     const void* name = __astia_socket_msghdr_name(header);
@@ -90,6 +112,16 @@ long __astia_fio_recvmsg(int fd, void* buffer, unsigned long length,
     struct iovec  iov     = {buffer, length};
     struct msghdr message = {0};
 
+    unsigned char raw[sizeof(astia_sockaddr_shim)];
+    unsigned int  raw_length = sizeof raw;
+
+    void* name = (void*) __astia_socket_msghdr_name(header);
+
+    if (name != NULL) {
+        message.msg_name    = raw;
+        message.msg_namelen = raw_length;
+    }
+
     message.msg_iov        = &iov;
     message.msg_iovlen     = 1;
     message.msg_control    = header->control;
@@ -99,6 +131,9 @@ long __astia_fio_recvmsg(int fd, void* buffer, unsigned long length,
 
     if (rc < 0)
         return -HOST_ERRNO;
+
+    if (name != NULL)
+        read_host_sockaddr(raw, message.msg_namelen, name);
 
     header->msg_flags  = (uint32_t) message.msg_flags;
     header->controllen = (uint32_t) message.msg_controllen;
@@ -124,7 +159,7 @@ long __astia_fio_getsockopt(int fd, int level, int option, void* value, uint32_t
     }
 
 long __astia_fio_bind(int fd, const void* address, uint32_t length) {
-    unsigned char raw[2 + 108];
+    unsigned char raw[2 + 120];
     unsigned int  n;
 
     (void) length;
@@ -139,7 +174,7 @@ long __astia_fio_bind(int fd, const void* address, uint32_t length) {
 }
 
 long __astia_fio_connect(int fd, const void* address, uint32_t length) {
-    unsigned char raw[2 + 108];
+    unsigned char raw[2 + 120];
     unsigned int  n;
 
     (void) length;
@@ -160,7 +195,7 @@ long __astia_fio_listen(int fd, int backlog) {
 }
 
 long __astia_fio_accept(int fd, void* address, uint32_t* length) {
-    unsigned char raw[2 + 108];
+    unsigned char raw[2 + 120];
     unsigned int  raw_length = sizeof raw;
 
     astia_sockaddr_shim* out = address;
@@ -178,16 +213,7 @@ long __astia_fio_accept(int fd, void* address, uint32_t* length) {
     if (rc < 0)
         return -HOST_ERRNO;
 
-    __builtin_memset(out, 0, sizeof *out);
-
-    out->length = raw_length;
-
-    if (raw_length >= 2) {
-        out->family = (uint32_t) raw[0] | ((uint32_t) raw[1] << 8);
-
-        if (raw_length > 2)
-            __builtin_memcpy(out->data, raw + 2, raw_length - 2);
-    }
+    read_host_sockaddr(raw, raw_length, out);
 
     *length = raw_length;
 
@@ -196,7 +222,7 @@ long __astia_fio_accept(int fd, void* address, uint32_t* length) {
 
 long __astia_fio_recvfrom(int fd, void* buffer, unsigned long length, int flags,
                           void* address, uint32_t* address_length) {
-    unsigned char raw[2 + 108];
+    unsigned char raw[2 + 120];
     unsigned int  raw_length = sizeof raw;
 
     astia_sockaddr_shim* out = address;
@@ -207,20 +233,25 @@ long __astia_fio_recvfrom(int fd, void* buffer, unsigned long length, int flags,
     if (rc < 0)
         return -HOST_ERRNO;
 
-    __builtin_memset(out, 0, sizeof *out);
-
-    out->length = raw_length;
-
-    if (raw_length >= 2) {
-        out->family = (uint32_t) raw[0] | ((uint32_t) raw[1] << 8);
-
-        if (raw_length > 2)
-            __builtin_memcpy(out->data, raw + 2, raw_length - 2);
-    }
+    read_host_sockaddr(raw, raw_length, out);
 
     return rc;
 }
 
+long __astia_fio_sendto(int fd, const void* buffer, unsigned long length, int flags,
+                        const void* address, uint32_t address_length) {
+    unsigned char raw[sizeof(astia_sockaddr_shim)];
+    unsigned int  raw_length = 0;
+
+    (void) address_length;
+
+    const long converted = host_sockaddr(address, raw, &raw_length);
+    if (converted < 0)
+        return converted;
+
+    long rc = syscall(SYS_sendto, fd, buffer, length, flags, raw, raw_length);
+
+    return rc < 0 ? -HOST_ERRNO : rc;
+}
+
 UNSUPPORTED(__astia_fio_shutdown, (int fd, int how))
-UNSUPPORTED(__astia_fio_sendto, (int fd, const void* buffer, unsigned long length,
-                                 int flags, const void* address, uint32_t address_length))
