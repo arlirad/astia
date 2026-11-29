@@ -230,6 +230,53 @@ static void check_tcsetattr_rejects_invalid_action(void) {
     }
 }
 
+static void check_tcsetattr_rejects_unsupported_speed(void) {
+    struct termios value;
+
+    int error;
+    int rc;
+
+    value          = backend_termios;
+    value.c_ispeed = (speed_t) 12345;
+    value.c_ospeed = (speed_t) 12345;
+
+    reset_mock(0);
+
+    errno = 0;
+    rc    = tcsetattr(9, TCSANOW, &value);
+    error = errno;
+
+    CHECK(rc == -1);
+    CHECK(error == EINVAL);
+    CHECK(backend_calls == 0);
+
+    value          = backend_termios;
+    value.c_ospeed = (speed_t) 12345;
+
+    reset_mock(0);
+
+    errno = 0;
+    rc    = tcsetattr(9, TCSANOW, &value);
+    error = errno;
+
+    CHECK(rc == -1);
+    CHECK(error == EINVAL);
+    CHECK(backend_calls == 0);
+
+    value          = backend_termios;
+    value.c_ispeed = (speed_t) 12345;
+
+    reset_mock(0);
+
+    errno = 0;
+    rc    = tcsetattr(9, TCSANOW, &value);
+    error = errno;
+
+    CHECK(rc == -1);
+    CHECK(error == EINVAL);
+    CHECK(backend_calls == 0);
+}
+
 static void check_tcflush_maps_selectors(void) {
     static const int selectors[] = {TCIFLUSH, TCOFLUSH, TCIOFLUSH};
 
@@ -460,6 +507,7 @@ int main(void) {
     check_tcgetattr_maps_to_tcgets();
     check_tcsetattr_maps_actions();
     check_tcsetattr_rejects_invalid_action();
+    check_tcsetattr_rejects_unsupported_speed();
     check_tcflush_maps_selectors();
     check_tcflush_rejects_invalid_selector();
     check_tcflush_rejects_negative_fd();

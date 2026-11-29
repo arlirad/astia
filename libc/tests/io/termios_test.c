@@ -17,6 +17,47 @@ static int failures;
         }                                                               \
     } while (0)
 
+static void check_speed_setters(void) {
+    static const speed_t supported_speeds[] = {
+        B0,    B50,   B75,   B110,  B134,  B150,   B200,   B300,   B600,
+        B1200, B1800, B2400, B4800, B9600, B19200, B38400, B57600, B115200,
+    };
+
+    struct termios value;
+
+    for (size_t i = 0; i < sizeof(supported_speeds) / sizeof(supported_speeds[0]); ++i) {
+        memset(&value, 0xa5, sizeof(value));
+
+        errno = 0;
+
+        CHECK(cfsetispeed(&value, supported_speeds[i]) == 0);
+        CHECK(cfgetispeed(&value) == supported_speeds[i]);
+        CHECK(cfsetospeed(&value, supported_speeds[i]) == 0);
+        CHECK(cfgetospeed(&value) == supported_speeds[i]);
+        CHECK(errno == 0);
+    }
+
+    value.c_ispeed = B9600;
+    value.c_ospeed = B9600;
+    errno          = 0;
+
+    CHECK(cfsetispeed(&value, (speed_t) 12345) == -1 && errno == EINVAL);
+    CHECK(cfgetispeed(&value) == B9600);
+
+    errno = 0;
+
+    CHECK(cfsetospeed(&value, (speed_t) 12345) == -1 && errno == EINVAL);
+    CHECK(cfgetospeed(&value) == B9600);
+
+    errno = 0;
+
+    CHECK(cfsetispeed(NULL, B9600) == -1 && errno == EINVAL);
+
+    errno = 0;
+
+    CHECK(cfsetospeed(NULL, B9600) == -1 && errno == EINVAL);
+}
+
 static int open_pty_pair(int* master, int* slave) {
     char name[64];
 
@@ -32,12 +73,14 @@ static int open_pty_pair(int* master, int* slave) {
 }
 
 int main(void) {
-    struct termios value;
+    struct termios value = {0};
 
     int master   = -1;
     int slave    = -1;
     int null_fd  = open("/dev/null", O_RDONLY);
     int have_pty = open_pty_pair(&master, &slave) == 0;
+
+    check_speed_setters();
 
     CHECK(null_fd >= 0);
 
