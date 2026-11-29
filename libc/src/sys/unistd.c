@@ -21,40 +21,44 @@
 char** environ;
 
 char* getlogin(void) {
-    static char name[256];
+    static _Thread_local char name[256];
 
-    struct passwd* account = getpwuid((uid_t) geteuid());
-    if (account == NULL) {
-        errno = ENOENT;
+    int rc = getlogin_r(name, sizeof name);
+    if (rc != 0) {
+        errno = rc;
 
         return NULL;
     }
-
-    strncpy(name, account->pw_name, sizeof name - 1);
-
-    name[sizeof name - 1] = '\0';
 
     return name;
 }
 
 int getlogin_r(char* name, unsigned long name_size) {
-    struct passwd* account;
+    enum { LOGIN_RECORD_CAPACITY = 1024 };
 
-    unsigned long length;
+    struct passwd  account;
+    struct passwd* result;
+
+    char   record[LOGIN_RECORD_CAPACITY];
+    size_t length;
+    int    rc;
 
     if (name == NULL || name_size == 0)
         return EINVAL;
 
-    account = getpwuid((uid_t) geteuid());
-    if (account == NULL)
-        return ENOENT;
+    rc = getpwuid_r((uid_t) geteuid(), &account, record, sizeof record, &result);
+    if (rc != 0)
+        return rc;
 
-    length = strlen(account->pw_name);
+    if (result == NULL)
+        return ENXIO;
+
+    length = strlen(account.pw_name);
 
     if (length + 1 > name_size)
         return ERANGE;
 
-    memcpy(name, account->pw_name, length + 1);
+    memcpy(name, account.pw_name, length + 1);
 
     return 0;
 }
