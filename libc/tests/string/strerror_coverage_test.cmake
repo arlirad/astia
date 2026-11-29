@@ -1,0 +1,45 @@
+if(NOT DEFINED ASTIA_ERRNO_HEADER OR NOT DEFINED ASTIA_STRERROR_TABLE)
+  message(FATAL_ERROR "strerror coverage test arguments are incomplete")
+endif()
+
+file(READ "${ASTIA_ERRNO_HEADER}" ASTIA_ERRNO_TEXT)
+string(REGEX MATCHALL "E[A-Z0-9_]+[ \t]*=[ \t]*[0-9]+" ASTIA_ERRNO_ENTRIES
+       "${ASTIA_ERRNO_TEXT}")
+set(ASTIA_ERRNO_NAMES)
+foreach(ASTIA_ENTRY IN LISTS ASTIA_ERRNO_ENTRIES)
+  string(REGEX REPLACE "[ \t]*=.*$" "" ASTIA_NAME "${ASTIA_ENTRY}")
+  list(APPEND ASTIA_ERRNO_NAMES "${ASTIA_NAME}")
+endforeach()
+
+file(READ "${ASTIA_STRERROR_TABLE}" ASTIA_STRERROR_TEXT)
+string(REGEX MATCHALL "X\\(E[A-Z0-9_]+," ASTIA_STRERROR_ENTRIES
+       "${ASTIA_STRERROR_TEXT}")
+set(ASTIA_STRERROR_NAMES)
+foreach(ASTIA_ENTRY IN LISTS ASTIA_STRERROR_ENTRIES)
+  string(REGEX REPLACE "^X\\(" "" ASTIA_NAME "${ASTIA_ENTRY}")
+  string(REGEX REPLACE ",$" "" ASTIA_NAME "${ASTIA_NAME}")
+  list(APPEND ASTIA_STRERROR_NAMES "${ASTIA_NAME}")
+endforeach()
+
+set(ASTIA_MISSING)
+foreach(ASTIA_NAME IN LISTS ASTIA_ERRNO_NAMES)
+  list(FIND ASTIA_STRERROR_NAMES "${ASTIA_NAME}" ASTIA_INDEX)
+  if(ASTIA_INDEX EQUAL -1)
+    list(APPEND ASTIA_MISSING "${ASTIA_NAME}")
+  endif()
+endforeach()
+
+set(ASTIA_UNEXPECTED)
+foreach(ASTIA_NAME IN LISTS ASTIA_STRERROR_NAMES)
+  list(FIND ASTIA_ERRNO_NAMES "${ASTIA_NAME}" ASTIA_INDEX)
+  if(ASTIA_INDEX EQUAL -1)
+    list(APPEND ASTIA_UNEXPECTED "${ASTIA_NAME}")
+  endif()
+endforeach()
+
+if(ASTIA_MISSING OR ASTIA_UNEXPECTED)
+  message(FATAL_ERROR
+          "strerror table does not match <errno.h>\n"
+          "missing messages: ${ASTIA_MISSING}\n"
+          "undeclared messages: ${ASTIA_UNEXPECTED}")
+endif()

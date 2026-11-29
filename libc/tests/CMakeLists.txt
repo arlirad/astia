@@ -61,6 +61,13 @@ foreach(_entry string/string string/ctype stdlib/stdlib stdlib/malloc stdio/snpr
   add_test(NAME libc_${_name}_test COMMAND libc_${_name}_test)
 endforeach()
 
+add_test(NAME libc_strerror_coverage
+  COMMAND ${CMAKE_COMMAND}
+    -DASTIA_ERRNO_HEADER=${CMAKE_CURRENT_SOURCE_DIR}/../../kernel/include/astia/api/errno.h
+    -DASTIA_STRERROR_TABLE=${CMAKE_CURRENT_SOURCE_DIR}/../src/internal/strerror_table.h
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/string/strerror_coverage_test.cmake)
+set_tests_properties(libc_strerror_coverage PROPERTIES LABELS "libc;deterministic")
+
 add_executable(libc_malloc_thread_test stdlib/malloc_thread_test.c
   support/process_host.c support/backend_host.c support/alarm_host.c)
 target_link_libraries(libc_malloc_thread_test PRIVATE astia_libc_host Threads::Threads)
