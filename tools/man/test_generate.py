@@ -2688,6 +2688,110 @@ class MarkdownTableTest(unittest.TestCase):
         _, body = generate.markdown_page(markdown, "table")
         self.assertNotIn("<table>", body)
         self.assertIn("| A | B |", body)
+class LinkValidatorTest(unittest.TestCase):
+    def setUp(self):
+        self._temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self._temporary.name)
+        self.docs = self.root / "docs"
+        self.docs.mkdir()
+        self.source = Path("docs/page.md")
+
+    def tearDown(self):
+        self._temporary.cleanup()
+
+    def _write(self, name, content):
+        path = self.docs / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        return path
+
+    def _target(self, content="# Target\n\n## Details Here\n"):
+        self._write("target.md", content)
+
+    def _check(self, markdown):
+        self._write("page.md", markdown)
+        docs_manifest._check_links(markdown, self.source, self.root)
+
+    def _assert_invalid(self, markdown):
+        with self.assertRaises(docs_manifest.DocsValidationError):
+            self._check(markdown)
+
+    def test_reference_link_is_validated(self):
+        self._target()
+        self._check("# Page\n\n[API][api]\n\n[api]: target.md\n")
+
+    def test_reference_link_with_missing_definition_is_rejected(self):
+        self._assert_invalid("# Page\n\n[API][missing]\n")
+
+    def test_collapsed_reference_uses_link_text(self):
+        self._target()
+        self._check("# Page\n\n[target][]\n\n[target]: target.md\n")
+
+    def test_shortcut_reference_uses_definition(self):
+        self._target()
+        self._check("# Page\n\nSee [target].\n\n[target]: target.md\n")
+
+    def test_undefined_shortcut_is_literal_text(self):
+        self._check("# Page\n\nSee [not a reference].\n")
+
+    def test_reference_image_is_validated(self):
+        self._write("pixel.png", "png")
+        self._check("# Page\n\n![diagram][img]\n\n[img]: pixel.png\n")
+
+    def test_reference_image_with_missing_definition_is_rejected(self):
+        self._assert_invalid("# Page\n\n![diagram][missing]\n")
+
+    def test_duplicate_definition_is_rejected(self):
+        self._target()
+        self._assert_invalid(
+            "# Page\n\n[target][a]\n\n[a]: target.md\n[a]: target.md\n"
+        )
+
+    def test_unused_definition_is_rejected(self):
+        self._target()
+        self._assert_invalid("# Page\n\nno links\n\n[unused]: target.md\n")
+
+    def test_fenced_links_are_ignored(self):
+        self._check(
+            "# Page\n\n"
+            "```markdown\n"
+            "[broken](missing.md)\n"
+            "[broken][missing]\n"
+            "[dup]: one.md\n"
+            "[dup]: two.md\n"
+            "```\n"
+        )
+
+    def test_inline_fragment_is_validated(self):
+        self._target()
+        self._check("# Page\n\n[details](target.md#details-here)\n")
+
+    def test_inline_missing_fragment_is_rejected(self):
+        self._target()
+        self._assert_invalid("# Page\n\n[details](target.md#absent)\n")
+
+    def test_reference_fragment_is_validated(self):
+        self._target()
+        self._check("# Page\n\n[details][ref]\n\n[ref]: target.md#details-here\n")
+
+    def test_reference_missing_fragment_is_rejected(self):
+        self._target()
+        self._assert_invalid("# Page\n\n[details][ref]\n\n[ref]: target.md#absent\n")
+
+    def test_self_fragment_link_is_validated(self):
+        self._check("# Page\n\n## Local Section\n\n[jump](#local-section)\n")
+
+    def test_missing_self_fragment_is_rejected(self):
+        self._assert_invalid("# Page\n\n## Local Section\n\n[jump](#absent)\n")
+
+    def test_missing_fragment_is_distinct_from_missing_file(self):
+        self._target()
+        with self.assertRaises(docs_manifest.DocsValidationError) as fragment:
+            self._check("# Page\n\n[x](target.md#absent)\n")
+        self.assertIn("link fragment", str(fragment.exception))
+        with self.assertRaises(docs_manifest.DocsValidationError) as missing:
+            self._check("# Page\n\n[x](absent.md#details-here)\n")
+        self.assertIn("link target does not exist", str(missing.exception))
 
 
 class DocsHeadingFenceTest(unittest.TestCase):

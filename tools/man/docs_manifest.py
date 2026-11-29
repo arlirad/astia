@@ -24,7 +24,16 @@ RAW_SYNOPSIS = "Raw kernel ABI. No public C wrapper declaration is provided for 
 SECTION2_SUBSYSTEMS = ("abi", "dl", "fs", "mod", "proc")
 PROC_CATEGORIES = ("core", "ipc", "memory", "process", "signal", "thread")
 CATEGORY = re.compile(r"^[a-z0-9]+(?:[/-][a-z0-9]+)*$")
-LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+LINK = re.compile(
+    r"!?\[[^\]]*\][ \t]*\([ \t]*(<[^<>\n]*>|[^)\s]+)"
+    r"(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)\n]*\)))?[ \t]*\)"
+)
+REFERENCE_DEFINITION = re.compile(
+    r"^ {0,3}\[([^\]\n]+)\]:[ \t]*(<[^<>\n]*>|[^ \t\n]+)"
+    r"(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)\n]*\)))?[ \t]*$",
+    re.M,
+)
+REFERENCE_LINK = re.compile(r"(!?)\[([^\]\n]*)\](?:\[([^\]\n]*)\])?")
 HEADING = re.compile(r"^\s*(#{1,6})\s+(.+?)\s*#*\s*$", re.M)
 FENCE = re.compile(r"```c\n(.*?)\n```", re.S)
 FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -135,21 +144,103 @@ def _heading_slugs(markdown: str) -> list[str]:
     ]
 
 
+def _normalise_reference_label(label: str) -> str:
+    return " ".join(label.split()).casefold()
+
+
+def _definition_destination(destination: str) -> str:
+    if destination.startswith("<") and destination.endswith(">"):
+        return destination[1:-1]
+    return destination
+
+
+def _reference_definitions(visible: str, source: Path) -> dict[str, str]:
+    definitions: dict[str, str] = {}
+    for match in REFERENCE_DEFINITION.finditer(visible):
+        label = _normalise_reference_label(match.group(1))
+        _require(
+            label not in definitions,
+            f"{source}: duplicate link reference definition [{label}]",
+        )
+        definitions[label] = _definition_destination(match.group(2))
+    return definitions
+
+
+def _check_fragment(source: Path, fragment: str, document: Path) -> None:
+    slugs = set(_heading_slugs(_read(document)))
+    _require(
+        fragment in slugs,
+        f"{source}: link fragment #{fragment} does not exist in {document}",
+    )
+
+
+def _check_link_target(target: str, source: Path, repo_root: Path) -> None:
+    target = _definition_destination(target)
+    if target.startswith(("http://", "https://", "mailto:", "tel:")):
+        return
+    _require(not target.startswith("//"), f"{source}: unsafe link {target!r}")
+    path, separator, fragment = target.partition("#")
+    path = path.split("?", 1)[0]
+    if not path:
+        if separator and fragment:
+            _check_fragment(source, fragment, source)
+        return
+    candidate = (
+        repo_root / path.lstrip("/") if path.startswith("/") else source.parent / path
+    )
+    resolved = candidate.resolve()
+    _require(
+        resolved == repo_root.resolve() or repo_root.resolve() in resolved.parents,
+        f"{source}: link escapes the repository: {target!r}",
+    )
+    _require(resolved.exists(), f"{source}: link target does not exist: {target!r}")
+    if fragment and resolved.is_file() and resolved.suffix == ".md":
+        _check_fragment(source, fragment, resolved)
+
+
+def _check_reference_links(
+    visible: str,
+    definitions: dict[str, str],
+    source: Path,
+    repo_root: Path,
+) -> set[str]:
+    used: set[str] = set()
+    for match in REFERENCE_LINK.finditer(visible):
+        text = match.group(2)
+        reference = match.group(3)
+        explicit = reference is not None
+        if not explicit:
+            if visible[match.end() : match.end() + 1] in {"(", ":"}:
+                continue
+            label = text
+        else:
+            label = reference or text
+        normalised = _normalise_reference_label(label)
+        if not normalised:
+            continue
+        if normalised not in definitions:
+            _require(
+                not explicit,
+                f"{source}: link reference [{normalised}] has no definition",
+            )
+            continue
+        used.add(normalised)
+        _check_link_target(definitions[normalised], source, repo_root)
+    return used
+
+
 def _check_links(markdown: str, source: Path, repo_root: Path) -> None:
     source = source if source.is_absolute() else repo_root / source
-    for target in LINK.findall(markdown):
-        if target.startswith(("#", "http://", "https://", "mailto:", "tel:")):
-            continue
-        _require(not target.startswith("//"), f"{source}: unsafe link {target!r}")
-        path = target.split("#", 1)[0].split("?", 1)[0]
-        _require(bool(path), f"{source}: empty link target")
-        candidate = repo_root / path.lstrip("/") if path.startswith("/") else source.parent / path
-        resolved = candidate.resolve()
-        _require(
-            resolved == repo_root.resolve() or repo_root.resolve() in resolved.parents,
-            f"{source}: link escapes the repository: {target!r}",
+    visible = _visible_markdown(markdown)
+    for target in LINK.findall(visible):
+        _check_link_target(target, source, repo_root)
+    definitions = _reference_definitions(visible, source)
+    used = _check_reference_links(visible, definitions, source, repo_root)
+    unused = sorted(set(definitions) - used)
+    if unused:
+        raise DocsValidationError(
+            f"{source}: unused link reference definition [{unused[0]}]"
         )
-        _require(resolved.exists(), f"{source}: link target does not exist: {target!r}")
 
 
 def canonical_handlers(repo_root: Path) -> dict[str, Path]:
