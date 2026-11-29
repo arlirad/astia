@@ -1,6 +1,8 @@
 import { TestBed } from '@angular/core/testing';
 import { DocsBrowser } from './docs-browser';
+import { DocsMarkdownRenderer } from './docs-markdown';
 import type { DocPage } from './docs.model';
+import { DEFAULT_DOCS_REPOSITORY_CONFIG, GitHubDocsSource } from './docs.repository';
 import { contrastRatio } from '../theme/wcag';
 
 const AA_NORMAL_TEXT = 4.5;
@@ -259,6 +261,33 @@ describe('DocsBrowser', () => {
     const selected = element.querySelector('.docs-index-link.is-active');
     expect(selected?.getAttribute('aria-selected')).toBe('true');
     expect(selected?.getAttribute('aria-current')).toBe('page');
+  });
+
+  it('keeps the README banner after rendering and Angular sanitisation', () => {
+    const { fixture, element } = render('guide');
+    const markdown = new DocsMarkdownRenderer(
+      new GitHubDocsSource(DEFAULT_DOCS_REPOSITORY_CONFIG),
+    ).render(
+      [
+        '<p align="center">',
+        '  <img src="img/banner.png" alt="Astia banner" width="320px">',
+        '</p>',
+        '',
+        '<script>alert(1)</script>',
+      ].join('\n'),
+      'README.md',
+    );
+
+    fixture.componentRef.setInput('renderedContent', markdown);
+    fixture.detectChanges();
+
+    const image = element.querySelector('.doc-markdown img');
+    expect(image?.getAttribute('src')).toBe(
+      'https://raw.githubusercontent.com/arlirad/astia/main/img/banner.png',
+    );
+    expect(image?.getAttribute('alt')).toBe('Astia banner');
+    expect(image?.getAttribute('width')).toBe('320px');
+    expect(element.querySelector('.doc-markdown script')).toBeNull();
   });
 
   it('reveals matching ancestors and exact counts when filtering', async () => {

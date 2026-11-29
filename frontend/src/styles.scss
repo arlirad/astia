@@ -372,3 +372,7 @@ h6 {
   max-width: 100%;
   height: auto;
 }
+
+.doc-markdown p[align='center'] img {
+  margin-inline: auto;
+}
