@@ -20,17 +20,25 @@ environment:
 
 The parser accepts a controlled YAML subset: comments, `key: value` maps,
 block lists and maps introduced by `args:` and `environment:`, and single- or
-double-quoted scalars. Tabs, anchors, flow collections, multi-document files
-and unknown keys are rejected. A rejected unit stops startup with the file and
+double-quoted scalars. A scalar counts as quoted only when its first non-blank
+character is `'` or `"` and its matching closing quote is the last character
+of the value; otherwise quotes and apostrophes are ordinary characters. So
+`description: it's fine` keeps its apostrophe and an unterminated quote such as
+`args: - 'tis plain` is a plain scalar. Inside a quoted scalar `#` is literal,
+`''` is an apostrophe in single quotes, and `\\`, `\"`, `\n`, `\t` and `\r` are
+escapes in double quotes. Outside quotes a `#` starts a comment only at the
+start of a line or after a blank, so `exec: /bin/true # comment` stores
+`/bin/true`. Tabs, anchors, flow collections, multi-document files and unknown
+keys are rejected. A rejected unit stops startup with the file and
 line in the log; it is never silently ignored. A repeated key keeps its last
 value, so `restart: on-failure` followed by `restart: always` restarts after
 successful exits as well; `failure_only` is derived from that effective policy.
 A repeated `exec` is rejected because a unit must name exactly one program.
 A unit file must be read in full: a read error, an embedded NUL byte, an
-overlong line or a failed close rejects the unit, so a truncated file is never
-loaded with the fields parsed before the fault. A final line without a trailing
-newline is a complete line and is accepted; a zero-length file is rejected
-because it has no `exec`.
+overlong line (more than 511 bytes) or a failed close rejects the unit, so a
+truncated file is never loaded with the fields parsed before the fault. A final
+line without a trailing newline is a complete line and is accepted; a
+zero-length file is rejected because it has no `exec`.
 
 `daemonctl status|start|stop|restart|validate|list` operates on the supervisor
 through `/run/daemon.sock`; `list` and `status` report unit names. A unit name

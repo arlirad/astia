@@ -84,6 +84,9 @@ SKIPPED_COMPILE_COMMAND = re.compile(
     r"(?ims)^Skipping\s+.+?(?:\s*[:.]\s*|\s+)"
     r"Compile\s+command\s+not\s+found\s*\.\s*$"
 )
+UNIT_OK = "ok"
+UNIT_FAILED = "failed"
+UNIT_TIMEOUT = "timeout"
 
 
 def git(args, root):
@@ -234,7 +237,8 @@ def line_filter_entries(root, path, lines):
     ]
 
 
-def analyze(args, source, line_filter):
+def analyze(args, source, line_filter, timeout=None):
+    budget = args.timeout if timeout is None else timeout
     command = [
         args.clang_tidy,
         f"-line-filter={json.dumps(line_filter, separators=(',', ':'))}",
@@ -251,14 +255,24 @@ def analyze(args, source, line_filter):
             text=True,
             encoding="utf-8",
             errors="strict",
-            timeout=args.timeout,
+            timeout=budget,
         )
-    except (OSError, UnicodeError, subprocess.TimeoutExpired) as error:
-        return source, 1, f"clang-tidy invocation failed for {source}: {error}\n"
+    except subprocess.TimeoutExpired:
+        return (
+            source,
+            UNIT_TIMEOUT,
+            f"clang-tidy timed out for {source} after {budget} seconds\n",
+        )
+    except (OSError, UnicodeError) as error:
+        return (
+            source,
+            UNIT_FAILED,
+            f"clang-tidy invocation failed for {source}: {error}\n",
+        )
     output = result.stdout + result.stderr
     if result.returncode == 0 and SKIPPED_COMPILE_COMMAND.search(output):
-        return source, 1, output
-    return source, result.returncode, output
+        return source, UNIT_FAILED, output
+    return source, UNIT_OK if result.returncode == 0 else UNIT_FAILED, output
 
 
 def filter_chunks(line_filter, budget):
@@ -285,20 +299,47 @@ def filter_chunks(line_filter, budget):
     return chunks
 
 
+def emit(source, output):
+    if output.strip():
+        print(f"===== {source} =====\n{output}", end="")
+
+
 def run_units(args, units, line_filter):
     failure = False
+    timeouts = []
     chunks = filter_chunks(line_filter, args.line_filter_budget)
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futures = [
-            pool.submit(analyze, args, unit, chunk)
+        futures = {
+            pool.submit(analyze, args, unit, chunk): (unit, chunk)
             for chunk in chunks
             for unit in units
-        ]
+        }
         for future in concurrent.futures.as_completed(futures):
-            source, code, output = future.result()
-            if output.strip():
-                print(f"===== {source} =====\n{output}", end="")
-            failure |= code != 0
+            source, status, output = future.result()
+            emit(source, output)
+            if status == UNIT_TIMEOUT:
+                timeouts.append(futures[future])
+            elif status != UNIT_OK:
+                failure = True
+    for source, chunk in timeouts:
+        print(
+            f"clang-tidy: retrying {source} serially with a "
+            f"{args.timeout_retry} second budget after a "
+            f"{args.timeout} second timeout"
+        )
+        source, status, output = analyze(args, source, chunk, args.timeout_retry)
+        emit(source, output)
+        if status == UNIT_TIMEOUT:
+            print(
+                f"clang-tidy: timeout for {source}: the parallel attempt exceeded "
+                f"{args.timeout} seconds and the serial retry exceeded "
+                f"{args.timeout_retry} seconds; treating it as a timeout, "
+                f"not a diagnostic",
+                file=sys.stderr,
+            )
+            failure = True
+        elif status != UNIT_OK:
+            failure = True
     return int(failure)
 
 
@@ -311,14 +352,26 @@ def main():
     parser.add_argument("--clang-tidy", required=True)
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--timeout", type=int, default=120)
+    parser.add_argument(
+        "--timeout-retry",
+        type=int,
+        default=None,
+        help=(
+            "per-TU timeout in seconds for the serial retry after a timeout "
+            "(default: 4x --timeout, at least 600)"
+        ),
+    )
     parser.add_argument("--line-filter-budget", type=int, default=90000)
     args = parser.parse_args()
+    if args.timeout_retry is None:
+        args.timeout_retry = max(args.timeout * 4, 600)
     args.root = str(pathlib.Path(args.root).resolve())
     if not pathlib.Path(args.build).is_absolute():
         args.build = str((pathlib.Path(args.root) / args.build).resolve())
     if (
         args.jobs < 1
         or args.timeout < 1
+        or args.timeout_retry < 1
         or args.line_filter_budget < 256
         or not CONFIG.is_file()
     ):

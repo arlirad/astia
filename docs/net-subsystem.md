@@ -17,6 +17,21 @@ Pointers are 64-bit, lengths are byte counts, and the page size is
 access remains driver-specific; RTL8139 uses typed offsets and little-endian
 accessors in its protocol header.
 
+## Route selection
+
+TCP and UDP ask `net::select_route()` for the egress link, source address and
+next hop. Installed routes win — longest prefix first, then the lowest metric,
+then the lowest interface index — and a route with a gateway makes neighbour
+discovery resolve that gateway instead of the final destination; a route
+without one is on-link. Reject and blackhole routes stop before discovery with
+`-ENETUNREACH`. When no route matches, the stack keeps the historical fallback
+of using the first link with an address of that family, so an interface whose
+routing table has not been configured still sends on-link.
+
+The table itself is published through `rcu::vector`: packet paths pin a
+snapshot and never take the writer lock, while control-plane writers
+clone-and-swap under the writer lock.
+
 ## Packet ownership
 
 An RX `packet_view` is borrowed. Its segments and recycle token are valid only

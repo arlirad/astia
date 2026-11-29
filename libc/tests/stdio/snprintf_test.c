@@ -365,6 +365,48 @@ static void test_width_and_flags(void) {
     CHECK_FMT("7", 1, "%.*d", -1, 7); /* negative precision = none */
 }
 
+/* PRINTF_FIELD_MAX in snprintf.c: the saturated width for INT_MIN. */
+#define FIELD_MAX 1000000
+
+static void test_dynamic_width_limits(void) {
+    char            buf[64];
+    volatile size_t cap       = sizeof buf;
+    volatile int    min_width = INT_MIN;
+    volatile int    huge_neg  = -2000000;
+    int             r;
+
+    /* INT_MIN has no int magnitude: saturate, left-justify, never wrap */
+    memset(buf, 'x', sizeof buf);
+
+    r = snprintf(buf, cap, "%*d", min_width, 1);
+
+    CHECK(r == FIELD_MAX);
+    CHECK(buf[0] == '1' && buf[1] == ' ' && buf[63] == '\0');
+
+    /* a negative width past the ceiling saturates the same way */
+    memset(buf, 'x', sizeof buf);
+
+    r = snprintf(buf, cap, "%*d", huge_neg, 7);
+
+    CHECK(r == FIELD_MAX);
+    CHECK(buf[0] == '7' && buf[1] == ' ' && buf[63] == '\0');
+
+    /* a negative width that fits still left-justifies at its own size */
+    CHECK_FMT("7   ", 4, "%*d", -4, 7);
+
+    /* negative precision, INT_MIN included, is omitted */
+    CHECK_FMT("1.500000", 8, "%.*f", INT_MIN, 1.5);
+    CHECK_FMT("1.50", 4, "%.*f", 2, 1.5);
+
+    /* both stars negative: clamped width, default precision */
+    memset(buf, 'x', sizeof buf);
+
+    r = snprintf(buf, cap, "%*.*f", min_width, min_width, 1.5);
+
+    CHECK(r == FIELD_MAX);
+    CHECK(buf[0] == '1' && buf[8] == ' ' && buf[63] == '\0');
+}
+
 static void test_zero_precision(void) {
     CHECK_FMT("", 0, "%.0d", 0);
     CHECK_FMT("", 0, "%.0i", 0);
@@ -864,6 +906,7 @@ int main(void) {
     test_long_double_host_parity();
     test_radices();
     test_width_and_flags();
+    test_dynamic_width_limits();
     test_zero_precision();
     test_chars_and_strings();
     test_pointers();
