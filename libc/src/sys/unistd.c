@@ -696,7 +696,7 @@ long sysconf(int name) {
     case _SC_MEMORY_PROTECTION:
         return _POSIX_MEMORY_PROTECTION;
     case _SC_CLK_TCK:
-        return 100;
+        return CLK_TCK;
     case _SC_OPEN_MAX:
         return 64;
     case _SC_CHILD_MAX:

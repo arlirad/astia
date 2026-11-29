@@ -56,6 +56,7 @@ struct tms {
 #endif
 
 #define CLOCKS_PER_SEC 1000000L
+#define CLK_TCK 100
 #define TIME_UTC 1
 #define CLOCK_MONOTONIC 0
 #define CLOCK_REALTIME 1
