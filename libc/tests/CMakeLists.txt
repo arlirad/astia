@@ -253,6 +253,10 @@ add_executable(libc_dirent_test fs/dirent_test.c support/backend_host.c)
 target_link_libraries(libc_dirent_test PRIVATE astia_libc)
 add_test(NAME libc_dirent_test COMMAND libc_dirent_test)
 
+add_executable(libc_mkfifo_test fs/mkfifo_test.c support/backend_host.c)
+target_link_libraries(libc_mkfifo_test PRIVATE astia_libc)
+add_test(NAME libc_mkfifo_test COMMAND libc_mkfifo_test)
+
 add_executable(libc_mktemp_test stdlib/mktemp_test.c support/backend_host.c)
 target_link_libraries(libc_mktemp_test PRIVATE astia_libc)
 add_test(NAME libc_mktemp_test COMMAND libc_mktemp_test)
