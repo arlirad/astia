@@ -113,6 +113,9 @@ int    fsetpos(FILE* stream, const fpos_t* pos);
 char*  fgets(char* s, int n, FILE* stream);
 int    fputs(const char* s, FILE* stream);
 int    setvbuf(FILE* stream, char* buf, int mode, size_t size);
+void   setbuf(FILE* stream, char* buf);
+int    remove(const char* path);
+int    rename(const char* old_path, const char* new_path);
 
 /* formatted output, implemented on top of vsnprintf and FILE streams */
 int  vprintf(const char* format, va_list ap) ASTIA_PRINTF_FMT(1, 0);

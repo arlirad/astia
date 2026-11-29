@@ -319,6 +319,7 @@ add_custom_command(
         "${CMAKE_SOURCE_DIR}/utils/coreutils/build.sh"
         "${CMAKE_SOURCE_DIR}/utils/sysutils/build.sh"
         "${CMAKE_SOURCE_DIR}/toolchain/build-curl.sh"
+        "${CMAKE_SOURCE_DIR}/toolchain/build-mbedtls.sh"
         "${CMAKE_SOURCE_DIR}/toolchain/build-wget.sh"
         "${CMAKE_SOURCE_DIR}/toolchain/astia-ports/errno-macros.h"
         ${_astia_dev_initrd_sources}
@@ -615,6 +616,21 @@ if(ASTIA_BUILD_TESTS)
     set_tests_properties(astia_ncurses_qemu_smoke PROPERTIES
             DEPENDS astia_ncurses_cross)
 
+    astia_register_script_test(astia_curl_https_qemu
+            "curl;tls;https;qemu;external;deterministic"
+            ${CMAKE_CURRENT_SOURCE_DIR}/toolchain/tls/run-curl-https.sh
+            EXTERNAL TIMEOUT 900
+            ENV
+                QEMU=${_astia_qemu}
+                CURL_BUILD=${CMAKE_BINARY_DIR}/curl
+                ASTIA_SYSROOT=${_astia_sysroot}
+                ASTIA_CRT0=${_astia_crt0}
+                ASTIA_KERNEL=${_astia_kernel_runtime}
+                ASTIA_INITRD=${_astia_boot_initrd}
+                ASTIA_MODULES_DIR=${CMAKE_BINARY_DIR}/modules
+                TLS_TEST_RUN=${CMAKE_BINARY_DIR}/external/curl-https)
+    set_tests_properties(astia_curl_https_qemu PROPERTIES SKIP_RETURN_CODE 77)
+
     astia_register_script_test(astia_coreutils_qemu
             "coreutils;qemu;deterministic"
             ${CMAKE_CURRENT_SOURCE_DIR}/utils/coreutils/tests/run.sh
@@ -889,6 +905,7 @@ if(ASTIA_BUILD_TESTS)
             astia_zsh_interactive_manual
             astia_nano_pty_smoke
             astia_ncurses_qemu_smoke
+            astia_curl_https_qemu
             openssh_sshd_qemu
             openssh_ssh_loopback_qemu
             astia_vga_graphical

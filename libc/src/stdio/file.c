@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /*
  * astia libc — FILE streams.
@@ -1410,4 +1411,27 @@ int setvbuf(FILE* f, char* buf, int mode, size_t size) {
     f->cur       = 0;
 
     return 0;
+}
+
+void setbuf(FILE* stream, char* buffer) {
+    if (stream == NULL)
+        return;
+
+    (void) setvbuf(stream, buffer, buffer == NULL ? _IONBF : _IOFBF, BUFSIZ);
+}
+
+int remove(const char* path) {
+    if (path == NULL) {
+        errno = EFAULT;
+
+        return -1;
+    }
+
+    if (unlink(path) == 0)
+        return 0;
+
+    if (errno != EISDIR)
+        return -1;
+
+    return rmdir(path);
 }
