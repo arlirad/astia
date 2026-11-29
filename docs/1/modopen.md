@@ -22,9 +22,18 @@ On success, `modopen` prints the module's generation-checked identifier:
 SLOT:GENERATION
 ```
 
-Keep this value when a later command must identify the exact module instance.
-It can be passed to `modls` and `modclose`. A module name is not printed by
-`modopen`.
+`SLOT` is the module's index in the kernel registry and `GENERATION` changes
+when the slot is released. Keep the complete token to identify the exact
+instance later:
+
+- `modstat TOKEN` prints the snapshot of that instance.
+- `modclose TOKEN` quiesces and unloads that instance.
+
+Both commands also accept an exact module name, but only when it resolves to
+exactly one published module. `modls` takes no operand; it lists every
+published module with its token. `modopen` prints only the token, never a
+name. The name shown by `modls` and `modstat` is the final path component of
+`PATH`.
 
 `--help` prints the command synopsis and `--version` prints the Astia sysutils
 version. Any other argument count is a usage error.
@@ -44,5 +53,6 @@ point; it only makes the module available in the kernel registry.
 ```sh
 id=$(modopen /mod/rtl8139.km) || exit $?
 printf 'loaded module %s\n' "$id"
+modstat "$id"
 modls
 ```
