@@ -1812,6 +1812,36 @@ int main(int argc, char** argv) {
 
         std::printf("PATH_OK %s\n", relative);
 
+        char moved_path[astia::fs::path_max]{};
+
+        if (!check(owner->node_path(movein_inode, moved_path, sizeof moved_path) == 0,
+                   "node_path resolves the moved directory") ||
+            !check(std::strcmp(moved_path, "/other/big/movein-dir") == 0,
+                   "node_path returns the moved directory path"))
+            return 1;
+
+        std::printf("NODE_PATH_MOVED %s\n", moved_path);
+
+        if (!write_text_file("/tmp/ext4/ghost.txt", "ghost payload\n"))
+            return 1;
+
+        const u64 ghost_inode = astia::fs::node_inode("/tmp/ext4/ghost.txt");
+
+        if (!check(ghost_inode != 0, "capture ghost inode") ||
+            !check(astia::fs::remove_path("/tmp/ext4/ghost.txt", false) == 0,
+                   "unlink ghost"))
+            return 1;
+
+        char ghost_path[16]{};
+
+        const long ghost_result =
+            owner->node_path(ghost_inode, ghost_path, sizeof ghost_path);
+
+        std::printf("NODE_PATH_GHOST %ld\n", ghost_result);
+
+        if (!check(ghost_result == -ENOENT, "node_path rejects an unlinked inode"))
+            return 1;
+
         char root_path[4]{};
         char small[4]{};
 
@@ -1858,6 +1888,48 @@ int main(int argc, char** argv) {
         }
 
         if (!check(fake_device.store(output), "store indexed rename image"))
+            return 1;
+
+        std::printf("OK\n");
+
+        return 0;
+    }
+
+    if (std::strcmp(mode, "same-parent-setup") == 0) {
+        if (!check(astia::fs::make_directory("/tmp/ext4/same", directory_mode()) == 0,
+                   "mkdir /same") ||
+            !check(astia::fs::make_directory("/tmp/ext4/same/a", directory_mode()) == 0,
+                   "mkdir /same/a") ||
+            !check(astia::fs::make_directory("/tmp/ext4/same/b", directory_mode()) == 0,
+                   "mkdir /same/b"))
+            return 1;
+
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
+                   "unmount same-parent setup") ||
+            !check(fake_device.store(output), "store same-parent setup image"))
+            return 1;
+
+        std::printf("OK\n");
+
+        return 0;
+    }
+
+    if (std::strcmp(mode, "same-parent-replace") == 0) {
+        const u64 source_inode = astia::fs::node_inode("/tmp/ext4/same/a");
+
+        if (!check(source_inode != 0, "capture same-parent source inode") ||
+            !check(astia::fs::rename_path("/tmp/ext4/same/a", "/tmp/ext4/same/b") == 0,
+                   "replace an empty same-parent directory") ||
+            !check(astia::fs::node_inode("/tmp/ext4/same/b") == source_inode,
+                   "replacement keeps the source directory") ||
+            !check(astia::fs::node_type("/tmp/ext4/same/a") ==
+                       astia::fs::directory_unknown,
+                   "renamed source name is gone"))
+            return 1;
+
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
+                   "unmount same-parent replace") ||
+            !check(fake_device.store(output), "store same-parent replace image"))
             return 1;
 
         std::printf("OK\n");

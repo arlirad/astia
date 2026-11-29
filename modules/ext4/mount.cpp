@@ -2218,6 +2218,13 @@ namespace astia::ext4 {
             scan.child_name[entry.name_len] = '\0';
 
             if (entry.inode == scan.target) {
+                inode_record candidate;
+
+                if (!scan.v->read_inode(entry.inode, candidate) ||
+                    candidate.type() == node_type::unknown ||
+                    candidate.links_count() == 0)
+                    return true;
+
                 scan.found_node = true;
 
                 return false;
@@ -2254,7 +2261,8 @@ namespace astia::ext4 {
             return -ENOENT;
 
         node_path_frame stack[node_path_max_depth]{};
-        char            path[fs::path_max]{};
+
+        char path[fs::path_max]{};
 
         stack[0] = {2, 1, 0};
         path[0]  = '/';
@@ -2273,7 +2281,22 @@ namespace astia::ext4 {
                 !directory_node.is_directory())
                 return -ENOENT;
 
+            // Charge the directory's blocks as well as its entries: a sparse
+            // or corrupt directory must not make the walk unbounded.
+            const u32 block_size = _volume.block_size();
+            if (block_size == 0)
+                return -ENOENT;
+
+            const u64 directory_blocks =
+                directory_node.size() / block_size +
+                (directory_node.size() % block_size != 0 ? 1 : 0);
+            if (directory_blocks > budget)
+                return too_long ? -ENAMETOOLONG : -ENOENT;
+
+            budget -= static_cast<u32>(directory_blocks);
+
             node_path_scan scan{};
+
             scan.v      = &_volume;
             scan.target = static_cast<u32>(inode);
             scan.skip   = frame.skip;
@@ -2321,6 +2344,7 @@ namespace astia::ext4 {
                     path[length] = '\0';
 
                     stack[depth] = {scan.child, length, 0};
+
                     ++depth;
                 }
                 else if (length + suffix + 1 > sizeof path) {
@@ -2603,11 +2627,35 @@ namespace astia::ext4 {
         return directory::set_parent(_volume, directory_node, parent) ? 0 : -EIO;
     }
 
+    namespace {
+        /// Keep the journal from auto-committing mid-operation, so a rename
+        /// that cannot fit in one transaction fails without staging part of
+        /// the change.  Every early return clears the guard through the
+        /// destructor; an explicit commit (from finish(0)) still runs.
+        struct deferred_commit_guard {
+            explicit deferred_commit_guard(volume& v) : _volume(v) {
+                _volume.set_deferred_auto_commit(true);
+            }
+
+            ~deferred_commit_guard() {
+                _volume.set_deferred_auto_commit(false);
+            }
+
+            deferred_commit_guard(const deferred_commit_guard&)            = delete;
+            deferred_commit_guard& operator=(const deferred_commit_guard&) = delete;
+
+            private:
+            volume& _volume;
+        };
+    } // namespace
+
     long mount::rename(const char* old_path, const char* new_path) {
         if (old_path == nullptr || new_path == nullptr)
             return -EINVAL;
 
         core::spinlock_guard guard(_lock);
+
+        deferred_commit_guard transaction(_volume);
 
         if (!_writable)
             return -EROFS;

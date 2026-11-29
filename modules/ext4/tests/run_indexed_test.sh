@@ -463,6 +463,15 @@ if ! grep -qx 'PATH_OK /other/leafdir2' "${work}/main-rename-tool.log"; then
     fail "node_path did not follow the renamed directory"
 fi
 
+if ! grep -qx 'NODE_PATH_MOVED /other/big/movein-dir' \
+    "${work}/main-rename-tool.log"; then
+    fail "node_path did not resolve the moved directory"
+fi
+
+if ! grep -qx 'NODE_PATH_GHOST -2' "${work}/main-rename-tool.log"; then
+    fail "node_path did not reject the unlinked inode"
+fi
+
 check_fixture "$rename_output" /other/big "${work}/main-rename-htree.log" 0 22 1
 
 assert_content() {
@@ -497,6 +506,60 @@ done
 
 if debugfs -R 'stat /other/leafdir' "$rename_output" 2>/dev/null | grep -q '^Inode:'; then
     fail "the old leafdir name survived the rename"
+fi
+
+read_links() {
+    debugfs -R "stat $2" "$1" 2>/dev/null |
+        sed -n 's/.*Links: \([0-9][0-9]*\).*/\1/p' | head -n 1
+}
+
+same_input=${work}/main-same.img
+same_setup=${work}/main-same-setup.img
+same_output=${work}/main-same-out.img
+cp "$main_output" "$same_input"
+run_tool "$same_input" "$same_setup" "${work}/main-same-setup.log" same-parent-setup
+
+links_before=$(read_links "$same_setup" /same)
+run_tool "$same_setup" "$same_output" "${work}/main-same-replace.log" \
+    same-parent-replace
+links_after=$(read_links "$same_output" /same)
+
+echo "same-parent /same Links: before ${links_before:-missing}, after ${links_after:-missing}"
+
+if [ -z "$links_before" ] || [ -z "$links_after" ]; then
+    fail "could not read the /same link count"
+fi
+
+# Replacing directory a over empty directory b deletes b, so the parent keeps
+# one subdirectory (a under b's name) instead of two: exactly one link less.
+if [ "$links_before" != 4 ]; then
+    fail "unexpected /same link count ${links_before} before the replacement"
+fi
+
+if [ "$links_after" != 3 ]; then
+    fail "same-parent replacement must drop one link: ${links_before} -> ${links_after}"
+fi
+
+subdirs=$(debugfs -R 'ls -l /same' "$same_output" 2>/dev/null |
+    awk '$1 ~ /^[0-9]+$/ && $1 != 0 && $NF != "." && $NF != ".." { count++ }
+         END { print count + 0 }')
+
+if [ "$subdirs" != 1 ]; then
+    fail "/same has ${subdirs} subdirectories after the replacement, expected 1"
+fi
+
+status=0
+e2fsck -fn "$same_output" >"${work}/main-same-fsck.log" 2>&1 || status=$?
+cat "${work}/main-same-fsck.log"
+echo "e2fsck -fn ${same_output} exited ${status}"
+
+if [ "$status" -ne 0 ]; then
+    fail "e2fsck -fn rejected the same-parent replacement image"
+fi
+
+if ! grep -q 'Pass 5: Checking group summary information' \
+    "${work}/main-same-fsck.log"; then
+    fail "e2fsck did not complete directory checking for the same-parent image"
 fi
 
 printf 'ext4 indexed directory lookup test passed\n'

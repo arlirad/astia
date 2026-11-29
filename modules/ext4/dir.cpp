@@ -1740,13 +1740,16 @@ namespace astia::ext4 {
 
         const u32  block_size = v.block_size();
         const bool indexed    = is_indexed(dir);
+        const u32  scan_bytes = indexed ? block_size : usable_bytes(v);
+        const u16  parent_rec = load16(block + 0x10);
 
         // "." and ".." occupy the first two dirents.  A linear directory may
         // have split ".." when an entry was added, so only the HTree root
         // keeps its block-spanning record.
         if (block_size < 0x40 || load32(block) != dir.number || load16(block + 4) != 12 ||
             block[6] != 1 || block[8] != '.' || block[0x12] != 2 || block[0x14] != '.' ||
-            block[0x15] != '.' || (indexed && load16(block + 0x10) != block_size - 12))
+            block[0x15] != '.' || parent_rec < 12 || 12u + parent_rec > scan_bytes ||
+            (indexed && parent_rec != block_size - 12))
             return false;
 
         store32(block + 0x0C, parent);
