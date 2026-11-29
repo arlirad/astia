@@ -5,25 +5,66 @@
 
 #include <errno.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <time.h>
 #include <unistd.h>
 
 _Thread_local unsigned int __astia_signal_handler_depth;
-static struct sigaction    astia_signal_actions[NSIG];
+
+/* Signal delivery runs asynchronously to sigaction(), so the handler the
+ * kernel will call is published as one atomic word: a single store and a
+ * single acquire load in the dispatcher.  A custom handler carries the
+ * SA_SIGINFO bit in the low bit of the word, which keeps the function
+ * pointer and the calling convention in one indivisible snapshot.  The
+ * special values SIG_DFL (0) and SIG_IGN (1) stand for themselves. */
+static _Atomic(uintptr_t) astia_signal_handlers[NSIG];
+
+#define ASTIA_SIGNAL_HANDLER_DEFAULT ((uintptr_t) SIG_DFL)
+#define ASTIA_SIGNAL_HANDLER_IGNORE ((uintptr_t) SIG_IGN)
+#define ASTIA_SIGNAL_SIGINFO_MARKER ((uintptr_t) 1)
+
+static uintptr_t astia_signal_requested_handler(const struct sigaction* action) {
+    return (uintptr_t) ((action->sa_flags & SA_SIGINFO) != 0
+                            ? (uintptr_t) action->sa_sigaction
+                            : (uintptr_t) action->sa_handler);
+}
+
+static int astia_signal_uses_dispatch(uintptr_t handler) {
+    return handler != ASTIA_SIGNAL_HANDLER_DEFAULT &&
+           handler != ASTIA_SIGNAL_HANDLER_IGNORE;
+}
+
+static uintptr_t astia_signal_encode(uintptr_t handler, int flags) {
+    if (!astia_signal_uses_dispatch(handler))
+        return handler;
+
+    return handler | ((flags & SA_SIGINFO) != 0 ? ASTIA_SIGNAL_SIGINFO_MARKER : 0);
+}
+
+static uintptr_t astia_signal_decode(uintptr_t encoded) {
+    return encoded & ~(uintptr_t) ASTIA_SIGNAL_SIGINFO_MARKER;
+}
+
+static void astia_signal_publish(int signal_number, uintptr_t encoded) {
+    atomic_store_explicit(&astia_signal_handlers[signal_number], encoded,
+                          memory_order_release);
+}
 
 static void astia_signal_dispatch(int signal_number, siginfo_t* info, void* context) {
-    const struct sigaction action = astia_signal_actions[signal_number];
+    const uintptr_t encoded =
+        atomic_load_explicit(&astia_signal_handlers[signal_number], memory_order_acquire);
+
+    if (encoded == ASTIA_SIGNAL_HANDLER_DEFAULT || encoded == ASTIA_SIGNAL_HANDLER_IGNORE)
+        return;
+
+    const uintptr_t handler = astia_signal_decode(encoded);
 
     ++__astia_signal_handler_depth;
 
-    if ((action.sa_flags & SA_SIGINFO) != 0) {
-        if (action.sa_sigaction != NULL)
-            action.sa_sigaction(signal_number, info, context);
-    }
-    else if (action.sa_handler != NULL && action.sa_handler != SIG_DFL &&
-             action.sa_handler != SIG_IGN) {
-        action.sa_handler(signal_number);
-    }
+    if ((encoded & ASTIA_SIGNAL_SIGINFO_MARKER) != 0)
+        ((sigaction_handler_t) handler)(signal_number, info, context);
+    else
+        ((sighandler_t) handler)(signal_number);
 
     --__astia_signal_handler_depth;
 }
@@ -97,8 +138,12 @@ int sigismember(const sigset_t* set, int signal_number) {
 int sigaction(int signal_number, const struct sigaction* action,
               struct sigaction* old_action) {
     astia_sigaction_t        next_value;
-    const astia_sigaction_t* next     = NULL;
-    struct sigaction         previous = {0};
+    astia_sigaction_t        previous         = {0};
+    const astia_sigaction_t* next             = NULL;
+    uintptr_t                previous_handler = 0;
+    uintptr_t                encoded          = 0;
+
+    int publish_before = 0;
 
     const int valid = signal_number > 0 && signal_number < NSIG;
     if (!valid) {
@@ -108,16 +153,14 @@ int sigaction(int signal_number, const struct sigaction* action,
     }
 
     if (action != NULL) {
-        next_value.handler = (uintptr_t) ((action->sa_flags & SA_SIGINFO) != 0
-                                              ? (void*) action->sa_sigaction
-                                              : (void*) action->sa_handler);
+        const uintptr_t handler = astia_signal_requested_handler(action);
 
-        if (next_value.handler != (uintptr_t) SIG_DFL &&
-            next_value.handler != (uintptr_t) SIG_IGN)
-            next_value.handler = (uintptr_t) &astia_signal_dispatch;
-
-        next_value.mask  = action->sa_mask;
-        next_value.flags = (uint32_t) action->sa_flags;
+        encoded            = astia_signal_encode(handler, action->sa_flags);
+        next_value.handler = astia_signal_uses_dispatch(handler)
+                                 ? (uintptr_t) &astia_signal_dispatch
+                                 : handler;
+        next_value.mask    = action->sa_mask;
+        next_value.flags   = (uint32_t) action->sa_flags;
         /* sa_restorer is not part of the POSIX interface.  In particular,
            callers such as zsh initialize the handler, mask, and flags but
            leave this extension member indeterminate.  Do not pass that
@@ -125,23 +168,46 @@ int sigaction(int signal_number, const struct sigaction* action,
            restorer for every ordinary sigaction call. */
         next_value.restorer = (uintptr_t) &astia_signal_trampoline;
         next                = &next_value;
+        /* A new handler must be visible before the kernel can deliver to
+           its trampoline, otherwise the dispatcher would still run the
+           previous handler.  Ignoring or defaulting the signal may publish
+           after the kernel call: a delivery in that window either runs the
+           old handler or does not run one at all. */
+        publish_before = astia_signal_uses_dispatch(handler);
     }
 
-    if (old_action != NULL)
-        previous = astia_signal_actions[signal_number];
+    previous_handler =
+        atomic_load_explicit(&astia_signal_handlers[signal_number], memory_order_acquire);
 
-    const long rc = __astia_process_sigaction(signal_number, next, NULL);
+    if (publish_before)
+        astia_signal_publish(signal_number, encoded);
+
+    const long rc = __astia_process_sigaction(signal_number, next,
+                                              old_action == NULL ? NULL : &previous);
     if (rc < 0) {
+        if (publish_before)
+            astia_signal_publish(signal_number, previous_handler);
+
         errno = (int) -rc;
 
         return -1;
     }
 
-    if (old_action != NULL)
-        *old_action = previous;
+    if (action != NULL && !publish_before)
+        astia_signal_publish(signal_number, encoded);
 
-    if (action != NULL)
-        astia_signal_actions[signal_number] = *action;
+    if (old_action != NULL) {
+        const uintptr_t old_handler = astia_signal_uses_dispatch(previous.handler)
+                                          ? previous_handler
+                                          : previous.handler;
+
+        old_action->sa_handler  = astia_signal_uses_dispatch(old_handler)
+                                      ? (sighandler_t) astia_signal_decode(old_handler)
+                                      : (sighandler_t) old_handler;
+        old_action->sa_mask     = previous.mask;
+        old_action->sa_flags    = (int) previous.flags;
+        old_action->sa_restorer = previous.restorer;
+    }
 
     return 0;
 }
