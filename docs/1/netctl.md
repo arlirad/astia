@@ -12,11 +12,22 @@ netctl link set IF up|down
 netctl link set IF mtu N
 netctl addr set IF IP[/PREFIX]
 netctl addr del IF IP[/PREFIX]
+netctl addr gateway set IF GW
+netctl addr gateway del IF
 ```
 
 `show` prints one line per interface with its addresses nested underneath
-(`inet:` lines), the shape `ip addr` users expect.  `link` prints the
-interface lines only; `addr` prints the same nested tree.
+(`inet:` lines), the shape `ip addr` users expect.  An address with a default
+gateway carries it as `via GW`:
+
+```text
+1:	eth0	ethernet	1500	admin-up,up	52:54:00:12:34:56
+	inet:	192.168.0.77/24 via 192.168.0.1
+```
+
+`link` prints the interface lines only; `addr` prints the same nested tree.
+`addr gateway set` stores one default gateway per protocol on the interface;
+`addr gateway del` removes it.
 
 Mutation requests require effective UID 0.  The kernel answers every request
 with either an acknowledgement (`error == 0`) or an error message carrying the
