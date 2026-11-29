@@ -1,8 +1,12 @@
 #include <astia/arch/layout.hpp>
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/user_layout.hpp>
+#include <astia/atomic.hpp>
 #ifndef ASTIA_HOST_TEST
 #include <astia/arch/cpu.hpp>
+
+#include "smp.hpp"
 #endif
 #include <astia/mm/frame_allocator.hpp>
 
@@ -19,17 +23,27 @@ extern "C" char boot_stack_top[];
 // and semantics are arch-neutral, the entry encoding is not.
 //
 // Table access does not lean on a 1:1 (identity) mapping:
-//   - the *active* map reaches its own tables through the recursive slot:
-//     every root reserves PML4[510] pointing back at itself, so each table
-//     on a walk to `virt` sits at a virtual address derived from `virt`
-//     alone (see alias());
-//   - any other map resolves table frames through the kernel direct map
+//   - a map reaches its own root through the recursive slot only while the
+//     root register of *this* CPU holds that map's root: every root reserves
+//     PML4[510] pointing back at itself, so the root page sits at an address
+//     derived from the window alone (see alias()). The licence is the CR3
+//     value read back from the register, not a global "last activated" cache:
+//     another CPU activating a map must never let this CPU walk that map
+//     through the window it opened for a different one;
+//   - every other table frame resolves through the kernel direct map
 //     (kernel_base + phys), which covers every frame no matter where in
 //     physical memory it sits;
 //   - only before the first activate() — early construction and host unit
 //     tests, where `phys` is a real pointer — does access fall back to the
 //     identity window.
 namespace astia::arch {
+#ifdef ASTIA_HOST_TEST
+    // Host tests model the other CPUs' TLBs by defining this symbol; the
+    // weak default makes the production invalidation paths link unchanged.
+    extern "C" void astia_host_tlb_invalidate(paddr_t root, vaddr_t virt)
+        __attribute__((weak));
+#endif
+
     namespace {
         constexpr u64 entry_present       = 1ull << 0;
         constexpr u64 entry_writable      = 1ull << 1;
@@ -43,6 +57,15 @@ namespace astia::arch {
         // Physical base of a table/4 KiB page lives in bits 51:12.
         constexpr u64 address_mask = 0x000FFFFFFFFFF000ull;
 
+        // The entry field spans bits 51:12, and MAXPHYADDR is at most 52
+        // bits, so no physical address may set a bit at or above 52. A wider
+        // value masked into an entry would silently alias a different frame.
+        constexpr u64 max_physical_address = (1ull << 52) - 1;
+
+        constexpr bool physical_encodable(paddr_t phys) {
+            return (phys & ~max_physical_address) == 0;
+        }
+
         // Top-level slots [256, 512) form the canonical higher half — slot
         // 256 is exactly kernel_base (0xFFFF800000000000). That is the
         // "kernel half" create() shares from a parent into a child.
@@ -53,6 +76,17 @@ namespace astia::arch {
         // is arch::recursive_base). create() writes it after any parent copy,
         // and map_4k/map_2m/unmap refuse to operate inside the window.
         constexpr usz recursive_slot = 510;
+
+        /// True when `table` has no present entry at any level. An empty
+        /// page table can be returned to the frame allocator.
+        bool table_empty(const u64* table) {
+            for (usz i = 0; i < 512; ++i) {
+                if ((table[i] & entry_present) != 0)
+                    return false;
+            }
+
+            return true;
+        }
 
         // Release only page-table frames. User leaf frames belong to VMAs;
         // higher-half tables may be shared with the kernel map.
@@ -75,11 +109,44 @@ namespace astia::arch {
             mm::kernel_frames().release(frame);
         }
 
-        // The map currently installed in the hardware root register — set by
-        // activate(). Null before the first activation and always null in
-        // host unit tests, which is exactly when table access has to use
-        // physical pointers instead of the recursive window.
-        const page_map* active_map = nullptr;
+#ifndef ASTIA_HOST_TEST
+        // True once any address space has been loaded: from then on the kernel
+        // direct map is what non-root tables are reached through. Stays false
+        // before the first activate(). Across CPUs only ever transitions
+        // false -> true, all of them storing the same value.
+        astia::atomic<bool> paging_ready{false};
+#else
+        constexpr u32 host_cpu_limit = 8;
+
+        // Host tests model the CR3 register, one slot per CPU. They select the
+        // CPU they are acting as and load roots through activate(); nothing
+        // here is compiled into the kernel.
+        paddr_t host_active_roots[host_cpu_limit]{};
+        u32     host_current_cpu = 0;
+#endif
+
+        /// The root this CPU is actually running (CR3). Comparing against it
+        /// is what confines the recursive window to the map it was opened for:
+        /// CR3 is per-CPU, so a switch on another CPU cannot change it here.
+        paddr_t installed_root() {
+#ifdef ASTIA_HOST_TEST
+            return host_active_roots[host_current_cpu];
+#else
+            u64 value;
+
+            asm volatile("mov %%cr3, %0" : "=r"(value) : : "memory");
+
+            return value & address_mask;
+#endif
+        }
+
+        // Serialises the parent/child registry against kernel-half slot
+        // publication: create() copies the parent's kernel half and links the
+        // child under this lock, and a newly populated kernel slot is copied
+        // to every linked descendant under the same lock. Table allocation,
+        // unlinking and empty-table release take it too, so a table cannot be
+        // freed while another map is adopting or publishing it.
+        core::spinlock kernel_slot_lock;
 
         enum class table_level {
             root,
@@ -136,8 +203,9 @@ namespace astia::arch {
             return bits;
         }
 
+#ifndef ASTIA_HOST_TEST
         /// Virtual address of the table page at `level` on the path to
-        /// `virt` inside the *active* map — meaningful only while that path
+        /// `virt` inside the *running* map — meaningful only while that path
         /// is present, which every caller arranges (create, an already
         /// checked/created entry further up, or the self-entry). The first
         /// index must select the recursive slot — that is what enters the
@@ -169,22 +237,38 @@ namespace astia::arch {
 
             return recursive_base | (a2 << 30) | (a3 << 21) | (a4 << 12);
         }
+#endif
 
         /// A table *frame* as a pointer, for tables belonging to maps that
         /// are not active: through the kernel direct map once it runs (it is
         /// shared into every active map), through the identity window before
         /// that and in host tests.
         u64* phys_ptr(paddr_t phys) {
-            if (active_map != nullptr)
+#ifdef ASTIA_HOST_TEST
+            return reinterpret_cast<u64*>(phys);
+#else
+            if (paging_ready.load(astia::memory_order::relaxed))
                 return reinterpret_cast<u64*>(kernel_base + phys);
 
             return reinterpret_cast<u64*>(phys);
+#endif
         }
 
-        /// `owner`'s root-table page.
+        /// `owner`'s root-table page. The recursive alias is valid only when
+        /// this CPU's root register holds `owner` — then the window it walks
+        /// was opened by that map, on this CPU.
         u64* root_table(const page_map& owner) {
-            if (active_map == &owner)
+#ifdef ASTIA_HOST_TEST
+            if (owner.root() == installed_root()) {
+                // A user process cannot map recursive_base; model the window
+                // as the page the simulated root register points at.
+                return reinterpret_cast<u64*>(installed_root());
+            }
+#else
+            if (paging_ready.load(astia::memory_order::relaxed) &&
+                owner.root() == installed_root())
                 return reinterpret_cast<u64*>(alias(table_level::root, 0));
+#endif
 
             return phys_ptr(owner.root());
         }
@@ -218,12 +302,11 @@ namespace astia::arch {
 
         /// The next-level table on `virt`'s walk, given the entry pointing
         /// at it (which the caller has verified present or just created).
+        /// The table frame is reached through the direct map, which is valid
+        /// for every page_map, so a walk of a non-running map never touches
+        /// this CPU's recursive window.
         u64* next_table(const page_map& owner, vaddr_t virt, table_level level,
                         u64 entry) {
-            /* The active_map cache can lag a CR3 switch performed by the
-               scheduler or an exec staging path.  The recursive alias is
-               therefore unsafe as a write target here: use the direct map
-               of the table frame, which is valid for every page_map. */
             (void) owner;
             (void) virt;
             (void) level;
@@ -282,17 +365,43 @@ namespace astia::arch {
 
             return true;
         }
+
+        /// Other CPUs only need to act when a translation they may have
+        /// cached stops being valid: the entry was present before the write,
+        /// or a 2 MiB entry covering it was just split. A fresh mapping has
+        /// no cached translation to drop.
+        void commit_leaf_change(const page_map& owner, vaddr_t virt, bool was_cached) {
+            page_map::invalidate(virt);
+
+            if (!was_cached)
+                return;
+
+#ifdef ASTIA_HOST_TEST
+            if (astia_host_tlb_invalidate != nullptr)
+                astia_host_tlb_invalidate(owner.root(), virt);
+#else
+            x86_64::smp::shootdown_tlb(owner.root(), virt,
+                                       pml4_index(virt) >= kernel_slot);
+#endif
+        }
     } // namespace
 
     page_map::page_map(page_map&& other) noexcept
-        : _root(other._root), _parent(other._parent) {
-        other._root   = 0;
-        other._parent = nullptr;
+        : _root(other._root), _parent(other._parent), _first_child(other._first_child),
+          _next_sibling(other._next_sibling) {
+        migrate_registry(other);
+
+        other._root         = 0;
+        other._parent       = nullptr;
+        other._first_child  = nullptr;
+        other._next_sibling = nullptr;
     }
 
     page_map::~page_map() {
         if (!valid())
             return;
+
+        unlink_from_parent();
 #ifndef ASTIA_HOST_TEST
         interrupt_guard gate;
 #endif
@@ -317,11 +426,107 @@ namespace astia::arch {
 
             _root         = other._root;
             _parent       = other._parent;
-            other._root   = 0;
-            other._parent = nullptr;
+            _first_child  = other._first_child;
+            _next_sibling = other._next_sibling;
+
+            migrate_registry(other);
+
+            other._root         = 0;
+            other._parent       = nullptr;
+            other._first_child  = nullptr;
+            other._next_sibling = nullptr;
         }
 
         return *this;
+    }
+
+    void page_map::migrate_registry(page_map& source) {
+        interrupt_spinlock_guard guard(kernel_slot_lock);
+
+        if (source._parent != nullptr) {
+            auto*     parent = const_cast<page_map*>(source._parent);
+            page_map* link   = parent->_first_child;
+
+            if (link == &source) {
+                parent->_first_child = this;
+            }
+            else {
+                while (link != nullptr && link->_next_sibling != &source) {
+                    link = link->_next_sibling;
+                }
+
+                if (link != nullptr)
+                    link->_next_sibling = this;
+            }
+        }
+
+        for (page_map* child = _first_child; child != nullptr;
+             child           = child->_next_sibling) {
+            child->_parent = this;
+        }
+
+        source._first_child  = nullptr;
+        source._next_sibling = nullptr;
+    }
+
+    void page_map::unlink_from_parent() {
+        if (_parent == nullptr)
+            return;
+
+        interrupt_spinlock_guard guard(kernel_slot_lock);
+
+        auto*     parent = const_cast<page_map*>(_parent);
+        page_map* link   = parent->_first_child;
+
+        if (link == this) {
+            parent->_first_child = _next_sibling;
+        }
+        else {
+            while (link != nullptr && link->_next_sibling != this) {
+                link = link->_next_sibling;
+            }
+
+            if (link != nullptr)
+                link->_next_sibling = _next_sibling;
+        }
+
+        _next_sibling = nullptr;
+    }
+
+    /// Caller holds kernel_slot_lock. A kernel-half top-level entry is shared
+    /// with the parent and children by create()/publish_kernel_entry(), so the
+    /// table frame it points at must survive while any of them still use it.
+    bool page_map::slot_is_shared(usz slot) const {
+        const u64 entry = phys_ptr(_root)[slot];
+
+        if ((entry & entry_present) == 0)
+            return false;
+
+        if (_parent != nullptr && phys_ptr(_parent->_root)[slot] == entry)
+            return true;
+
+        for (const page_map* child = _first_child; child != nullptr;
+             child                 = child->_next_sibling) {
+            if (phys_ptr(child->_root)[slot] == entry)
+                return true;
+        }
+
+        return false;
+    }
+
+    void page_map::publish_kernel_entry(usz slot, u64 entry) {
+        interrupt_spinlock_guard guard(kernel_slot_lock);
+
+        publish_kernel_entry_locked(slot, entry);
+    }
+
+    void page_map::publish_kernel_entry_locked(usz slot, u64 entry) {
+        phys_ptr(_root)[slot] = entry;
+
+        for (page_map* child = _first_child; child != nullptr;
+             child           = child->_next_sibling) {
+            child->publish_kernel_entry_locked(slot, entry);
+        }
     }
 
     page_map page_map::create(const page_map* parent) {
@@ -334,15 +539,21 @@ namespace astia::arch {
         u64*     dst = phys_ptr(frame);
 
         if (parent != nullptr && parent->valid()) {
-            // Share the parent's kernel-half top-level entries: the same
-            // table frames, so the hardware walk from a child address space
-            // sees every kernel mapping — including ones the kernel adds
-            // after this child was created (they land in the shared tables).
-            const u64* src = root_table(*parent);
+            // Share the parent's kernel-half top-level entries and link this
+            // map into the parent's registry under one lock: a slot the
+            // kernel populates concurrently is then either copied here or
+            // published to this map after it is linked, never missed.
+            interrupt_spinlock_guard guard(kernel_slot_lock);
+            const u64*               src = root_table(*parent);
 
             for (usz i = kernel_slot; i < 512; ++i) {
                 dst[i] = src[i];
             }
+
+            auto* parent_map = const_cast<page_map*>(parent);
+
+            map._next_sibling        = parent_map->_first_child;
+            parent_map->_first_child = &map;
         }
 
         // The recursive slot is never shared: each map points it back at its
@@ -363,35 +574,62 @@ namespace astia::arch {
         if ((virt & 0xfff) != 0 || (phys & 0xfff) != 0)
             return false;
 
+        if (!physical_encodable(phys))
+            return false;
+
         if (pml4_index(virt) == recursive_slot) {
             return false; // reserved for the map's self-reference
         }
 
-        u64* pml4 = root_table(*this);
-        u64* pdpt =
-            ensure_table(*this, virt, table_level::pdpt, pml4[pml4_index(virt)], flags);
-        if (pdpt == nullptr)
-            return false;
+        const usz slot = pml4_index(virt);
 
-        u64* pd =
-            ensure_table(*this, virt, table_level::pd, pdpt[pdpt_index(virt)], flags);
-        if (pd == nullptr)
-            return false;
+        bool split  = false;
+        bool cached = false;
 
-        u64& pde = pd[pd_index(virt)];
+        {
+            interrupt_spinlock_guard guard(kernel_slot_lock);
 
-        if ((pde & (entry_present | entry_huge)) == (entry_present | entry_huge)) {
-            if (!split_2m(*this, virt, pde))
+            u64* pml4 = root_table(*this);
+
+            const bool new_kernel_slot =
+                slot >= kernel_slot && (pml4[slot] & entry_present) == 0;
+
+            u64* pdpt = ensure_table(*this, virt, table_level::pdpt, pml4[slot], flags);
+            if (pdpt == nullptr)
                 return false;
+
+            if (new_kernel_slot)
+                publish_kernel_entry_locked(slot, pml4[slot]);
+
+            u64* pd =
+                ensure_table(*this, virt, table_level::pd, pdpt[pdpt_index(virt)], flags);
+            if (pd == nullptr)
+                return false;
+
+            u64& pde = pd[pd_index(virt)];
+
+            if ((pde & (entry_present | entry_huge)) == (entry_present | entry_huge)) {
+                if (!split_2m(*this, virt, pde))
+                    return false;
+
+                split = true;
+            }
+
+            u64* pt = ensure_table(*this, virt, table_level::pt, pde, flags);
+            if (pt == nullptr)
+                return false;
+
+            u64& pte = pt[pt_index(virt)];
+
+            const u64 previous = pte;
+            const u64 leaf     = (phys & address_mask) | to_leaf(flags);
+
+            pte = leaf;
+
+            cached = split || ((previous & entry_present) != 0 && previous != leaf);
         }
 
-        u64* pt = ensure_table(*this, virt, table_level::pt, pde, flags);
-        if (pt == nullptr)
-            return false;
-
-        pt[pt_index(virt)] = (phys & address_mask) | to_leaf(flags);
-
-        invalidate(virt);
+        commit_leaf_change(*this, virt, cached);
 
         return true;
     }
@@ -403,35 +641,57 @@ namespace astia::arch {
         if ((virt & 0x1fffff) != 0 || (phys & 0x1fffff) != 0)
             return false;
 
+        if (!physical_encodable(phys))
+            return false;
+
         if (pml4_index(virt) == recursive_slot) {
             return false; // reserved for the map's self-reference
         }
 
-        u64* pml4 = root_table(*this);
-        u64* pdpt =
-            ensure_table(*this, virt, table_level::pdpt, pml4[pml4_index(virt)], flags);
-        if (pdpt == nullptr)
-            return false;
+        const usz slot = pml4_index(virt);
 
-        u64& pdpe = pdpt[pdpt_index(virt)];
+        bool cached = false;
 
-        if ((pdpe & (entry_present | entry_huge)) == (entry_present | entry_huge)) {
-            return false; // 1 GiB page in the way; not supported.
+        {
+            interrupt_spinlock_guard guard(kernel_slot_lock);
+
+            u64* pml4 = root_table(*this);
+
+            const bool new_kernel_slot =
+                slot >= kernel_slot && (pml4[slot] & entry_present) == 0;
+
+            u64* pdpt = ensure_table(*this, virt, table_level::pdpt, pml4[slot], flags);
+            if (pdpt == nullptr)
+                return false;
+
+            if (new_kernel_slot)
+                publish_kernel_entry_locked(slot, pml4[slot]);
+
+            u64& pdpe = pdpt[pdpt_index(virt)];
+
+            if ((pdpe & (entry_present | entry_huge)) == (entry_present | entry_huge)) {
+                return false; // 1 GiB page in the way; not supported.
+            }
+
+            u64* pd = ensure_table(*this, virt, table_level::pd, pdpe, flags);
+            if (pd == nullptr)
+                return false;
+
+            u64& pde = pd[pd_index(virt)];
+
+            const u64 previous = pde;
+            const u64 leaf     = (phys & (~0ull << 21)) | to_leaf(flags) | entry_huge;
+
+            if ((previous & entry_present) != 0 && (previous & entry_huge) == 0) {
+                return false; // a 4 KiB table already covers this 2 MiB slot.
+            }
+
+            pde = leaf;
+
+            cached = (previous & entry_present) != 0 && previous != leaf;
         }
 
-        u64* pd = ensure_table(*this, virt, table_level::pd, pdpe, flags);
-        if (pd == nullptr)
-            return false;
-
-        u64& pde = pd[pd_index(virt)];
-
-        if ((pde & entry_present) != 0 && (pde & entry_huge) == 0) {
-            return false; // a 4 KiB table already covers this 2 MiB slot.
-        }
-
-        pde = (phys & (~0ull << 21)) | to_leaf(flags) | entry_huge;
-
-        invalidate(virt);
+        commit_leaf_change(*this, virt, cached);
 
         return true;
     }
@@ -444,30 +704,65 @@ namespace astia::arch {
             return false; // reserved for the map's self-reference
         }
 
-        const u64 pml4e = root_table(*this)[pml4_index(virt)];
+        const usz slot = pml4_index(virt);
 
-        if ((pml4e & entry_present) == 0)
-            return false;
+        {
+            interrupt_spinlock_guard guard(kernel_slot_lock);
 
-        const u64 pdpe =
-            next_table(*this, virt, table_level::pdpt, pml4e)[pdpt_index(virt)];
+            u64& pml4e = root_table(*this)[slot];
 
-        if ((pdpe & (entry_present | entry_huge)) != entry_present)
-            return false;
+            if ((pml4e & entry_present) == 0)
+                return false;
 
-        const u64 pde = next_table(*this, virt, table_level::pd, pdpe)[pd_index(virt)];
+            u64* pdpt = next_table(*this, virt, table_level::pdpt, pml4e);
 
-        if ((pde & (entry_present | entry_huge)) != entry_present)
-            return false;
+            u64& pdpe = pdpt[pdpt_index(virt)];
 
-        u64& pte = next_table(*this, virt, table_level::pt, pde)[pt_index(virt)];
+            if ((pdpe & (entry_present | entry_huge)) != entry_present)
+                return false;
 
-        if ((pte & entry_present) == 0)
-            return false;
+            u64* pd = next_table(*this, virt, table_level::pd, pdpe);
 
-        pte = 0;
+            u64& pde = pd[pd_index(virt)];
 
-        invalidate(virt);
+            if ((pde & (entry_present | entry_huge)) != entry_present)
+                return false;
+
+            const u64 pt_frame = pde & address_mask;
+
+            u64* pt = next_table(*this, virt, table_level::pt, pde);
+
+            u64& pte = pt[pt_index(virt)];
+
+            if ((pte & entry_present) == 0)
+                return false;
+
+            pte = 0;
+
+            if (table_empty(pt)) {
+                const u64 pd_frame = pdpe & address_mask;
+
+                pde = 0;
+
+                mm::kernel_frames().release(pt_frame);
+
+                if (table_empty(pd)) {
+                    const u64 pdpt_frame = pml4e & address_mask;
+
+                    pdpe = 0;
+
+                    mm::kernel_frames().release(pd_frame);
+
+                    if (table_empty(pdpt) && !slot_is_shared(slot)) {
+                        pml4e = 0;
+
+                        mm::kernel_frames().release(pdpt_frame);
+                    }
+                }
+            }
+        }
+
+        commit_leaf_change(*this, virt, true);
 
         return true;
     }
@@ -497,12 +792,16 @@ namespace astia::arch {
 
         u64& pte = next_table(*this, virt, table_level::pt, pde)[pt_index(virt)];
 
-        if ((pte & entry_present) == 0)
+        const u64 previous = pte;
+
+        if ((previous & entry_present) == 0)
             return false;
 
-        pte = (pte & address_mask) | to_leaf(flags);
+        const u64 leaf = (previous & address_mask) | to_leaf(flags);
 
-        invalidate(virt);
+        pte = leaf;
+
+        commit_leaf_change(*this, virt, previous != leaf);
 
         return true;
     }
@@ -514,10 +813,13 @@ namespace astia::arch {
         const u64 pml4e = root_table(*this)[pml4_index(virt)];
 
         if ((pml4e & entry_present) == 0) {
-            // Nothing of our own here; a parent (normally the kernel map)
-            // may own the address — e.g. a kernel mapping that appeared
-            // after this map was created.
-            return _parent != nullptr ? _parent->translate(virt) : invalid;
+            // Nothing of our own here. Only the kernel half is shared through
+            // the parent registry (a kernel slot populated after this map was
+            // created); a user mapping in the parent is never this map's.
+            if (_parent != nullptr && pml4_index(virt) >= kernel_slot)
+                return _parent->translate(virt);
+
+            return invalid;
         }
 
         const u64 pdpe =
@@ -552,7 +854,8 @@ namespace astia::arch {
         const u64 pml4e = root_table(*this)[pml4_index(virt)];
 
         if ((pml4e & entry_present) == 0)
-            return _parent != nullptr && _parent->writable(virt);
+            return _parent != nullptr && pml4_index(virt) >= kernel_slot &&
+                   _parent->writable(virt);
 
         const u64 pdpe =
             next_table(*this, virt, table_level::pdpt, pml4e)[pdpt_index(virt)];
@@ -630,14 +933,24 @@ namespace astia::arch {
     }
 
     // Host-side unit tests (tests/) compile this file directly, but they run
-    // in user mode where `mov cr3` and `invlpg` are privileged — and there is
-    // no real paging to recurse through, so active_map must stay null there
-    // (its absence is what routes table access to physical pointers).
+    // in user mode where `mov cr3` and `invlpg` are privileged. There they
+    // record the root in the CPU-model slot instead, which is what the
+    // recursive-window comparison reads back.
     void page_map::activate() const {
-#ifndef ASTIA_HOST_TEST
-        active_map = this;
+#ifdef ASTIA_HOST_TEST
+        host_active_roots[host_current_cpu] = _root;
+#else
+        // Publish the new root only after the register holds it: a shootdown
+        // aimed at this CPU must not skip it while it still caches the old
+        // address space's user translations. Interrupts stay masked across
+        // the register write and the publication so an IPI cannot observe a
+        // half-done switch.
+        interrupt_guard gate;
+
+        paging_ready.store(true, astia::memory_order::relaxed);
 
         asm volatile("mov %0, %%cr3" : : "r"(_root) : "memory");
+        x86_64::smp::note_active_root(_root);
 #endif
     }
 
@@ -648,4 +961,22 @@ namespace astia::arch {
         (void) virt;
 #endif
     }
+
+#ifdef ASTIA_HOST_TEST
+    void host_page_map_run_on_cpu(u32 cpu) {
+        host_current_cpu = cpu < host_cpu_limit ? cpu : 0;
+    }
+
+    paddr_t host_page_map_installed_root() {
+        return host_active_roots[host_current_cpu];
+    }
+
+    void host_page_map_reset() {
+        for (usz cpu = 0; cpu < host_cpu_limit; ++cpu) {
+            host_active_roots[cpu] = 0;
+        }
+
+        host_current_cpu = 0;
+    }
+#endif
 } // namespace astia::arch

@@ -16,10 +16,12 @@ Returns zero or a negative errno.
 
 ## ERRORS
 
+- `-EACCES`: The caller is neither the object's owner nor privileged.
 - `-EFAULT`: Name is not readable userspace memory.
 - `-ENOENT`: The named object does not exist.
 - `-ESRCH`: There is no current process.
 
 ## NOTES
 
-Open references remain valid after unlink.
+Only the creator and privileged callers may remove a name.  Open references
+remain valid after unlink.

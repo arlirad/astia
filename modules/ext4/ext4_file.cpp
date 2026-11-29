@@ -22,7 +22,9 @@ namespace astia::ext4 {
     }
 
     core::task<i64> file::readv(span<const fs::buffer> buffers, u64 offset,
-                                core::cltoken token) {
+                                core::cltoken token, bool nonblock) {
+        (void) nonblock;
+
         if (_owner == nullptr)
             co_return error_t::ebadf;
 

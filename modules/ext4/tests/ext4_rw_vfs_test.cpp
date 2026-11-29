@@ -1,6 +1,7 @@
 #include "arena.hpp"
 
 #include <astia/fs.hpp>
+#include <astia/fs/device_node.hpp>
 #include <astia/fs/filesystem.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/frame_allocator.hpp>
@@ -9,6 +10,7 @@
 #include <astia/dev/blk/blkdev.hpp>
 #include <astia/dev/device_file.hpp>
 
+#include "devfs.hpp"
 #include "ext4.hpp"
 
 #include <cstdio>
@@ -202,8 +204,11 @@ namespace {
         bool _parking = false;
     };
 
-    fake_blkdev             fake_device;
-    astia::dev::device_file fake_file(&fake_device);
+    fake_blkdev                         fake_device;
+    astia::dev::device_file             fake_file(&fake_device);
+    astia::fs::filesystems::devfs       devfs_type;
+    astia::fs::filesystems::devfs_mount devfs_mount;
+    astia::fs::device_node_handle       fake_handle{};
 
     astia::core::task<astia::i64> image_read(void*, void* buffer, u32 length,
                                              u64 offset,
@@ -369,9 +374,22 @@ namespace {
             !check(astia::fs::init(), "fs init"))
             return false;
 
-        if (!check(astia::fs::register_device(
-                       "/dev/fake-ext4",
-                       astia::mm::shptr<astia::fs::file>::borrowed(&fake_file)) == 0,
+        devfs_type.attach(&devfs_mount);
+
+        if (!check(astia::fs::register_type(&devfs_type) == 0, "register devfs") ||
+            !check(astia::fs::mount_type("devfs", "/dev") == 0, "mount devfs") ||
+            !check(astia::fs::activate_device_namespace() == 0,
+                   "activate device namespace"))
+            return false;
+
+        astia::fs::device_node_descriptor descriptor{};
+
+        descriptor.name        = "fake-ext4";
+        descriptor.node        = astia::mm::shptr<astia::fs::file>::borrowed(&fake_file);
+        descriptor.type        = astia::fs::file_type::block;
+        descriptor.permissions = astia::fs::default_block_device_permissions;
+
+        if (!check(astia::fs::register_device_node(descriptor, fake_handle) == 0,
                    "register fake device"))
             return false;
 

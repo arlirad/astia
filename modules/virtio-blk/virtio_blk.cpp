@@ -144,10 +144,56 @@ namespace {
         uint16_t used_index        = 0;
         uint16_t notify_offset     = 0;
         bool     enabled           = false;
+        bool     descriptor_in_use[queue_limit]{};
 
         descriptor* descriptors() const {
             return reinterpret_cast<descriptor*>(
                 static_cast<unsigned char*>(memory.data()) + descriptor_offset);
+        }
+
+        bool allocate_descriptors(unsigned count, unsigned& head) {
+            if (count == 0 || count > size)
+                return false;
+
+            for (unsigned start = 0; start + count <= size; ++start) {
+                bool available = true;
+
+                for (unsigned index = 0; index < count; ++index) {
+                    if (descriptor_in_use[start + index]) {
+                        available = false;
+
+                        break;
+                    }
+                }
+
+                if (!available)
+                    continue;
+
+                for (unsigned index = 0; index < count; ++index) {
+                    descriptor_in_use[start + index] = true;
+                }
+
+                head = start;
+
+                return true;
+            }
+
+            return false;
+        }
+
+        void release_descriptors(unsigned head, unsigned count) {
+            for (unsigned index = 0; index < count && head + index < size; ++index) {
+                descriptor_in_use[head + index] = false;
+            }
+        }
+
+        bool descriptors_available() const {
+            for (unsigned index = 0; index < size; ++index) {
+                if (descriptor_in_use[index])
+                    return false;
+            }
+
+            return true;
         }
 
         available_ring* available() const {
@@ -169,6 +215,10 @@ namespace {
 
             available_index = 0;
             used_index      = 0;
+
+            for (unsigned index = 0; index < queue_limit; ++index) {
+                descriptor_in_use[index] = false;
+            }
         }
     };
 
@@ -178,6 +228,20 @@ namespace {
 
     long device_status_error(unsigned status) {
         return status == status_unsupp ? -95 : -5;
+    }
+
+    constexpr unsigned chain_descriptors(unsigned data_length) {
+        return data_length == 0 ? 2u : 3u;
+    }
+
+    // A request's DMA buffer and descriptor chain may be recycled only once the
+    // device can no longer touch them: either it published the chain to the used
+    // ring (acknowledged) or a queue/device reset was confirmed to have stopped
+    // the device.  Any other outcome quarantines the request and fails the
+    // controller, because a late device write into freed memory cannot be
+    // recovered from.
+    constexpr bool can_reclaim_request(bool acknowledged, bool reset_confirmed) {
+        return acknowledged || reset_confirmed;
     }
 
     uint8_t pci_byte(const astia::hw::pci_device* pci, uint16_t offset) {
@@ -521,14 +585,9 @@ namespace {
             pending.result    = -19;
 
             if (!quiesce_safe) {
-                if (pending.io == nullptr)
-                    return;
+                quarantine(pending, pending.request);
 
-                pending.request.abandon();
-
-                pending.hardware_done = true;
-
-                if (pending.io->device_state() != nullptr)
+                if (pending.io != nullptr && pending.io->device_state() != nullptr)
                     pending.io->wake();
 
                 return;
@@ -542,6 +601,7 @@ namespace {
             }
             else {
                 pending.request.release();
+                _requestqueue.release_descriptors(pending.head, pending.count);
 
                 pending = {};
             }
@@ -617,16 +677,41 @@ namespace {
             dma                 request{};
             astia::io::request* io            = nullptr;
             long                result        = 0;
-            bool                completed     = false;
+            unsigned            head          = 0;
+            unsigned            count         = 0;
             unsigned            length        = 0;
             unsigned            data_offset   = 64;
             unsigned            status_offset = 0;
+            uint32_t            used_length   = 0;
             bool                write         = false;
             bool                flush         = false;
             bool                canceled      = false;
             bool                active        = false;
+            bool                device_done   = false;
+            bool                completed     = false;
             bool                hardware_done = false;
-        } pending{};
+            bool                quarantined   = false;
+        } pending{}, sync{};
+
+        bool unexpected_completion = false;
+
+        bool confirm_device_stopped() {
+            const bool reset_confirmed = reset_queue_after_timeout();
+            if (!reset_confirmed)
+                failed = true;
+
+            return reset_confirmed;
+        }
+
+        void quarantine(pending_request& state, dma& request) {
+            if (state.quarantined)
+                return;
+
+            request.abandon();
+
+            state.hardware_done = false;
+            state.quarantined   = true;
+        }
 
         bool valid_transfer(unsigned length, uint64_t offset, bool write) const {
             if (!started || failed || length > astia_virtio_blk::max_transfer ||
@@ -636,8 +721,9 @@ namespace {
             return !write || write_supported;
         }
 
-        bool enqueue(dma& request, unsigned data_offset, unsigned data_length, bool write,
-                     unsigned status_offset, unsigned type, uint64_t offset) {
+        bool enqueue(dma& request, unsigned head, unsigned data_offset,
+                     unsigned data_length, bool write, unsigned status_offset,
+                     unsigned type, uint64_t offset) {
             auto* bytes  = static_cast<unsigned char*>(request.data());
             auto* header = reinterpret_cast<uint32_t*>(bytes);
 
@@ -649,25 +735,26 @@ namespace {
 
             descriptor* descriptors = _requestqueue.descriptors();
 
-            descriptors[0] = descriptor{request.physical(), 16, descriptor_next, 1};
+            descriptors[head] = descriptor{request.physical(), 16, descriptor_next,
+                                           static_cast<uint16_t>(head + 1)};
 
             if (data_length != 0) {
-                descriptors[1] =
+                descriptors[head + 1] =
                     descriptor{request.physical() + data_offset, data_length,
                                static_cast<uint16_t>(descriptor_next |
                                                      (write ? 0 : descriptor_write)),
-                               2};
-                descriptors[2] = descriptor{request.physical() + status_offset, 1,
-                                            descriptor_write, 0};
+                               static_cast<uint16_t>(head + 2)};
+                descriptors[head + 2] = descriptor{request.physical() + status_offset, 1,
+                                                   descriptor_write, 0};
             }
             else {
-                descriptors[1] = descriptor{request.physical() + status_offset, 1,
-                                            descriptor_write, 0};
+                descriptors[head + 1] = descriptor{request.physical() + status_offset, 1,
+                                                   descriptor_write, 0};
             }
 
             available_ring* available = _requestqueue.available();
 
-            available->ring[_requestqueue.available_index % _requestqueue.size] = 0;
+            available->ring[_requestqueue.available_index % _requestqueue.size] = head;
 
             memory_barrier();
             ++_requestqueue.available_index;
@@ -697,9 +784,11 @@ namespace {
         }
 
         int complete_with_error(long result) {
-            pending.result        = result;
-            pending.completed     = true;
-            pending.hardware_done = true;
+            pending.result    = result;
+            pending.completed = true;
+
+            if (!pending.hardware_done)
+                quarantine(pending, pending.request);
 
             if (pending.io != nullptr && pending.io->device_state() != nullptr)
                 pending.io->wake();
@@ -710,86 +799,204 @@ namespace {
         int fail_device() {
             _requestqueue.used_index = _requestqueue.used()->index;
 
-            if (!reset_queue_after_timeout())
-                failed = true;
+            const bool reset_confirmed = confirm_device_stopped();
+
+            if (can_reclaim_request(pending.device_done, reset_confirmed))
+                pending.hardware_done = true;
 
             return complete_with_error(-5);
         }
 
-        long wait(dma& request, unsigned data_length, unsigned status_offset,
-                  void* buffer, bool write) {
+        void reap_used() {
             volatile used_ring* used = _requestqueue.used();
 
-            bool completed = false;
-            bool observed  = false;
+            while (used->index != _requestqueue.used_index) {
+                const volatile used_element& element =
+                    used->ring[_requestqueue.used_index % _requestqueue.size];
+
+                ++_requestqueue.used_index;
+
+                const uint32_t id     = element.id;
+                const uint32_t length = element.length;
+
+                bool known = false;
+
+                if (pending.active && id == pending.head) {
+                    pending.used_length = length;
+                    pending.device_done = true;
+                    known               = true;
+                }
+
+                if (sync.active && id == sync.head) {
+                    sync.used_length = length;
+                    sync.device_done = true;
+                    known            = true;
+                }
+
+                if (!known)
+                    unexpected_completion = true;
+            }
+        }
+
+        long begin_sync(dma& request, const void* buffer, unsigned length,
+                        uint64_t offset, bool write) {
+            const unsigned status_offset = 64 + length;
+            const unsigned count         = chain_descriptors(length);
+            unsigned       head          = 0;
+
+            if (!_requestqueue.allocate_descriptors(count, head))
+                return -16;
+
+            const unsigned pages = astia_virtio_blk::page_count(status_offset + 1);
+
+            if (!request.allocate(pages)) {
+                _requestqueue.release_descriptors(head, count);
+
+                return -12;
+            }
+
+            if (write)
+                copy_bytes(static_cast<unsigned char*>(request.data()) + 64, buffer,
+                           length);
+
+            sync               = {};
+            sync.head          = head;
+            sync.count         = count;
+            sync.length        = length;
+            sync.status_offset = status_offset;
+            sync.write         = write;
+            sync.active        = true;
+
+            if (!enqueue(request, head, 64, length, write, status_offset,
+                         write ? _requestout : _requestin, offset)) {
+                request.release();
+                _requestqueue.release_descriptors(head, count);
+
+                sync = {};
+
+                return -5;
+            }
+
+            return 0;
+        }
+
+        long begin_flush(dma& request) {
+            const unsigned count = chain_descriptors(0);
+            unsigned       head  = 0;
+
+            if (!_requestqueue.allocate_descriptors(count, head))
+                return -16;
+
+            if (!request.allocate(1)) {
+                _requestqueue.release_descriptors(head, count);
+
+                return -12;
+            }
+
+            sync               = {};
+            sync.head          = head;
+            sync.count         = count;
+            sync.status_offset = 16;
+            sync.flush         = true;
+            sync.active        = true;
+
+            if (!enqueue(request, head, 0, 0, false, 16, _requestflush, 0)) {
+                request.release();
+                _requestqueue.release_descriptors(head, count);
+
+                sync = {};
+
+                return -5;
+            }
+
+            return 0;
+        }
+
+        long timeout_sync() {
+            const bool reset_confirmed = confirm_device_stopped();
+
+            sync.hardware_done = can_reclaim_request(false, reset_confirmed);
+
+            return -110;
+        }
+
+        long desync_sync() {
+            unexpected_completion = false;
+
+            const bool reset_confirmed = confirm_device_stopped();
+
+            sync.hardware_done = can_reclaim_request(false, reset_confirmed);
+
+            return -5;
+        }
+
+        long wait_sync(dma& request, void* buffer) {
+            bool observed = false;
 
             for (unsigned spin = 0; spin < timeout_spins; ++spin) {
                 memory_barrier();
+                reap_used();
 
-                if (used->index != _requestqueue.used_index) {
-                    const volatile used_element& element =
-                        used->ring[_requestqueue.used_index % _requestqueue.size];
-
-                    ++_requestqueue.used_index;
-
-                    observed  = true;
-                    completed = element.id == 0 && astia_virtio_blk::completion_length_ok(
-                                                       write ? _requestout : _requestin,
-                                                       data_length, element.length);
+                if (sync.device_done) {
+                    observed = true;
 
                     break;
                 }
 
+                if (unexpected_completion)
+                    return desync_sync();
+
                 asm volatile("pause");
             }
 
-            if (!completed) {
-                if (!observed && !reset_queue_after_timeout())
-                    failed = true;
+            if (!observed)
+                return timeout_sync();
 
-                return observed ? -5 : -110;
-            }
+            sync.hardware_done = can_reclaim_request(true, false);
+
+            const bool length_ok = astia_virtio_blk::completion_length_ok(
+                sync.write ? _requestout : _requestin, sync.length, sync.used_length);
+            if (!length_ok)
+                return -5;
 
             const uint8_t status =
-                static_cast<unsigned char*>(request.data())[status_offset];
+                static_cast<unsigned char*>(request.data())[sync.status_offset];
             if (status != status_ok)
                 return device_status_error(status);
 
-            if (!write && buffer != nullptr)
+            if (!sync.write && buffer != nullptr)
                 copy_bytes(buffer, static_cast<unsigned char*>(request.data()) + 64,
-                           data_length);
+                           sync.length);
 
-            return static_cast<long>(data_length);
+            return static_cast<long>(sync.length);
+        }
+
+        void finish_sync(dma& request) {
+            if (sync.hardware_done) {
+                request.release();
+                _requestqueue.release_descriptors(sync.head, sync.count);
+            }
+            else {
+                quarantine(sync, request);
+            }
+
+            sync = {};
         }
 
         long transfer(const void* buffer, unsigned length, uint64_t offset, bool write) {
             if (!valid_transfer(length, offset, write) || (write && !flush_supported))
                 return write ? -30 : -22;
 
-            const unsigned data_offset   = 64;
-            const unsigned status_offset = data_offset + length;
-            const unsigned pages = astia_virtio_blk::page_count(status_offset + 1);
-
             dma request;
 
-            if (!request.allocate(pages))
-                return -12;
+            const long started = begin_sync(request, buffer, length, offset, write);
+            if (started < 0)
+                return started;
 
-            if (write)
-                copy_bytes(static_cast<unsigned char*>(request.data()) + data_offset,
-                           buffer, length);
+            const long result =
+                wait_sync(request, write ? nullptr : const_cast<void*>(buffer));
 
-            if (!enqueue(request, data_offset, length, write, status_offset,
-                         write ? _requestout : _requestin, offset)) {
-                request.release();
-
-                return -5;
-            }
-
-            const long result = wait(request, length, status_offset,
-                                     write ? nullptr : const_cast<void*>(buffer), write);
-
-            request.release();
+            finish_sync(request);
 
             if (result < 0 || !write)
                 return result;
@@ -805,13 +1012,13 @@ namespace {
 
             dma request;
 
-            if (!request.allocate(1))
-                return -12;
+            const long started = begin_flush(request);
+            if (started < 0)
+                return started;
 
-            const bool queued = enqueue(request, 0, 0, false, 16, _requestflush, 0);
-            const long result = queued ? wait(request, 0, 16, nullptr, false) : -5;
+            const long result = wait_sync(request, nullptr);
 
-            request.release();
+            finish_sync(request);
 
             return result < 0 ? result : 0;
         }
@@ -831,14 +1038,24 @@ namespace {
                 return -22;
 
             const unsigned status_offset = 64 + io.length();
+            const unsigned count         = chain_descriptors(io.length());
             const unsigned pages = astia_virtio_blk::page_count(status_offset + 1);
+            unsigned       head  = 0;
+
+            if (!_requestqueue.allocate_descriptors(count, head))
+                return -16;
 
             pending = {};
 
-            if (!pending.request.allocate(pages))
+            if (!pending.request.allocate(pages)) {
+                _requestqueue.release_descriptors(head, count);
+
                 return -12;
+            }
 
             pending.io            = &io;
+            pending.head          = head;
+            pending.count         = count;
             pending.length        = io.length();
             pending.status_offset = status_offset;
             pending.write         = write;
@@ -849,9 +1066,10 @@ namespace {
                 copy_bytes(static_cast<unsigned char*>(pending.request.data()) + 64,
                            io.buffer(), io.length());
 
-            if (!enqueue(pending.request, 64, io.length(), write, status_offset,
+            if (!enqueue(pending.request, head, 64, io.length(), write, status_offset,
                          write ? _requestout : _requestin, io.offset())) {
                 pending.request.release();
+                _requestqueue.release_descriptors(head, count);
 
                 pending = {};
 
@@ -869,12 +1087,13 @@ namespace {
                 return -2;
 
             if (pending.completed) {
-                if (!pending.hardware_done) {
-                    volatile used_ring* used = _requestqueue.used();
+                if (!pending.hardware_done && !pending.quarantined) {
+                    reap_used();
 
-                    if (used->index != _requestqueue.used_index) {
-                        ++_requestqueue.used_index;
+                    unexpected_completion = false;
 
+                    if (pending.device_done) {
+                        pending.device_done   = false;
                         pending.hardware_done = true;
 
                         if (pending.io != nullptr &&
@@ -885,6 +1104,7 @@ namespace {
 
                 if (pending.io == nullptr && pending.hardware_done) {
                     pending.request.release();
+                    _requestqueue.release_descriptors(pending.head, pending.count);
 
                     pending = {};
                 }
@@ -893,16 +1113,15 @@ namespace {
             }
 
             if (io.timeout_expired()) {
-                const bool reaped = ring_reset && reset_queue_after_timeout();
-                if (!reaped) {
-                    pending.request.abandon();
+                const bool reset_confirmed = confirm_device_stopped();
 
-                    failed = true;
-                }
+                pending.result    = -110;
+                pending.completed = true;
 
-                pending.result        = -110;
-                pending.completed     = true;
-                pending.hardware_done = true;
+                if (can_reclaim_request(pending.device_done, reset_confirmed))
+                    pending.hardware_done = true;
+                else
+                    quarantine(pending, pending.request);
 
                 if (pending.io->device_state() != nullptr)
                     pending.io->wake();
@@ -910,22 +1129,27 @@ namespace {
                 return 0;
             }
 
+            reap_used();
+
             if (device_lost())
                 return fail_device();
 
-            volatile used_ring* used = _requestqueue.used();
+            if (!pending.device_done) {
+                if (!unexpected_completion)
+                    return 0;
 
-            if (used->index == _requestqueue.used_index)
-                return 0;
+                unexpected_completion = false;
 
-            const volatile used_element& element =
-                used->ring[_requestqueue.used_index % _requestqueue.size];
+                return complete_with_error(-5);
+            }
 
-            ++_requestqueue.used_index;
+            unexpected_completion = false;
+            pending.device_done   = false;
+            pending.hardware_done = true;
 
             const unsigned expected_length = pending.flush ? 0 : pending.length;
 
-            if (element.id != 0 || element.length < expected_length + 1)
+            if (pending.used_length < expected_length + 1)
                 return complete_with_error(-5);
 
             auto* bytes = static_cast<unsigned char*>(pending.request.data());
@@ -953,8 +1177,10 @@ namespace {
             if (!pending.flush) {
                 pending.flush         = true;
                 pending.status_offset = 16;
+                pending.hardware_done = false;
 
-                if (!enqueue(pending.request, 0, 0, false, 16, _requestflush, 0))
+                if (!enqueue(pending.request, pending.head, 0, 0, false, 16,
+                             _requestflush, 0))
                     return complete_with_error(-5);
 
                 return 0;
@@ -981,10 +1207,17 @@ namespace {
             if (!retain)
                 pending.io = nullptr;
 
-            pending.hardware_done = pending.hardware_done || quiescing ||
-                                    (ring_reset && reset_queue_after_timeout());
+            if (!pending.hardware_done && !quiescing) {
+                const bool reset_confirmed = confirm_device_stopped();
 
-            if (retain && pending.hardware_done && pending.io->device_state() != nullptr)
+                if (can_reclaim_request(pending.device_done, reset_confirmed))
+                    pending.hardware_done = true;
+                else
+                    quarantine(pending, pending.request);
+            }
+
+            if (retain && (pending.hardware_done || pending.quarantined) &&
+                pending.io->device_state() != nullptr)
                 pending.io->wake();
 
             return 0;
@@ -992,12 +1225,15 @@ namespace {
 
         bool complete_async(astia::io::request& io, long& result) {
             if (!pending.active || pending.io != &io || !pending.completed ||
-                !pending.hardware_done)
+                !(pending.hardware_done || pending.quarantined))
                 return false;
 
             result = pending.result;
 
-            pending.request.release();
+            if (!pending.quarantined) {
+                pending.request.release();
+                _requestqueue.release_descriptors(pending.head, pending.count);
+            }
 
             pending = {};
 
@@ -1138,7 +1374,15 @@ namespace {
 
                 co_return -ENODEV;
             }
-            if (astia::fs::register_device(_path, file) < 0) {
+
+            astia::fs::device_node_descriptor node{};
+
+            node.name        = _path + 5;
+            node.node        = file;
+            node.type        = astia::fs::file_type::block;
+            node.permissions = astia::fs::default_block_device_permissions;
+
+            if (astia::fs::register_device_node(node, _handle) < 0) {
                 device.release();
 
                 co_return -ENODEV;
@@ -1177,7 +1421,9 @@ namespace {
                 co_return astia::error_t::enone;
             if (_file) {
                 _file->detach();
-                (void) astia::fs::unregister_device(_path, _file);
+                (void) astia::fs::unregister_device_node(_handle);
+
+                _handle = {};
             }
             if (_file)
                 (void) _file->arm_quiescence_handler(quiescence_callback, this,
@@ -1337,6 +1583,7 @@ namespace {
         astia::mm::shptr<astia::dev::device>      _product;
         astia::mm::shptr<astia::dev::device_file> _file;
         char                                      _path[32]{};
+        astia::fs::device_node_handle             _handle{};
         astia::u64                                _teardown_token = 0;
     };
 

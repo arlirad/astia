@@ -9,18 +9,29 @@ namespace astia::dev {
         constexpr u32 max_ptys = 16;
 
         bool parse_index(const char* path, u32* index) {
-            if (path == nullptr || index == nullptr || path[0] != '/' || path[1] != 'p' ||
-                path[2] != 't' || path[3] != 's' || path[4] != '/' || path[5] == '\0')
+            if (path != nullptr && path[0] == '/')
+                ++path;
+
+            if (path == nullptr || index == nullptr || path[0] != 'p' || path[1] != 't' ||
+                path[2] != 's' || path[3] != '/' || path[4] == '\0')
                 return false;
 
             u32 value = 0;
 
-            for (u32 i = 5; path[i] != '\0'; ++i) {
-                if (path[i] < '0' || path[i] > '9' || value > 0xffffffffu / 10)
+            for (u32 i = 4; path[i] != '\0'; ++i) {
+                if (path[i] < '0' || path[i] > '9')
                     return false;
 
-                value = value * 10 + static_cast<u32>(path[i] - '0');
+                const u32 digit = static_cast<u32>(path[i] - '0');
+
+                if (value > (0xffffffffu - digit) / 10)
+                    return false;
+
+                value = value * 10 + digit;
             }
+
+            if (value >= max_ptys)
+                return false;
 
             *index = value;
 
@@ -52,8 +63,8 @@ namespace astia::dev {
             }
 
             core::task<i64> readv(span<const fs::buffer> buffers, u64 offset,
-                                  core::cltoken token) override {
-                return submit_readv(buffers, offset, token);
+                                  core::cltoken token, bool nonblock) override {
+                return submit_readv(buffers, offset, token, nonblock);
             }
 
             core::task<i64> writev(span<const fs::buffer> buffers, u64 offset,
@@ -80,7 +91,7 @@ namespace astia::dev {
 
             fs::file_mode mode() const override {
                 return fs::file_mode(fs::file_type::character,
-                                     fs::default_device_permissions);
+                                     fs::default_character_device_permissions);
             }
 
             void duplicate(u32 flags) override {
@@ -125,8 +136,8 @@ namespace astia::dev {
             }
 
             core::task<i64> readv(span<const fs::buffer> buffers, u64 offset,
-                                  core::cltoken token) override {
-                return submit_readv(buffers, offset, token);
+                                  core::cltoken token, bool nonblock) override {
+                return submit_readv(buffers, offset, token, nonblock);
             }
 
             core::task<i64> writev(span<const fs::buffer> buffers, u64 offset,
@@ -149,7 +160,7 @@ namespace astia::dev {
 
             fs::file_mode mode() const override {
                 return fs::file_mode(fs::file_type::character,
-                                     fs::default_device_permissions);
+                                     fs::default_character_device_permissions);
             }
 
             void duplicate(u32) override {
@@ -285,7 +296,10 @@ namespace astia::dev {
     }
 
     bool pty_node_is_directory(const char* path) {
-        return path != nullptr && path[0] == '/' && path[1] == 'p' && path[2] == 't' &&
-               path[3] == 's' && path[4] == '\0';
+        if (path != nullptr && path[0] == '/')
+            ++path;
+
+        return path != nullptr && path[0] == 'p' && path[1] == 't' && path[2] == 's' &&
+               path[3] == '\0';
     }
 } // namespace astia::dev

@@ -86,11 +86,16 @@ static void test_truncation(void) {
 
     memset(&guard, 0x5A, sizeof guard);
     set_fixture("astia-node", 0);
-    CHECK(gethostname(guard.name, sizeof guard.name) == 0);
+
+    errno = 0;
+
+    CHECK(gethostname(guard.name, sizeof guard.name) == -1);
+    CHECK(errno == ENAMETOOLONG);
     CHECK(memcmp(guard.name, "astia", 5) == 0);
     CHECK(guard.name[5] == '\0');
     CHECK(bytes_are(guard.before, sizeof guard.before, 0x5A));
     CHECK(bytes_are(guard.after, sizeof guard.after, 0x5A));
+    CHECK(fixture.calls == 1);
 
     struct exact_guard {
         unsigned char before[8];
@@ -100,11 +105,16 @@ static void test_truncation(void) {
 
     memset(&exact, 0x5A, sizeof exact);
     set_fixture("astia-node", 0);
-    CHECK(gethostname(exact.name, sizeof exact.name) == 0);
+
+    errno = 0;
+
+    CHECK(gethostname(exact.name, sizeof exact.name) == -1);
+    CHECK(errno == ENAMETOOLONG);
     CHECK(memcmp(exact.name, "astia-nod", sizeof exact.name - 1) == 0);
     CHECK(exact.name[sizeof exact.name - 1] == '\0');
     CHECK(bytes_are(exact.before, sizeof exact.before, 0x5A));
     CHECK(bytes_are(exact.after, sizeof exact.after, 0x5A));
+    CHECK(fixture.calls == 1);
 }
 
 static void test_one_byte_capacity(void) {
@@ -116,10 +126,15 @@ static void test_one_byte_capacity(void) {
 
     memset(&guard, 0x5A, sizeof guard);
     set_fixture("astia-node", 0);
-    CHECK(gethostname(guard.name, sizeof guard.name) == 0);
+
+    errno = 0;
+
+    CHECK(gethostname(guard.name, sizeof guard.name) == -1);
+    CHECK(errno == ENAMETOOLONG);
     CHECK(guard.name[0] == '\0');
     CHECK(bytes_are(guard.before, sizeof guard.before, 0x5A));
     CHECK(bytes_are(guard.after, sizeof guard.after, 0x5A));
+    CHECK(fixture.calls == 1);
 }
 
 static void test_invalid_arguments(void) {

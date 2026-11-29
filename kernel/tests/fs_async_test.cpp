@@ -54,6 +54,8 @@ namespace astia::fs {
         return 0;
     }
 
+    void open_file::commit_append(u64, long) {}
+
     class fake_node final : public file, public readable, public writable {
         public:
         optional<readable&> as_readable() override {
@@ -64,9 +66,9 @@ namespace astia::fs {
             return *this;
         }
 
-        core::task<i64> readv(span<const buffer> buffers, u64 offset,
-                              core::cltoken token) override {
-            return submit_readv(buffers, offset, token);
+        core::task<i64> readv(span<const buffer> buffers, u64 offset, core::cltoken token,
+                              bool nonblock) override {
+            return submit_readv(buffers, offset, token, nonblock);
         }
 
         core::task<i64> writev(span<const buffer> buffers, u64 offset,

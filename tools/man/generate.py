@@ -80,6 +80,25 @@ LIBC_PAGES = {
     "execlp": ("#include <unistd.h>\n\nint execlp(const char *file, const char *arg0, ...);", "Searches PATH for file and replaces the calling image, constructing argv from the NULL-terminated argument list and inheriting environ.", "Does not return on success; returns -1 and sets errno on failure.", "-E2BIG: The argument or environment vector exceeds its limit.\n-EFAULT: An argument pointer is invalid.\n-ENOENT: No PATH entry names file.\n-ENOEXEC: A selected file is not a valid executable.\n-ENOMEM: The replacement image cannot be allocated.", "The final variadic argument must be a null pointer."),
     "utime": ("#include <sys/stat.h>\n\nint utime(const char *path, const time_t *value);", "Updates path's access and modification times from value, or to the current kernel realtime when value is null.", "Returns zero, or -1 and sets errno.", "-EACCES: A current-time update requires write access and the caller is neither the owner nor privileged.\n-EFAULT: path is null or cannot be read.\n-EINVAL: Path resolution fails.\n-ENOENT: The path does not exist.\n-EPERM: An explicit timestamp was supplied by a caller that is neither the owner nor privileged.\n-EROFS: The filesystem does not support timestamp updates.", "Implemented as utimensat(AT_FDCWD, path, times, 0), converting the struct utimbuf values into the POSIX times array."),
     "utimensat": ("#include <sys/stat.h>\n\nint utimensat(int dirfd, const char *path, const struct timespec times[2], int flags);", "Updates path's access and modification times. times is either null (both are set to the current kernel realtime) or a two-element array whose entries may use UTIME_NOW or UTIME_OMIT. Relative paths are resolved against dirfd, and AT_SYMLINK_NOFOLLOW updates a symbolic link instead of its target.", "Returns zero, or -1 and sets errno.", "-EACCES: A current-time update requires write access and the caller is neither the owner nor privileged.\n-EFAULT: path or times cannot be read.\n-EINVAL: flags contains an unsupported bit, a nanosecond field is out of range, or path resolution fails.\n-ENOENT: The path does not exist.\n-EPERM: An explicit timestamp was supplied by a caller that is neither the owner nor privileged.\n-EROFS: The filesystem does not support timestamp updates.", "When both entries are UTIME_OMIT the call succeeds without modifying either timestamp or requiring access to the final node. dirfd may be AT_FDCWD or an open directory descriptor."),
+    "faccessat": ("#include <fcntl.h>\n#include <unistd.h>\n\nint faccessat(int dirfd, const char *path, int mode, int flags);", "Checks access to path relative to dirfd. mode accepts F_OK, R_OK, W_OK, and X_OK; flags accepts zero or AT_EACCESS. The final symbolic link is followed.", "Returns zero when every requested check succeeds, or -1 and sets errno.", "-EACCES: A requested permission bit is absent.\n-EFAULT: path is not readable.\n-EINVAL: mode or flags contains an unsupported bit, or dirfd is invalid.\n-ENOENT: The path does not name an object.\n-ENOTDIR: An intermediate component is not a directory.", "With AT_EACCESS the effective credentials are used; otherwise the real credentials are used. AT_FDCWD resolves path against the current working directory."),
+    "fchdir": ("#include <unistd.h>\n\nint fchdir(int fd);", "Changes the calling process's working directory to the directory referred to by fd.", "Returns zero, or -1 and sets errno.", "-EBADF: fd is not open.\n-ENOTDIR: fd does not refer to a directory.", "The descriptor remains open after the working-directory change."),
+    "ftruncate": ("#include <unistd.h>\n\nint ftruncate(int fd, off_t length);", "Changes the size of the regular file referred to by fd to length bytes. Extending a file creates a zero-filled region; shrinking discards data beyond the new end.", "Returns zero, or -1 and sets errno.", "-EBADF: fd is not open for writing.\n-EINVAL: length is negative or the object cannot be resized.\n-EFBIG: length exceeds the native file-size limit.", "The current file position is unchanged. The operation is submitted through the native filesystem I/O path."),
+    "fsync": ("#include <unistd.h>\n\nint fsync(int fd);", "Waits until pending writes for the object referred to by fd have completed.", "Returns zero, or -1 and sets errno.", "-EBADF: fd is not open.\n-EINVAL: The object does not support synchronization.\n-EIO: The underlying write or flush failed.", "Astia forwards the request to the filesystem's native asynchronous flush operation."),
+    "lseek": ("#include <unistd.h>\n\noff_t lseek(int fd, off_t offset, int whence);", "Changes or queries the current file position. SEEK_SET sets an absolute position, SEEK_CUR adjusts the current position, and SEEK_END adjusts from the file size.", "Returns the resulting non-negative offset, or -1 and sets errno.", "-EBADF: fd is not open.\n-EINVAL: whence is unsupported or the resulting position is negative.\n-ESPIPE: fd refers to a pipe, terminal, socket, or other non-seekable object.", "Seeking does not read file data. The position is shared by descriptors that refer to the same open file description."),
+    "openat": ("#include <fcntl.h>\n\nint openat(int dirfd, const char *path, int flags, ...);", "Opens path relative to dirfd and returns a descriptor. AT_FDCWD resolves a relative path against the current working directory. The optional mode argument is consumed only when O_CREAT is present.", "Returns a non-negative descriptor, or -1 and sets errno.", "-EFAULT: path is not readable.\n-EINVAL: flags or dirfd is invalid.\n-ENOENT: The path does not exist and O_CREAT was not supplied.\n-EACCES: The requested access is denied.\n-EMFILE: The descriptor table is full.", "Absolute paths ignore dirfd. The native implementation does not provide an openat flags argument beyond the Astia fcntl constants."),
+    "creat": ("#include <fcntl.h>\n\nint creat(const char *path, mode_t mode);", "Creates path with mode or truncates the existing regular file, returning a descriptor open for writing.", "Returns a non-negative descriptor, or -1 and sets errno.", "-EFAULT: path is not readable.\n-EACCES: Creation or truncation is not permitted.\n-EISDIR: path names a directory.\n-ENOENT: A parent directory does not exist.\n-EMFILE: The descriptor table is full.", "This is equivalent to open(path, O_WRONLY | O_CREAT | O_TRUNC, mode)."),
+    "symlink": ("#include <unistd.h>\n\nint symlink(const char *target, const char *link_path);", "Creates a symbolic link at link_path whose stored target text is target.", "Returns zero, or -1 and sets errno.", "-EEXIST: link_path already exists.\n-EFAULT: target or link_path is not readable.\n-ENOENT: The parent directory does not exist.\n-ENOSPC: The filesystem cannot allocate the new entry.", "target is stored as link text and is not resolved when the link is created. The destination is never replaced."),
+    "readlink": ("#include <unistd.h>\n\nssize_t readlink(const char *path, char *buffer, size_t capacity);", "Copies up to capacity bytes of the final symbolic link target into buffer without appending a NUL terminator.", "Returns the number of bytes copied, or -1 and sets errno.", "-EFAULT: path or buffer is inaccessible.\n-EINVAL: path does not name a symbolic link.\n-ENOENT: path does not exist.\n-ENAMETOOLONG: The resolved path exceeds the native limit.", "A result equal to capacity indicates truncation. The final link is not followed."),
+    "readlinkat": ("#include <unistd.h>\n\nssize_t readlinkat(int dirfd, const char *path, char *buffer, size_t capacity);", "Copies the target text of the symbolic link at path relative to dirfd into buffer without appending a NUL terminator.", "Returns the number of bytes copied, or -1 and sets errno.", "-EFAULT: path or buffer is inaccessible.\n-EINVAL: path does not name a symbolic link or dirfd is invalid.\n-ENOENT: path does not exist.\n-ENAMETOOLONG: The resolved path exceeds the native limit.", "AT_FDCWD resolves relative paths against the current working directory. A result equal to capacity indicates truncation."),
+    "unlinkat": ("#include <fcntl.h>\n#include <unistd.h>\n\nint unlinkat(int dirfd, const char *path, int flags);", "Removes the entry at path relative to dirfd. With AT_REMOVEDIR, path must name an empty directory; with zero flags it must name a non-directory.", "Returns zero, or -1 and sets errno.", "-EFAULT: path is not readable.\n-EINVAL: flags contains an unsupported bit or dirfd is invalid.\n-ENOENT: path does not exist.\n-EISDIR: path is a directory and AT_REMOVEDIR was not supplied.\n-ENOTDIR: AT_REMOVEDIR was supplied for a non-directory.\n-ENOTEMPTY: The directory is not empty.", "AT_FDCWD resolves relative paths against the current working directory. The final symbolic link is removed rather than followed."),
+    "renameat": ("#include <fcntl.h>\n#include <unistd.h>\n\nint renameat(int olddirfd, const char *old_path, int newdirfd, const char *new_path);", "Renames old_path relative to olddirfd to new_path relative to newdirfd. An existing target of a compatible type is replaced.", "Returns zero, or -1 and sets errno.", "-EFAULT: A pathname is unreadable.\n-EINVAL: A path is invalid or a directory is moved below itself.\n-ENOENT: A path or parent does not exist.\n-ENOTDIR: An intermediate component is not a directory.\n-ENOTEMPTY: An existing target directory is not empty.\n-EXDEV: The paths are on different mounts.", "AT_FDCWD selects the current working directory. The operation has no flags variant."),
+    "execv": ("#include <unistd.h>\n\nint execv(const char *path, char *const argv[]);", "Replaces the calling image with path and supplies argv while inheriting environ.", "Does not return on success; returns -1 and sets errno on failure.", "-E2BIG: The argument or environment vector exceeds its limit.\n-EFAULT: path or a vector entry is invalid.\n-ENOENT: path does not exist.\n-ENOEXEC: path is not a valid executable.\n-ENOMEM: The replacement image cannot be allocated.", "The argv vector must be NULL-terminated. This wrapper calls the native execve operation."),
+    "execvp": ("#include <unistd.h>\n\nint execvp(const char *file, char *const argv[]);", "Searches PATH for file and replaces the calling image with the selected executable, supplying argv and inheriting environ.", "Does not return on success; returns -1 and sets errno on failure.", "-E2BIG: The argument or environment vector exceeds its limit.\n-EFAULT: A vector entry is invalid.\n-ENOENT: No PATH entry names file.\n-ENOEXEC: A selected file is not executable.\n-ENOMEM: The replacement image cannot be allocated.", "A file containing no slash is searched through PATH. The native implementation preserves the Astia exec error for the selected candidate."),
+    "chdir": ("#include <unistd.h>\n\nint chdir(const char *path);", "Changes the calling process's working directory to path.", "Returns zero, or -1 and sets errno.", "-EACCES: A directory in path cannot be searched.\n-EFAULT: path is not readable.\n-ENOENT: path does not exist.\n-ENOTDIR: An intermediate component is not a directory.", "Relative paths are resolved against the current working directory. The new directory is inherited by child processes."),
+    "umask": ("#include <sys/stat.h>\n\nmode_t umask(mode_t mask);", "Sets the process creation mask to mask and returns the previous mask.", "Returns the previous mask. This wrapper does not report an error.", "No userspace argument is invalid.", "Only the permission bits represented by the native ABI are stored. The mask is applied by filesystem creation operations."),
+    "getcwd": ("#include <unistd.h>\n\nchar *getcwd(char *buffer, size_t length);", "Writes the absolute current working directory into buffer, including its terminating NUL.", "Returns buffer on success, or NULL and sets errno.", "-EINVAL: buffer is null or length is zero.\n-EFAULT: buffer is not writable for length bytes.\n-ERANGE: The current path does not fit in length bytes.", "The current implementation resolves the process working-directory identity through the native VFS path layer."),
+    "pathconf": ("#include <unistd.h>\n\nlong pathconf(const char *path, int name);", "Queries a path-specific filesystem limit or option.", "Returns the limit, or -1 and sets errno. A valid unlimited value is also -1 with errno unchanged.", "-EFAULT: path is not readable.\n-EINVAL: name is not a supported query.\n-ENOENT: path does not exist.", "Values are native Astia limits rather than host libc limits."),
+    "fpathconf": ("#include <unistd.h>\n\nlong fpathconf(int fd, int name);", "Queries a filesystem limit or option for the object referred to by fd.", "Returns the limit, or -1 and sets errno.", "-EBADF: fd is not open.\n-EINVAL: name is not a supported query.", "The result comes from the descriptor's native filesystem object."),
     "file_permissions": ("#include <astia/fs.hpp>\n\nclass file_permissions;", "Represents the low 12 permission bits of a kernel filesystem mode. Construction masks the value to 07777; raw(), owner(), group(), and other() expose the stored value and its three permission fields. owner_allows(), group_allows(), and other_allows() test read, write, or execute bits.", "The constexpr accessors return the requested permission value or Boolean decision.", "No runtime errors are produced by this value type.", "This is a kernel C++ API, not a POSIX mode_t object. It does not carry the file type bits."),
     "file_mode": ("#include <astia/fs.hpp>\n\nclass file_mode;", "Combines a file_type with file_permissions. It identifies unknown, FIFO, character, directory, regular, and symlink nodes; exists() reports whether the type is not unknown. chmod() returns a mode with the same type and the supplied permission bits masked to 07777.", "The constexpr queries return the stored type, permissions, existence state, or permission decision.", "No runtime errors are produced by this value type.", "The type and permission components are deliberately separate. chmod() changes neither ownership nor file type."),
     "tcgetpgrp": ("#include <unistd.h>\n\npid_t tcgetpgrp(int fd);", "Returns the foreground process group associated with the terminal referred to by fd.", "Returns the foreground process-group ID, or -1 and sets errno.", "-EBADF: fd does not refer to an open descriptor.\n-EFAULT: The kernel cannot access the output argument.\n-ENOTTY: fd is not a terminal.", "The wrapper uses TIOCGPGRP. A terminal opened through /dev/tty resolves to the calling process's controlling terminal."),
@@ -95,6 +114,84 @@ def libc_pages() -> list[tuple[str, str, str, int]]:
 def markdown_inline(text: str) -> str:
     escaped = html.escape(text, quote=False)
     return re.sub(r"`([^`\n]+)`", r"<code>\1</code>", escaped)
+
+
+TABLE_DELIMITER_CELL = re.compile(r"^:?-+:?$")
+
+
+def table_cells(line: str) -> list[str] | None:
+    stripped = line.strip()
+    if "|" not in stripped:
+        return None
+    cells: list[str] = []
+    current: list[str] = []
+    index = 0
+    last_was_delimiter = False
+    while index < len(stripped):
+        character = stripped[index]
+        if character == "\\" and index + 1 < len(stripped) and stripped[index + 1] == "|":
+            current.append("|")
+            last_was_delimiter = False
+            index += 2
+            continue
+        if character == "|":
+            cells.append("".join(current))
+            current = []
+            last_was_delimiter = True
+        else:
+            current.append(character)
+            last_was_delimiter = False
+        index += 1
+    cells.append("".join(current))
+    if stripped.startswith("|"):
+        cells.pop(0)
+    if last_was_delimiter and cells:
+        cells.pop()
+    return [cell.strip() for cell in cells] if cells else None
+
+
+def table_alignments(line: str) -> list[str | None] | None:
+    cells = table_cells(line)
+    if not cells:
+        return None
+    alignments: list[str | None] = []
+    for cell in cells:
+        if not TABLE_DELIMITER_CELL.fullmatch(cell):
+            return None
+        left = cell.startswith(":")
+        right = cell.endswith(":")
+        if left and right:
+            alignments.append("center")
+        elif left:
+            alignments.append("left")
+        elif right:
+            alignments.append("right")
+        else:
+            alignments.append(None)
+    return alignments
+
+
+def render_table(
+    header: list[str], alignments: list[str | None], rows: list[list[str]]
+) -> str:
+    def cell(tag: str, text: str, alignment: str | None) -> str:
+        style = f' style="text-align: {alignment}"' if alignment else ""
+        return f"<{tag}{style}>{markdown_inline(text)}</{tag}>"
+
+    head = "".join(
+        cell("th", text, alignments[index]) for index, text in enumerate(header)
+    )
+    body = "".join(
+        "<tr>"
+        + "".join(
+            cell("td", row[index] if index < len(row) else "", alignments[index])
+            for index in range(len(header))
+        )
+        + "</tr>"
+        for row in rows
+    )
+    body = f"<tbody>{body}</tbody>" if body else ""
+    return f"<table><thead><tr>{head}</tr></thead>{body}</table>"
 
 
 def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
@@ -121,7 +218,10 @@ def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
             list_items.clear()
             list_kind = None
 
-    for line in lines:
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
         if fence is not None:
             if re.match(r"^\s*```", line):
                 language = f' class="language-{html.escape(fence_language, quote=True)}"' if fence_language else ""
@@ -154,6 +254,23 @@ def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
             first_heading = False
             rendered.append(f"<h{level}>{markdown_inline(heading)}</h{level}>")
             continue
+
+        header_cells = table_cells(line)
+        if header_cells and index < len(lines):
+            alignments = table_alignments(lines[index])
+            if alignments is not None and len(alignments) == len(header_cells):
+                flush_paragraph()
+                flush_list()
+                index += 1
+                rows: list[list[str]] = []
+                while index < len(lines) and lines[index].strip():
+                    row = table_cells(lines[index])
+                    if row is None:
+                        break
+                    rows.append(row)
+                    index += 1
+                rendered.append(render_table(header_cells, alignments, rows))
+                continue
 
         item_match = re.match(r"^\s*([-+*]|\d+[.)])\s+(.+?)\s*$", line)
         if item_match:

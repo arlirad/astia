@@ -2,25 +2,13 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    namespace {
-        /// st_ino for an open handle: the backing file's own inode, with
-        /// the VFS node identity taking over for filesystems whose file
-        /// objects carry none.
-        u64 handle_inode(const fs::open_file& handle) {
-            const u64 inode = handle.parent() ? handle.parent()->inode() : 0;
-
-            return inode != 0 ? inode : fs::node_inode(handle.path());
-        }
-    } // namespace
-
     struct statx : handler<statx, opcode::statx> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
                astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
             // Footnote ‡ of <astia/api/aio.h>: address NULL means fd is
             // the stat target (fstat), otherwise address is a pathname
-            // and fd is the dirfd. The VFS still has one exact-path
-            // namespace, so the dirfd is accepted and ignored.
+            // resolved relative to the directory fd (or AT_FDCWD).
             const auto out = memory::user_ptr<astia_stat>(sqe.offset).validate();
             if (!out)
                 co_return -EFAULT;
@@ -35,6 +23,10 @@ namespace astia::io::aio::operations {
 
             mm::shptr<fs::open_file> handle;
 
+            char resolved[256]{};
+
+            const char* identity_path = nullptr;
+
             if (sqe.address != 0) {
                 char path[256];
 
@@ -43,9 +35,6 @@ namespace astia::io::aio::operations {
                     co_return -EFAULT;
 
                 auto* current = proc::current_process();
-
-                char resolved[256];
-
                 if (current == nullptr)
                     co_return -EINVAL;
 
@@ -54,6 +43,8 @@ namespace astia::io::aio::operations {
                                sizeof resolved, (sqe.op_flags & STATX_NOFOLLOW) == 0);
                 if (resolve_rc < 0)
                     co_return (i32) resolve_rc;
+
+                identity_path = resolved;
 
                 const fs::file_type type = fs::node_type(resolved);
 
@@ -150,9 +141,16 @@ namespace astia::io::aio::operations {
                 handle = file_for(sqe.fd);
                 if (!handle)
                     co_return -EBADF;
+
+                identity_path = handle->path();
             }
 
-            const long size = handle->size();
+            const char* const path_only = path_only_path(*handle);
+
+            if (!handle->parent() && path_only == nullptr)
+                co_return -ENOSYS;
+
+            const long size = handle->parent() ? handle->size() : 0;
             if (size < 0)
                 co_return static_cast<i32>(size);
 
@@ -163,16 +161,19 @@ namespace astia::io::aio::operations {
 
             __builtin_memset(stat_out, 0, sizeof *stat_out);
 
-            const fs::file_timestamps times = handle->timestamps();
+            const fs::file_timestamps times = path_only != nullptr
+                                                  ? fs::node_timestamps(path_only)
+                                                  : handle->timestamps();
 
             stat_out->dev        = fs::node_device(*handle);
-            stat_out->ino        = handle_inode(*handle);
-            stat_out->nlink      = handle->parent()->nlink();
+            stat_out->ino        = fs::node_inode(*handle);
+            stat_out->nlink      = handle_nlink(*handle);
             stat_out->size       = static_cast<u64>(size);
             stat_out->blocks     = (static_cast<u64>(size) + 511u) / 512u;
             stat_out->mode       = mapper<fs::file_mode>::to(handle->mode());
-            stat_out->uid        = static_cast<u32>(handle->parent()->uid());
-            stat_out->gid        = static_cast<u32>(handle->parent()->gid());
+            stat_out->uid        = static_cast<u32>(handle_uid(*handle));
+            stat_out->gid        = static_cast<u32>(handle_gid(*handle));
+            stat_out->rdev       = node_rdev(identity_path);
             stat_out->atime_sec  = times.atime_sec;
             stat_out->atime_nsec = times.atime_nsec;
             stat_out->mtime_sec  = times.mtime_sec;

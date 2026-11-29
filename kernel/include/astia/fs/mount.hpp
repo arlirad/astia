@@ -8,12 +8,7 @@ namespace astia::fs {
         /// Mount identity for st_dev.  Registry slots are recycled by
         /// unmount, so the slot index cannot name a mount across time; a
         /// monotonic counter identifies the instance for its whole life.
-        inline u32 allocate_mount_device() {
-            static u32 next = 1;
-
-            return astia::atomic_ref<u32>(next).fetch_add(1u,
-                                                          astia::memory_order::relaxed);
-        }
+        u32 allocate_mount_device();
     } // namespace detail
 
     /// A mounted filesystem instance.  The filesystem type is the
@@ -36,15 +31,43 @@ namespace astia::fs {
             return false;
         }
 
-        virtual mm::shptr<open_file> open(const char* path, u32 flags);
-        virtual long register_file(const char* path, const mm::shptr<file>& entry);
-        virtual long unregister_file(const char* path, const mm::shptr<file>& entry = {});
+        /// Open `path`.  A filesystem that cannot satisfy a create reports
+        /// why through `error` (for example -ENOSPC for a full node table)
+        /// instead of leaving the caller to guess from an empty handle.
+        virtual mm::shptr<open_file> open(const char* path, u32 flags,
+                                          long* error = nullptr);
+        /// Open `path`, binding only the node whose inode is `inode` (zero
+        /// when the mount cannot identify one).  Backends that resolve and
+        /// open under one namespace lock override this so a name that changed
+        /// since the caller checked it fails with -EAGAIN instead of binding
+        /// the replacement.
+        virtual mm::shptr<open_file> open_verified(const char* path, u32 flags, u64 inode,
+                                                   long* error = nullptr);
+        /// Open `path`, creating it with `attributes` when it is absent.  A
+        /// filesystem with a create path overrides this so the new node is
+        /// published with its final metadata instead of a temporary default.
+        virtual mm::shptr<open_file> open_creating(const char* path, u32 flags,
+                                                   const creation_attributes& attributes,
+                                                   long* error = nullptr);
+        /// Verified create: bind the node in `inode` when it already exists,
+        /// or publish a new node with `attributes` when the name is absent.
+        /// A create-capable backend applies the metadata before publication.
+        virtual mm::shptr<open_file>
+                     open_creating_verified(const char* path, u32 flags, u64 inode,
+                                            const creation_attributes& attributes,
+                                            long*                      error = nullptr);
         virtual long read_directory(const char* path, u64 index, char* name, u32 capacity,
                                     file_type* type, u64* inode);
         virtual long mkdir(const char* path, file_mode mode);
         virtual long unlink(const char* path, bool directory);
-        virtual long rename(const char* old_path, const char* new_path);
-        virtual long link(const char* old_path, const char* new_path);
+        /// Unlink `path` only when the filesystem still reports `inode` for
+        /// it.  A backend that resolves and removes under one namespace lock
+        /// overrides this so a name that changed since the caller checked it
+        /// fails with -EAGAIN instead of removing the replacement.  A zero
+        /// inode skips the requirement.
+        virtual long      unlink_verified(const char* path, bool directory, u64 inode);
+        virtual long      rename(const char* old_path, const char* new_path);
+        virtual long      link(const char* old_path, const char* new_path);
         virtual file_type node_type(const char* path) const;
         virtual file_mode node_mode(const char* path) const;
         virtual u64       node_inode(const char* path) const;
@@ -57,7 +80,13 @@ namespace astia::fs {
         virtual file_timestamps node_timestamps(const char* path) const;
         virtual long            chmod(const char* path, file_permissions permissions);
         virtual long            chown(const char* path, uid_t uid, gid_t gid);
-        virtual long            symlink(const char* target, const char* path);
+        /// Change ownership only when `path` still names the node in `inode`
+        /// (`0` when the mount cannot identify one).  Backends that resolve and
+        /// mutate under one namespace lock override this so a name swapped
+        /// since the caller checked it fails with -EAGAIN instead of changing
+        /// the replacement.
+        virtual long chown_verified(const char* path, u64 inode, uid_t uid, gid_t gid);
+        virtual long symlink(const char* target, const char* path);
         virtual long readlink(const char* path, char* buffer, u32 capacity) const;
 
         void retain_open() {

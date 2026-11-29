@@ -1,5 +1,8 @@
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
+#include <wchar.h>
 
 static int fails;
 
@@ -10,6 +13,35 @@ static int fails;
             fails++;                                               \
         }                                                          \
     } while (0)
+
+#define CANARY 0xA5A5A5A5u
+
+static int wide_equal(const wchar_t* text, const wchar_t* expect) {
+    while (*expect != L'\0') {
+        if (*text != *expect)
+            return 0;
+
+        text++;
+        expect++;
+    }
+
+    return *text == L'\0';
+}
+
+#define PUSHBACK_PATH "/tmp/astia_scanf_pushback.dat"
+
+extern int unlink(const char* path);
+
+static FILE* open_with(const char* text) {
+    FILE* f = fopen(PUSHBACK_PATH, "w");
+    if (f == NULL)
+        return NULL;
+
+    fputs(text, f);
+    fclose(f);
+
+    return fopen(PUSHBACK_PATH, "r");
+}
 
 static void test_integer_prefixes(void) {
     int      n;
@@ -95,10 +127,347 @@ static void test_pointer_prefix(void) {
     CHECK((uintptr_t) ptr == 16 && pos == 4);
 }
 
+static int canaries_intact(const uint32_t* lead, const uint32_t* tail) {
+    return lead[0] == CANARY && lead[1] == CANARY && tail[0] == CANARY &&
+           tail[1] == CANARY;
+}
+
+static void test_wide_char(void) {
+    struct {
+        uint32_t lead[2];
+        wint_t   chars[4];
+        uint32_t tail[2];
+    } box;
+
+    wint_t wc;
+
+    wc = 0;
+
+    memset(&box, 0xA5, sizeof box);
+
+    CHECK(sscanf("abc", "%lc", &wc) == 1);
+    CHECK(wc == (wint_t) L'a');
+
+    CHECK(sscanf("abc", "%3lc", &box.chars[0]) == 1);
+    CHECK(box.chars[0] == (wint_t) L'a' && box.chars[1] == (wint_t) L'b' &&
+          box.chars[2] == (wint_t) L'c');
+    CHECK(box.chars[3] == (wint_t) CANARY);
+    CHECK(canaries_intact(box.lead, box.tail));
+
+    {
+        int pos = -1;
+
+        CHECK(sscanf("abc", "%2lc%n", &box.chars[0], &pos) == 1);
+        CHECK(box.chars[0] == (wint_t) L'a' && box.chars[1] == (wint_t) L'b' && pos == 2);
+    }
+
+    CHECK(sscanf(" x", "%lc", &wc) == 1);
+    CHECK(wc == (wint_t) L' ');
+
+    CHECK(sscanf("abc", "%*lc%lc", &wc) == 1);
+    CHECK(wc == (wint_t) L'b');
+
+    CHECK(sscanf("", "%lc", &wc) == EOF);
+
+    errno = 0;
+    wc    = (wint_t) 0x12345678u;
+
+    CHECK(sscanf("\xc3\xa9", "%lc", &wc) == 0);
+    CHECK(errno == EILSEQ);
+    CHECK(wc == (wint_t) 0x12345678u);
+}
+
+static void test_wide_string(void) {
+    struct {
+        uint32_t lead[2];
+        wchar_t  text[8];
+        uint32_t tail[2];
+    } box;
+
+    struct {
+        uint32_t lead[2];
+        wchar_t  text[4];
+        uint32_t tail[2];
+    } fit;
+
+    int pos;
+
+    memset(&box, 0xA5, sizeof box);
+
+    CHECK(sscanf("abc", "%ls", box.text) == 1);
+    CHECK(wide_equal(box.text, L"abc"));
+
+    memset(&box, 0xA5, sizeof box);
+
+    CHECK(sscanf("  abc def", "%ls%n", box.text, &pos) == 1);
+    CHECK(wide_equal(box.text, L"abc") && pos == 5);
+
+    CHECK(sscanf("abcdef", "%3ls", box.text) == 1);
+    CHECK(wide_equal(box.text, L"abc"));
+
+    CHECK(sscanf("abc", "%ls", box.text) == 1);
+    CHECK(wide_equal(box.text, L"abc"));
+
+    CHECK(sscanf("abc123", "%l[a-c]%n", box.text, &pos) == 1);
+    CHECK(wide_equal(box.text, L"abc") && pos == 3);
+
+    CHECK(sscanf("ab12", "%l[^0-9]", box.text) == 1);
+    CHECK(wide_equal(box.text, L"ab"));
+
+    CHECK(sscanf("abc def", "%*ls%ls", box.text) == 1);
+    CHECK(wide_equal(box.text, L"def"));
+
+    CHECK(sscanf("", "%ls", box.text) == EOF);
+    CHECK(sscanf("   ", "%ls", box.text) == EOF);
+
+    memset(&box, 0xA5, sizeof box);
+
+    errno = 0;
+
+    CHECK(sscanf("a\xc3\xa9", "%ls", box.text) == 1);
+    CHECK(errno == EILSEQ);
+    CHECK(wide_equal(box.text, L"a"));
+    CHECK(box.text[2] == (wchar_t) CANARY);
+    CHECK(canaries_intact(box.lead, box.tail));
+
+    memset(&box, 0xA5, sizeof box);
+
+    errno = 0;
+
+    CHECK(sscanf("\xc3\xa9", "%ls", box.text) == 0);
+    CHECK(errno == EILSEQ);
+    CHECK(box.text[0] == (wchar_t) CANARY);
+    CHECK(canaries_intact(box.lead, box.tail));
+
+    memset(&fit, 0xA5, sizeof fit);
+
+    CHECK(sscanf("abcd", "%3ls", fit.text) == 1);
+    CHECK(wide_equal(fit.text, L"abc"));
+    CHECK(canaries_intact(fit.lead, fit.tail));
+}
+
+static void test_narrow_unchanged(void) {
+    char text[8] = {0};
+    int  pos     = -1;
+
+    CHECK(sscanf("abc", "%s%n", text, &pos) == 1);
+    CHECK(strcmp(text, "abc") == 0 && pos == 3);
+
+    CHECK(sscanf("ab", "%2c", text) == 1);
+    CHECK(text[0] == 'a' && text[1] == 'b');
+
+    CHECK(sscanf("abc", "%3c", text) == 1);
+    CHECK(text[0] == 'a' && text[1] == 'b' && text[2] == 'c');
+}
+
+static size_t append_text(char* out, size_t n, const char* text) {
+    while (*text != '\0') {
+        out[n++] = *text++;
+    }
+
+    return n;
+}
+
+static void test_scanset_long(void) {
+    char   format[512];
+    char   text[16];
+    size_t n = 0;
+    size_t i;
+
+    n = append_text(format, n, "%[");
+
+    for (i = 0; i < 199; i++) {
+        format[n++] = 'a';
+    }
+
+    format[n++] = 'z';
+    format[n++] = ']';
+    format[n]   = '\0';
+
+    CHECK(sscanf("z", format, text) == 1);
+    CHECK(strcmp(text, "z") == 0);
+
+    CHECK(sscanf("aaz", format, text) == 1);
+    CHECK(strcmp(text, "aaz") == 0);
+
+    CHECK(sscanf("q", format, text) == 0);
+
+    for (i = 0; i < 64; i++) {
+        CHECK(sscanf("z", format, text) == 1);
+        CHECK(strcmp(text, "z") == 0);
+    }
+}
+
+static void test_scanset_ranges(void) {
+    char   format[512];
+    char   text[16];
+    size_t n = 0;
+    size_t i;
+
+    n = append_text(format, n, "%[");
+
+    for (i = 0; i < 30; i++) {
+        n = append_text(format, n, "a-zA-Z0-9_");
+    }
+
+    format[n++] = ']';
+    format[n]   = '\0';
+
+    CHECK(sscanf("aZ09_", format, text) == 1);
+    CHECK(strcmp(text, "aZ09_") == 0);
+
+    CHECK(sscanf("!", format, text) == 0);
+}
+
+static void test_scanset_negation(void) {
+    char   format[512];
+    char   text[16];
+    size_t n = 0;
+    size_t i;
+
+    CHECK(sscanf("ab12", "%[^0-9]", text) == 1);
+    CHECK(strcmp(text, "ab") == 0);
+
+    n = append_text(format, n, "%[^");
+
+    for (i = 0; i < 199; i++) {
+        format[n++] = 'a';
+    }
+
+    format[n++] = 'z';
+    format[n++] = ']';
+    format[n]   = '\0';
+
+    CHECK(sscanf("q", format, text) == 1);
+    CHECK(strcmp(text, "q") == 0);
+
+    CHECK(sscanf("z", format, text) == 0);
+}
+
+static void test_scanset_literals(void) {
+    char text[8];
+
+    CHECK(sscanf("]", "%[]]", text) == 1);
+    CHECK(strcmp(text, "]") == 0);
+
+    CHECK(sscanf("]a", "%[]a]", text) == 1);
+    CHECK(strcmp(text, "]a") == 0);
+
+    CHECK(sscanf("-a", "%[a-]", text) == 1);
+    CHECK(strcmp(text, "-a") == 0);
+
+    CHECK(sscanf("b", "%[a-]", text) == 0);
+
+    CHECK(sscanf("abc-e", "%[a-c-e]", text) == 1);
+    CHECK(strcmp(text, "abc-e") == 0);
+
+    CHECK(sscanf("z", "%[z-a]", text) == 0);
+}
+
+static void test_file_pushback(void) {
+    static char buf[2];
+
+    FILE* f;
+
+    char c;
+    char word[16];
+    int  n;
+
+    (void) unlink(PUSHBACK_PATH);
+
+    f = open_with("12x");
+
+    CHECK(f != NULL);
+
+    if (f != NULL) {
+        n = 0;
+        c = '\0';
+
+        CHECK(fscanf(f, "%d%c", &n, &c) == 2);
+        CHECK(n == 12 && c == 'x');
+        CHECK(fgetc(f) == EOF);
+        CHECK(fclose(f) == 0);
+    }
+
+    f = open_with("12abc");
+
+    CHECK(f != NULL);
+
+    if (f != NULL) {
+        n = 0;
+        c = '\0';
+
+        CHECK(fscanf(f, "%d%c", &n, &c) == 2);
+        CHECK(n == 12 && c == 'a');
+        CHECK(ftell(f) == 3);
+        CHECK(fgetc(f) == 'b');
+        CHECK(fgetc(f) == 'c');
+        CHECK(fgetc(f) == EOF);
+        CHECK(ftell(f) == 5);
+        CHECK(fclose(f) == 0);
+    }
+
+    f = open_with("7fxyz");
+
+    CHECK(f != NULL);
+
+    if (f != NULL) {
+        n       = 0;
+        word[0] = '\0';
+
+        CHECK(fscanf(f, "%d%[a-z]", &n, word) == 2);
+        CHECK(n == 7 && strcmp(word, "fxyz") == 0);
+        CHECK(fclose(f) == 0);
+    }
+
+    f = open_with("7x");
+
+    CHECK(f != NULL);
+
+    if (f != NULL) {
+        n = 0;
+
+        CHECK(ungetc('Q', f) == 'Q');
+        CHECK(fscanf(f, "%d", &n) == 0);
+        CHECK(fgetc(f) == 'Q');
+        CHECK(ftell(f) == 0);
+        CHECK(fgetc(f) == '7');
+        CHECK(fgetc(f) == 'x');
+        CHECK(ftell(f) == 2);
+        CHECK(fclose(f) == 0);
+    }
+
+    f = open_with("123456abc");
+
+    CHECK(f != NULL);
+
+    if (f != NULL) {
+        CHECK(setvbuf(f, buf, _IOFBF, sizeof buf) == 0);
+
+        n       = 0;
+        word[0] = '\0';
+
+        CHECK(fscanf(f, "%d%s", &n, word) == 2);
+        CHECK(n == 123456 && strcmp(word, "abc") == 0);
+        CHECK(fgetc(f) == EOF);
+        CHECK(fclose(f) == 0);
+    }
+
+    (void) unlink(PUSHBACK_PATH);
+}
+
 int main(void) {
     test_integer_prefixes();
     test_float_prefixes();
     test_pointer_prefix();
+    test_wide_char();
+    test_wide_string();
+    test_narrow_unchanged();
+    test_scanset_long();
+    test_scanset_ranges();
+    test_scanset_negation();
+    test_scanset_literals();
+    test_file_pushback();
 
     return fails != 0;
 }

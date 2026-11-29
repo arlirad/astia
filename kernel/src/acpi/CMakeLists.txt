@@ -27,6 +27,8 @@ add_library(acpi STATIC
         aml/namespace.cpp
         aml/parse.cpp
         power.cpp
+        prt.cpp
+        resources.cpp
         init.cpp
 )
 

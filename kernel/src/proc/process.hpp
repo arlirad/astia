@@ -24,6 +24,7 @@
 #include "mmap_region.hpp"
 #include "signal_waiter_registry.hpp"
 #include "thread.hpp"
+#include "waiter_registry.hpp"
 
 namespace astia::proc {
     struct exec_result {
@@ -34,8 +35,7 @@ namespace astia::proc {
     inline constexpr u32 max_processes = resource_limits::policy::process_count;
     inline constexpr u32 max_threads_per_process =
         resource_limits::policy::threads_per_process;
-    inline constexpr u32 max_waiters_per_process =
-        resource_limits::policy::process_waiters;
+    inline constexpr u32 max_waiters_per_process        = waiter_capacity;
     inline constexpr u32 max_signal_waiters_per_process = signal_waiter_capacity;
     inline constexpr u32 max_supplementary_groups =
         resource_limits::policy::supplementary_groups;
@@ -152,10 +152,7 @@ namespace astia::proc {
             arch::interrupt_spinlock_guard guard(_metadata_lock);
 
             if (_euid == 0)
-                return want != fs::permission_bits::execute ||
-                       mode.owner_allows(fs::permission_bits::execute) ||
-                       mode.group_allows(fs::permission_bits::execute) ||
-                       mode.other_allows(fs::permission_bits::execute);
+                return fs::privileged_access(mode, want);
 
             return _euid == static_cast<u32>(owner) ? mode.owner_allows(want) : ([&] {
                 if (_egid == static_cast<u32>(group))
@@ -256,8 +253,10 @@ namespace astia::proc {
             _controlling_terminal = parent._controlling_terminal;
             _uid                  = parent._uid;
             _euid                 = parent._euid;
+            _suid                 = parent._suid;
             _gid                  = parent._gid;
             _egid                 = parent._egid;
+            _sgid                 = parent._sgid;
             _group_count          = parent._group_count;
 
             for (u32 i = 0; i < _group_count; ++i) {
@@ -665,6 +664,7 @@ namespace astia::proc {
 
         private:
         void notify_parent_of_state_change(signal_info info = {});
+        void deliver_signal_wake(const signal_wake& entry);
 
         /// File the VMA entry for an already-mapped range [base, base
         /// + pages): `region` adopts the `pages` contiguous frames the
@@ -710,7 +710,8 @@ namespace astia::proc {
         pid_t  _session;
         bool   _execed = false;
         mm::shptr<fs::open_file> _controlling_terminal;
-        u32                      _uid = 0, _euid = 0, _gid = 0, _egid = 0;
+        u32                      _uid = 0, _euid = 0, _suid = 0;
+        u32                      _gid = 0, _egid = 0, _sgid = 0;
         u32                      _umask = 0;
         gid_t                    _groups[max_supplementary_groups]{};
         u32                      _group_count = 0;
@@ -731,7 +732,7 @@ namespace astia::proc {
 
         mm::shptr<thread>      _threads[max_threads_per_process];
         u32                    _thread_count = 0;
-        thread*                _waiters[max_waiters_per_process]{};
+        waiter_registry        _waiters{};
         signal_waiter_registry _signal_waiters{};
         fd_table               _descriptors;
         mm::address_space      _address_space;

@@ -78,6 +78,10 @@ add_executable(libc_inet_test net/inet_test.c support/backend_host.c)
 target_link_libraries(libc_inet_test PRIVATE astia_libc)
 add_test(NAME libc_inet_test COMMAND libc_inet_test)
 
+add_executable(libc_netdb_test net/netdb_test.c support/backend_host.c)
+target_link_libraries(libc_netdb_test PRIVATE astia_libc)
+add_test(NAME libc_netdb_test COMMAND libc_netdb_test)
+
 add_executable(libc_getopt_test stdlib/getopt_test.c support/backend_host.c)
 target_link_libraries(libc_getopt_test PRIVATE astia_libc)
 add_test(NAME libc_getopt_test COMMAND libc_getopt_test)
@@ -119,6 +123,14 @@ add_executable(libc_aio_test aio/aio_test.c support/backend_host.c support/time_
 target_link_libraries(libc_aio_test PRIVATE astia_libc)
 add_test(NAME libc_aio_test COMMAND libc_aio_test)
 
+add_executable(libc_aio_thread_test aio/aio_thread_test.c support/backend_host.c support/time_host.c)
+target_link_libraries(libc_aio_thread_test PRIVATE astia_libc Threads::Threads)
+add_test(NAME libc_aio_thread_test COMMAND libc_aio_thread_test)
+
+add_executable(libc_aio_retry_test aio/aio_retry_test.c support/backend_host.c support/time_host.c)
+target_link_libraries(libc_aio_retry_test PRIVATE astia_libc)
+add_test(NAME libc_aio_retry_test COMMAND libc_aio_retry_test)
+
 add_executable(libc_socket_test io/socket_test.c support/backend_host.c support/socket_backend_host.c)
 target_link_libraries(libc_socket_test PRIVATE astia_libc)
 add_test(NAME libc_socket_test COMMAND libc_socket_test)
@@ -138,6 +150,10 @@ add_test(NAME libc_strftime_test COMMAND libc_strftime_test)
 add_executable(libc_asctime_test time/asctime_test.c support/time_host.c)
 target_link_libraries(libc_asctime_test PRIVATE astia_libc)
 add_test(NAME libc_asctime_test COMMAND libc_asctime_test)
+
+add_executable(libc_mktime_test time/mktime_test.c support/time_host.c)
+target_link_libraries(libc_mktime_test PRIVATE astia_libc)
+add_test(NAME libc_mktime_test COMMAND libc_mktime_test)
 
 add_executable(libc_strptime_test time/strptime_test.c support/time_host.c)
 target_link_libraries(libc_strptime_test PRIVATE astia_libc)
@@ -197,7 +213,7 @@ add_executable(libc_memstream_test stdio/memstream_test.c support/backend_host.c
 target_link_libraries(libc_memstream_test PRIVATE astia_libc)
 add_test(NAME libc_memstream_test COMMAND libc_memstream_test)
 
-add_executable(libc_scanf_test stdio/scanf_test.c)
+add_executable(libc_scanf_test stdio/scanf_test.c support/backend_host.c)
 target_link_libraries(libc_scanf_test PRIVATE astia_libc)
 add_test(NAME libc_scanf_test COMMAND libc_scanf_test)
 
@@ -270,6 +286,10 @@ add_executable(libc_getcwd_test sys/getcwd_test.c support/backend_host.c
 target_link_libraries(libc_getcwd_test PRIVATE astia_libc_host)
 add_test(NAME libc_getcwd_test COMMAND libc_getcwd_test)
 
+add_executable(libc_chdir_test sys/chdir_test.c)
+target_link_libraries(libc_chdir_test PRIVATE astia_libc)
+add_test(NAME libc_chdir_test COMMAND libc_chdir_test)
+
 # errno's thread-locality is a design contract, so it gets a real second
 # thread: host pthreads as a thread source only, the object under test
 # is ours.
@@ -310,9 +330,39 @@ add_executable(libc_signal_api_test process/signal_api_test.c)
 target_link_libraries(libc_signal_api_test PRIVATE astia_libc)
 add_test(NAME libc_signal_api_test COMMAND libc_signal_api_test)
 
+add_executable(libc_raise_test process/raise_test.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src/process/signal.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src/sys/errno.c)
+target_include_directories(libc_raise_test PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../include
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../kernel/include)
+target_link_libraries(libc_raise_test PRIVATE Threads::Threads)
+add_test(NAME libc_raise_test COMMAND libc_raise_test)
+
 add_executable(libc_semaphore_test process/semaphore_test.c support/semaphore_host.c support/backend_host.c support/process_host.c support/alarm_host.c support/time_host.c)
 target_link_libraries(libc_semaphore_test PRIVATE astia_libc_host)
 add_test(NAME libc_semaphore_test COMMAND libc_semaphore_test)
+
+# pthread_mutex_timedlock runs the shipping translation unit against a real
+# host futex.  Host pthreads are the thread source only, so the thread-control
+# entry points are renamed away and support/pthread_host.c supplies the
+# process seam; errno is the shipping thread-local object.
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/../src/process/pthread.c
+  PROPERTIES COMPILE_DEFINITIONS
+  "pthread_create=libc_pthread_mutex_test_pthread_create;pthread_join=libc_pthread_mutex_test_pthread_join;pthread_detach=libc_pthread_mutex_test_pthread_detach;pthread_exit=libc_pthread_mutex_test_pthread_exit;pthread_self=libc_pthread_mutex_test_pthread_self")
+add_executable(libc_pthread_mutex_test process/pthread_mutex_test.c
+  support/pthread_host.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src/process/pthread.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src/sys/errno.c)
+target_include_directories(libc_pthread_mutex_test PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../include
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../kernel/include)
+target_compile_options(libc_pthread_mutex_test PRIVATE -fno-stack-protector)
+target_link_libraries(libc_pthread_mutex_test PRIVATE Threads::Threads)
+add_test(NAME libc_pthread_mutex_test COMMAND libc_pthread_mutex_test)
+set_tests_properties(libc_pthread_mutex_test PROPERTIES TIMEOUT 60)
 
 # pthread_once is the one pthread entry with no host stand-in: the shipping
 # translation unit is compiled straight into the test, so the once protocol
@@ -327,6 +377,7 @@ target_include_directories(libc_pthread_once_test PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../../kernel/include)
 target_link_libraries(libc_pthread_once_test PRIVATE Threads::Threads)
 add_test(NAME libc_pthread_once_test COMMAND libc_pthread_once_test)
+set_tests_properties(libc_pthread_once_test PROPERTIES TIMEOUT 120)
 
 astia_append_test_label("libc;host;deterministic")
 astia_append_test_label("sanitizer-unsupported-libc")

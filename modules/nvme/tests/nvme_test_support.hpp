@@ -8,7 +8,7 @@
 
 namespace nvme_test {
     inline unsigned    dma_release_count = 0;
-    inline const void* released_dma[64]{};
+    inline const void* released_dma[256]{};
     inline unsigned    released_dma_count  = 0;
     inline bool        host_dma            = false;
     inline astia::u64  bar_mapped          = 0;
@@ -33,7 +33,7 @@ namespace astia::mm {
         release();
     }
 
-    bool dma_buffer::allocate(usz pages, bool zero) {
+    bool dma_buffer::allocate(usz pages, bool zero, u64) {
         if (!nvme_test::host_dma || pages == 0)
             return false;
 

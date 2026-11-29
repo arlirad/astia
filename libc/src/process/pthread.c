@@ -714,7 +714,7 @@ static int pthread_mutex_deadline(const struct timespec* abstime,
                                   struct timespec*       deadline) {
     struct timespec realtime;
     struct timespec monotonic;
-    int64_t         seconds;
+    uint64_t        seconds;
     int64_t         nanoseconds;
 
     if (abstime == NULL || abstime->tv_nsec < 0 || abstime->tv_nsec >= 1000000000L)
@@ -724,24 +724,25 @@ static int pthread_mutex_deadline(const struct timespec* abstime,
         clock_gettime(CLOCK_MONOTONIC, &monotonic) != 0)
         return errno;
 
-    seconds     = (int64_t) abstime->tv_sec - (int64_t) realtime.tv_sec;
-    nanoseconds = (int64_t) abstime->tv_nsec - (int64_t) realtime.tv_nsec;
+    if (abstime->tv_sec < realtime.tv_sec ||
+        (abstime->tv_sec == realtime.tv_sec && abstime->tv_nsec <= realtime.tv_nsec)) {
+        *deadline = monotonic;
+
+        return 0;
+    }
+
+    seconds     = (uint64_t) abstime->tv_sec - (uint64_t) realtime.tv_sec;
+    nanoseconds = abstime->tv_nsec - realtime.tv_nsec;
     if (nanoseconds < 0) {
         seconds--;
 
         nanoseconds += 1000000000L;
     }
 
-    if (seconds < 0 || (seconds == 0 && nanoseconds == 0)) {
-        *deadline = monotonic;
-
-        return 0;
-    }
-
-    if (seconds > INT64_MAX - (int64_t) monotonic.tv_sec)
+    if (seconds > (uint64_t) (INT64_MAX - monotonic.tv_sec))
         return EINVAL;
 
-    deadline->tv_sec  = monotonic.tv_sec + seconds;
+    deadline->tv_sec  = monotonic.tv_sec + (int64_t) seconds;
     deadline->tv_nsec = monotonic.tv_nsec + nanoseconds;
 
     if (deadline->tv_nsec >= 1000000000L) {

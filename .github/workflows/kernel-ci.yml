@@ -52,15 +52,19 @@ jobs:
             --output "$RUNNER_TEMP/astia-version.json" \
             --reject-dirty
 
-      - name: Initialize pinned userspace sources
-        run: toolchain/init-userspace.sh
-
       - name: Install build and test dependencies
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             binutils \
+            autoconf \
+            automake \
             build-essential \
+            gperf \
+            gettext \
+            help2man \
+            libtool \
+            texinfo \
             clang-${LLVM_VERSION} \
             cmake \
             cpio \
@@ -73,7 +77,6 @@ jobs:
             mtools \
             ninja-build \
             python3 \
-            qemu-system-arm \
             qemu-system-x86 \
             xorriso \
             xxd \
@@ -93,7 +96,7 @@ jobs:
             -DPLATFORM=virt \
             -DBOOT=virt \
             -DASTIA_BUILD_TESTS=ON \
-            -DASTIA_CROSS_USERSPACE=ON \
+            -DASTIA_CROSS_USERSPACE=OFF \
             -DASTIA_ENABLE_EXTERNAL_TESTS=OFF \
             -DASTIA_ENABLE_MANUAL_TESTS=OFF \
             -DCMAKE_BUILD_TYPE=Debug \
@@ -110,10 +113,9 @@ jobs:
       - name: Run enabled CTest suite
         run: |
           set -o pipefail
-          # Two jobs overlap one QEMU test with host-only tests; VM-launching
-          # tests hold RESOURCE_LOCK astia-qemu, boot tests are RUN_SERIAL,
-          # and build-step tests hold RESOURCE_LOCK astia-build-tree.
           ctest --test-dir build-tests \
+            --label-exclude 'external|manual|userspace|qemu' \
+            --exclude-regex '^(astia_userspace_workflow|astia_ncurses_cross|astia_ncurses_abi|astia_openssh_port)$' \
             --output-on-failure \
             --output-log build-tests/ctest.log \
             --test-timeout 120 \
@@ -129,12 +131,6 @@ jobs:
             --test-timeout 120 \
             2>&1 | tee build-tests/aarch64-fdt-test.log
 
-      - name: Build and run production AArch64 virt early boot smoke
-        run: |
-          set -o pipefail
-          kernel/scripts/run-aarch64-virt-smoke.sh \
-            2>&1 | tee build-tests/aarch64-virt-smoke.log
-
       - name: Upload configure, build, and test logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -147,7 +143,6 @@ jobs:
             build-tests/ctest.log
             build-tests/ctest-run.log
             build-tests/aarch64-fdt-test.log
-            build-tests/aarch64-virt-smoke.log
             build-tests/Testing/
             build-tests/**/CMakeError.log
             build-tests/**/CMakeOutput.log

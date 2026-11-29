@@ -74,8 +74,14 @@ int gethostname(char* name, size_t namelen) {
         return -1;
 
     length = strnlen(uts.nodename, sizeof uts.nodename);
-    if (length >= namelen)
-        length = namelen - 1;
+    if (length >= namelen) {
+        memcpy(name, uts.nodename, namelen - 1);
+
+        name[namelen - 1] = '\0';
+        errno             = ENAMETOOLONG;
+
+        return -1;
+    }
 
     memcpy(name, uts.nodename, length);
 
@@ -454,7 +460,7 @@ int chdir(const char* path) {
     if (__astia_resolve_path(path, resolved, sizeof resolved) != 0)
         return -1;
 
-    long rc = astia_chdir(resolved);
+    long rc = __astia_chdir_call(resolved);
     if (rc < 0) {
         errno = (int) -rc;
 
@@ -1187,4 +1193,37 @@ int execlp(const char* file, const char* arg0, ...) {
 void _exit(int status) {
     __astia_process_exit(status);
     __builtin_unreachable();
+}
+
+long pathconf(const char* path, int name) {
+    if (path == NULL) {
+        errno = EFAULT;
+
+        return -1;
+    }
+
+    switch (name) {
+    case _PC_LINK_MAX:
+        return 65000;
+    case _PC_NAME_MAX:
+        return 255;
+    case _PC_PATH_MAX:
+        return PATH_MAX;
+    case _PC_PIPE_BUF:
+        return 4096;
+    default:
+        errno = EINVAL;
+
+        return -1;
+    }
+}
+
+long fpathconf(int fd, int name) {
+    if (fd < 0) {
+        errno = EBADF;
+
+        return -1;
+    }
+
+    return pathconf("/", name);
 }

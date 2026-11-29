@@ -20,6 +20,7 @@
 #include <sys/utsname.h>
 #include <sys/wait.h>
 
+#include <aio.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -481,6 +482,24 @@ static void* libc_cross_futex_worker(void* opaque) {
     return (void*) (unsigned long) (rc == 0 ? 0x3456 : 0x3457);
 }
 
+static volatile unsigned int libc_futex_cancel_word;
+static volatile int          libc_futex_cancel_ready;
+static volatile int          libc_futex_cancel_returned;
+static volatile int          libc_futex_cancel_result;
+
+static void* libc_futex_cancel_worker(void* opaque) {
+    (void) opaque;
+
+    libc_futex_cancel_ready = 1;
+
+    libc_futex_cancel_result   = futex_wait((unsigned int*) &libc_futex_cancel_word, 0);
+    libc_futex_cancel_returned = 1;
+
+    pthread_testcancel();
+
+    return (void*) (unsigned long) 0x3789;
+}
+
 static int shared_futex_wait(unsigned int* address, unsigned int expected) {
     const long result = __astia_process_futex(address, FUTEX_WAIT, expected, NULL);
     if (result < 0) {
@@ -754,6 +773,11 @@ static volatile int libc_nodefer_calls;
 static volatile int libc_nodefer_failed;
 static sem_t        libc_signal_sem;
 static volatile int libc_signal_sem_calls;
+static volatile int libc_raise_calls;
+static volatile int libc_raise_wrong_thread;
+static volatile int libc_raise_worker_ready;
+static volatile int libc_raise_worker_release;
+static pthread_t    libc_raise_caller;
 
 static void libc_signal_sem_handler(int signal_number) {
     (void) signal_number;
@@ -826,6 +850,45 @@ static void* libc_signal_mask_worker(void* opaque) {
         libc_signal_mask_result = 3;
 
     return (void*) (unsigned long) (libc_signal_mask_result == 0 ? 0x7890 : 0x7891);
+}
+
+static void libc_raise_handler(int signal_number) {
+    (void) signal_number;
+
+    ++libc_raise_calls;
+
+    if (!pthread_equal(pthread_self(), libc_raise_caller))
+        libc_raise_wrong_thread = 1;
+}
+
+static void* libc_raise_blocked_worker(void* opaque) {
+    (void) opaque;
+
+    sigset_t blocked;
+
+    if (sigemptyset(&blocked) != 0 || sigaddset(&blocked, SIGUSR1) != 0 ||
+        pthread_sigmask(SIG_BLOCK, &blocked, NULL) != 0)
+        return (void*) (unsigned long) 0x311;
+
+    libc_raise_worker_ready = 1;
+
+    while (!libc_raise_worker_release) {
+        sched_yield();
+    }
+
+    return NULL;
+}
+
+static void* libc_raise_unblocked_worker(void* opaque) {
+    (void) opaque;
+
+    libc_raise_worker_ready = 1;
+
+    while (!libc_raise_worker_release) {
+        sched_yield();
+    }
+
+    return NULL;
 }
 
 static volatile int libc_thread_helper_started;
@@ -1047,8 +1110,9 @@ static volatile int          user_signal_info_seen;
 static siginfo_t             user_signal_info;
 static volatile uintptr_t    fault_expected_addr;
 static volatile int          fault_expected_code;
-static int                   abort_pipe_write_fd = -1;
-static const char            wx_rodata[]         = "astia-w^x-rodata";
+static int                   abort_pipe_write_fd   = -1;
+static int                   sigcont_pipe_write_fd = -1;
+static const char            wx_rodata[]           = "astia-w^x-rodata";
 static unsigned char         wx_data_code[8];
 
 static void wx_fault_handler(int signal_number) {
@@ -1112,6 +1176,13 @@ static void abort_handler(int signal_number) {
 
     (void) signal_number;
     (void) write(abort_pipe_write_fd, &byte, 1);
+}
+
+static void sigcont_handler(int signal_number) {
+    char byte = 'C';
+
+    (void) signal_number;
+    (void) write(sigcont_pipe_write_fd, &byte, 1);
 }
 
 static void* libc_mutex_worker(void* opaque) {
@@ -1650,6 +1721,60 @@ static int copy_image_file(const char* source, const char* target, mode_t mode) 
     return 0;
 }
 
+/* The boot initrd stages a fixture below a 293-byte absolute path (built by
+   kernel/tests/CMakeLists.txt); execve must accept what the VFS accepts. */
+static void exec_long_path(char* path) {
+    static const char prefix[] = "/bin/exec-long-path/";
+    static const char leaf[]   = "/interp_main";
+
+    size_t length = sizeof prefix - 1;
+
+    memcpy(path, prefix, sizeof prefix);
+    memset(path + length, 'a', 130);
+
+    length += 130;
+    path[length] = '/';
+
+    ++length;
+    memset(path + length, 'b', 130);
+
+    length += 130;
+
+    memcpy(path + length, leaf, sizeof leaf);
+}
+
+/* 0 when the long path ran, ENOENT when this initrd does not carry it, and
+   -1 for every other exec failure.  ENOENT has to stay distinct: a staging
+   regression in execve reports EFAULT and must not look like a missing
+   fixture. */
+static int exec_long_path_check(const char* path) {
+    const pid_t child = fork();
+    if (child < 0)
+        return -1;
+
+    if (child == 0) {
+        char* child_argv[] = {(char*) path, NULL};
+
+        execv(path, child_argv);
+        _Exit(errno);
+    }
+
+    int status = 0;
+
+    if (waitpid(child, &status, 0) != child || !WIFEXITED(status))
+        return -1;
+
+    if (WEXITSTATUS(status) == 0)
+        return 0;
+
+    if (WEXITSTATUS(status) == ENOENT)
+        return ENOENT;
+
+    printf("astia: exec long path failed errno=%d\n", WEXITSTATUS(status));
+
+    return -1;
+}
+
 static int drop_to_unprivileged_user(void) {
     if (setgroups(0, NULL) != 0)
         return -1;
@@ -1894,6 +2019,643 @@ static int interp_exec_permission_check(void) {
         return 286;
 
     printf("astia: interp exec permission ok\n");
+
+    return 0;
+}
+
+static int exec_child_status(char* const argv[]) {
+    const pid_t child = fork();
+    if (child < 0)
+        return -1;
+
+    if (child == 0) {
+        execv(argv[0], argv);
+        _Exit(127);
+    }
+
+    int status = 0;
+
+    if (waitpid(child, &status, 0) != child)
+        return -1;
+
+    return status;
+}
+
+static int exec_argument_limits_check(void) {
+    static const char probe[] = "/bin/exec_argv_probe";
+
+    if (access(probe, X_OK) != 0)
+        return 0;
+
+    {
+        const pid_t child = fork();
+        if (child < 0)
+            return 330;
+
+        if (child == 0) {
+            char* empty[] = {NULL};
+
+            execve(probe, empty, environ);
+            _Exit(331);
+        }
+
+        int status = 0;
+
+        if (waitpid(child, &status, 0) != child || status != 0)
+            return 332;
+    }
+
+    {
+        static char value[301];
+
+        char* child_argv[] = {(char*) probe, (char*) "long300", value, NULL};
+
+        for (size_t i = 0; i < 300; ++i) {
+            value[i] = 'x';
+        }
+
+        value[300] = '\0';
+
+        if (exec_child_status(child_argv) != 0)
+            return 333;
+    }
+
+    {
+        static char entries[200][16];
+
+        char* child_argv[203];
+
+        child_argv[0]   = (char*) probe;
+        child_argv[1]   = (char*) "many200";
+        child_argv[202] = NULL;
+
+        for (size_t i = 0; i < 200; ++i) {
+            snprintf(entries[i], sizeof entries[i], "entry-%03d", (int) i);
+
+            child_argv[2 + i] = entries[i];
+        }
+
+        if (exec_child_status(child_argv) != 0)
+            return 334;
+    }
+
+    {
+        char* oversized = malloc(4097);
+        if (oversized == NULL)
+            return 335;
+
+        memset(oversized, 'y', 4096);
+
+        oversized[4096] = '\0';
+
+        const pid_t child = fork();
+
+        if (child < 0) {
+            free(oversized);
+
+            return 336;
+        }
+
+        if (child == 0) {
+            char* child_argv[] = {(char*) probe, oversized, NULL};
+
+            errno = 0;
+
+            execv(probe, child_argv);
+            _Exit(errno == E2BIG ? 0 : 1);
+        }
+
+        free(oversized);
+
+        int status = 0;
+
+        if (waitpid(child, &status, 0) != child || status != 0)
+            return 337;
+    }
+
+    {
+        enum { count = 40, entry_bytes = 4001 };
+
+        char* block = malloc((size_t) count * entry_bytes);
+        if (block == NULL)
+            return 338;
+
+        char* child_argv[count + 2];
+
+        child_argv[0]         = (char*) probe;
+        child_argv[count + 1] = NULL;
+
+        for (size_t i = 0; i < count; ++i) {
+            memset(block + i * entry_bytes, 'z', entry_bytes - 1);
+
+            block[(i + 1) * entry_bytes - 1] = '\0';
+            child_argv[i + 1]                = block + i * entry_bytes;
+        }
+
+        const pid_t child = fork();
+        if (child < 0) {
+            free(block);
+
+            return 339;
+        }
+
+        if (child == 0) {
+            errno = 0;
+
+            execv(probe, child_argv);
+            _Exit(errno == E2BIG ? 0 : 1);
+        }
+
+        free(block);
+
+        int status = 0;
+
+        if (waitpid(child, &status, 0) != child || status != 0)
+            return 340;
+    }
+
+    printf("astia: exec argv limits ok\n");
+
+    return 0;
+}
+
+enum { aio_deferred_ops = 120 };
+
+static void aio_read_request(struct aiocb* cb, int fd, void* buffer, off_t offset) {
+    memset(cb, 0, sizeof *cb);
+
+    cb->aio_fildes     = fd;
+    cb->aio_buf        = buffer;
+    cb->aio_nbytes     = 1;
+    cb->aio_offset     = offset;
+    cb->aio_lio_opcode = LIO_READ;
+}
+
+static int aio_deferred_contract(void) {
+    const char* name = "/tmp/astia_aio_deferred";
+
+    static unsigned char data[aio_deferred_ops + 8];
+    static unsigned char file_buffer[aio_deferred_ops];
+    unsigned char        pipe_buffer[2] = {0, 0};
+
+    static struct aiocb  file_cb[aio_deferred_ops];
+    struct aiocb         pipe_cb;
+    static struct aiocb* lio_list[aio_deferred_ops];
+    const struct aiocb*  wait_list[2];
+
+    int pipe_fds[2];
+    int fd;
+    int i;
+
+    for (i = 0; i < (int) sizeof data; ++i) {
+        data[i] = (unsigned char) (0xA5u + (unsigned) i * 7u);
+    }
+
+    fd = open(name, O_CREAT | O_TRUNC | O_RDWR, 0600);
+    if (fd < 0)
+        return 193;
+
+    if (write(fd, data, aio_deferred_ops) != aio_deferred_ops)
+        return 193;
+
+    if (pipe(pipe_fds) != 0)
+        return 193;
+
+    aio_read_request(&pipe_cb, pipe_fds[0], pipe_buffer, 0);
+
+    if (aio_read(&pipe_cb) != 0)
+        return 194;
+
+    for (i = 0; i < aio_deferred_ops; ++i) {
+        aio_read_request(&file_cb[i], fd, &file_buffer[i], i);
+
+        if (aio_read(&file_cb[i]) != 0)
+            return 194;
+    }
+
+    for (i = 0; i < 4; ++i) {
+        if (aio_error(&file_cb[i]) != 0 || aio_return(&file_cb[i]) != 1 ||
+            file_buffer[i] != data[i])
+            return 195;
+    }
+
+    wait_list[0] = &pipe_cb;
+    wait_list[1] = &file_cb[4];
+
+    if (aio_suspend(wait_list, 2, NULL) != 0)
+        return 196;
+
+    if (aio_error(&pipe_cb) != EINPROGRESS)
+        return 196;
+
+    if (write(pipe_fds[1], "Z", 1) != 1)
+        return 197;
+
+    wait_list[0] = &pipe_cb;
+
+    if (aio_suspend(wait_list, 1, NULL) != 0 || aio_error(&pipe_cb) != 0 ||
+        aio_return(&pipe_cb) != 1 || pipe_buffer[0] != 'Z')
+        return 197;
+
+    for (i = 4; i < aio_deferred_ops; ++i) {
+        wait_list[0] = &file_cb[i];
+
+        if (aio_suspend(wait_list, 1, NULL) != 0 || aio_error(&file_cb[i]) != 0 ||
+            aio_return(&file_cb[i]) != 1 || file_buffer[i] != data[i])
+            return 198;
+    }
+
+    for (i = 0; i < aio_deferred_ops; ++i) {
+        aio_read_request(&file_cb[i], fd, &file_buffer[i], i);
+
+        lio_list[i] = &file_cb[i];
+    }
+
+    if (lio_listio(LIO_WAIT, lio_list, aio_deferred_ops, NULL) != 0)
+        return 199;
+
+    for (i = 0; i < aio_deferred_ops; ++i) {
+        if (aio_error(&file_cb[i]) != 0 || aio_return(&file_cb[i]) != 1 ||
+            file_buffer[i] != data[i])
+            return 199;
+    }
+
+    if (write(pipe_fds[1], "Q", 1) != 1)
+        return 199;
+
+    for (i = 0; i < aio_deferred_ops; ++i) {
+        aio_read_request(&file_cb[i], fd, &file_buffer[i], i);
+
+        if (aio_read(&file_cb[i]) != 0)
+            return 199;
+    }
+
+    aio_read_request(&pipe_cb, pipe_fds[0], pipe_buffer, 0);
+
+    lio_list[0] = &pipe_cb;
+
+    if (lio_listio(LIO_WAIT, lio_list, 1, NULL) != 0)
+        return 199;
+
+    if (aio_error(&pipe_cb) != 0 || aio_return(&pipe_cb) != 1 || pipe_buffer[0] != 'Q')
+        return 199;
+
+    for (i = 0; i < aio_deferred_ops; ++i) {
+        if (aio_error(&file_cb[i]) != 0 || aio_return(&file_cb[i]) != 1 ||
+            file_buffer[i] != data[i])
+            return 199;
+    }
+
+    if (close(pipe_fds[0]) != 0 || close(pipe_fds[1]) != 0)
+        return 199;
+
+    if (close(fd) != 0 || unlink(name) != 0)
+        return 199;
+
+    return 0;
+}
+
+enum { aio_backpressure_ops = 128 };
+
+static int aio_transact_backpressure_contract(void) {
+    static struct aiocb read_cb[aio_backpressure_ops];
+
+    static unsigned char file_data[aio_backpressure_ops];
+    static unsigned char read_data[aio_backpressure_ops];
+
+    const char* read_name  = "/tmp/astia_aio_backpressure";
+    const char* write_name = "/tmp/astia_aio_backpressure_out";
+
+    unsigned char byte = 'F';
+    int           pipe_fds[2];
+    int           read_fd;
+    int           write_fd;
+    int           i;
+
+    for (i = 0; i < aio_backpressure_ops; ++i) {
+        file_data[i] = (unsigned char) (0x51u + (unsigned) i * 3u);
+    }
+
+    read_fd = open(read_name, O_CREAT | O_TRUNC | O_RDWR, 0600);
+    if (read_fd < 0)
+        return 200;
+
+    if (write(read_fd, file_data, aio_backpressure_ops) != aio_backpressure_ops)
+        return 200;
+
+    write_fd = open(write_name, O_CREAT | O_TRUNC | O_RDWR, 0600);
+    if (write_fd < 0)
+        return 200;
+
+    if (pipe(pipe_fds) != 0)
+        return 200;
+
+    if (write(pipe_fds[1], &byte, 1) != 1)
+        return 200;
+
+    for (i = 0; i < aio_backpressure_ops; ++i) {
+        aio_read_request(&read_cb[i], read_fd, &read_data[i], i);
+
+        if (aio_read(&read_cb[i]) != 0)
+            return 201;
+    }
+
+    byte = 0;
+
+    if (read(pipe_fds[0], &byte, 1) != 1 || byte != 'F')
+        return 202;
+
+    byte  = 'W';
+    errno = 0;
+
+    if (write(write_fd, &byte, 1) != -1 || errno != EAGAIN)
+        return 203;
+
+    for (i = 0; i < aio_backpressure_ops; ++i) {
+        if (aio_return(&read_cb[i]) != 1 || read_data[i] != file_data[i])
+            return 204;
+    }
+
+    if (write(write_fd, &byte, 1) != 1)
+        return 205;
+
+    if (lseek(write_fd, 0, SEEK_END) != 1)
+        return 205;
+
+    if (close(pipe_fds[0]) != 0 || close(pipe_fds[1]) != 0)
+        return 206;
+
+    if (close(read_fd) != 0 || unlink(read_name) != 0)
+        return 206;
+
+    if (close(write_fd) != 0 || unlink(write_name) != 0)
+        return 206;
+
+    return 0;
+}
+
+static int credential_case(int (*body)(void)) {
+    const pid_t child = fork();
+    if (child < 0)
+        return -1;
+
+    if (child == 0)
+        _Exit(body());
+
+    int status = 0;
+
+    if (waitpid(child, &status, 0) != child || !WIFEXITED(status))
+        return -1;
+
+    return WEXITSTATUS(status);
+}
+
+static int credential_uid_denies_escalation(void) {
+    if (setuid(1000) != 0)
+        return 1;
+
+    if (getuid() != 1000 || geteuid() != 1000)
+        return 2;
+
+    errno = 0;
+
+    if (setreuid(getuid(), 0) != -1 || errno != EPERM)
+        return 3;
+
+    if (getuid() != 1000 || geteuid() != 1000)
+        return 4;
+
+    errno = 0;
+
+    if (setreuid((uid_t) -1, 0) != -1 || errno != EPERM)
+        return 5;
+
+    errno = 0;
+
+    if (setreuid(0, (uid_t) -1) != -1 || errno != EPERM)
+        return 6;
+
+    return 0;
+}
+
+static int credential_uid_saved_set_effective(void) {
+    if (setreuid(1000, 0) != 0)
+        return 1;
+
+    if (seteuid(1000) != 0)
+        return 2;
+
+    if (seteuid(0) != 0)
+        return 3;
+
+    return getuid() == 1000 && geteuid() == 0 ? 0 : 4;
+}
+
+static int credential_uid_saved_set_setreuid(void) {
+    if (setreuid(1000, 0) != 0)
+        return 1;
+
+    if (seteuid(1000) != 0)
+        return 2;
+
+    if (setreuid((uid_t) -1, 0) != 0)
+        return 3;
+
+    return getuid() == 1000 && geteuid() == 0 ? 0 : 4;
+}
+
+static int credential_uid_denies_real_change(void) {
+    if (setuid(1000) != 0)
+        return 1;
+
+    errno = 0;
+
+    if (setreuid(1001, (uid_t) -1) != -1 || errno != EPERM)
+        return 2;
+
+    errno = 0;
+
+    if (setreuid(1001, 1001) != -1 || errno != EPERM)
+        return 3;
+
+    return 0;
+}
+
+static int credential_uid_root_transitions(void) {
+    if (setreuid((uid_t) -1, 1000) != 0)
+        return 1;
+
+    if (getuid() != 0 || geteuid() != 1000)
+        return 2;
+
+    if (setreuid((uid_t) -1, (uid_t) -1) != 0 || getuid() != 0 || geteuid() != 1000)
+        return 3;
+
+    if (seteuid(0) != 0)
+        return 4;
+
+    if (setreuid(1234, 5678) != 0)
+        return 5;
+
+    return getuid() == 1234 && geteuid() == 5678 ? 0 : 6;
+}
+
+static int credential_uid_clears_saved_set(void) {
+    if (setreuid(1000, 0) != 0)
+        return 1;
+
+    if (seteuid(1000) != 0)
+        return 2;
+
+    if (seteuid(0) != 0)
+        return 3;
+
+    if (seteuid(1000) != 0)
+        return 4;
+
+    if (setreuid(1000, (uid_t) -1) != 0)
+        return 5;
+
+    errno = 0;
+
+    if (seteuid(0) != -1 || errno != EPERM)
+        return 6;
+
+    return geteuid() == 1000 ? 0 : 7;
+}
+
+static int credential_gid_denies_escalation(void) {
+    if (setgid(1000) != 0)
+        return 1;
+
+    if (getgid() != 1000 || getegid() != 1000)
+        return 2;
+
+    errno = 0;
+
+    if (setregid(getgid(), 0) != -1 || errno != EPERM)
+        return 3;
+
+    if (getgid() != 1000 || getegid() != 1000)
+        return 4;
+
+    errno = 0;
+
+    if (setregid((gid_t) -1, 0) != -1 || errno != EPERM)
+        return 5;
+
+    errno = 0;
+
+    if (setregid(0, (gid_t) -1) != -1 || errno != EPERM)
+        return 6;
+
+    return 0;
+}
+
+static int credential_gid_saved_set_effective(void) {
+    if (setregid(1000, 0) != 0)
+        return 1;
+
+    if (setegid(1000) != 0)
+        return 2;
+
+    if (setegid(0) != 0)
+        return 3;
+
+    return getgid() == 1000 && getegid() == 0 ? 0 : 4;
+}
+
+static int credential_gid_saved_set_setregid(void) {
+    if (setregid(1000, 0) != 0)
+        return 1;
+
+    if (setegid(1000) != 0)
+        return 2;
+
+    if (setregid((gid_t) -1, 0) != 0)
+        return 3;
+
+    return getgid() == 1000 && getegid() == 0 ? 0 : 4;
+}
+
+static int credential_gid_denies_real_change(void) {
+    if (setgid(1000) != 0)
+        return 1;
+
+    errno = 0;
+
+    if (setregid(1001, (gid_t) -1) != -1 || errno != EPERM)
+        return 2;
+
+    errno = 0;
+
+    if (setregid(1001, 1001) != -1 || errno != EPERM)
+        return 3;
+
+    return 0;
+}
+
+static int credential_gid_root_transitions(void) {
+    if (setregid((gid_t) -1, 1000) != 0)
+        return 1;
+
+    if (getgid() != 0 || getegid() != 1000)
+        return 2;
+
+    if (setregid((gid_t) -1, (gid_t) -1) != 0 || getgid() != 0 || getegid() != 1000)
+        return 3;
+
+    if (setegid(0) != 0)
+        return 4;
+
+    if (setregid(1234, 5678) != 0)
+        return 5;
+
+    return getgid() == 1234 && getegid() == 5678 ? 0 : 6;
+}
+
+static int credential_gid_clears_saved_set(void) {
+    if (setregid(1000, 0) != 0)
+        return 1;
+
+    if (setegid(1000) != 0)
+        return 2;
+
+    if (setegid(0) != 0)
+        return 3;
+
+    if (setegid(1000) != 0)
+        return 4;
+
+    if (setregid(1000, (gid_t) -1) != 0)
+        return 5;
+
+    errno = 0;
+
+    if (setegid(0) != -1 || errno != EPERM)
+        return 6;
+
+    return getegid() == 1000 ? 0 : 7;
+}
+
+static int credential_checks(void) {
+    static int (*const cases[])(void) = {
+        credential_uid_denies_escalation,  credential_uid_saved_set_effective,
+        credential_uid_saved_set_setreuid, credential_uid_denies_real_change,
+        credential_uid_root_transitions,   credential_uid_clears_saved_set,
+        credential_gid_denies_escalation,  credential_gid_saved_set_effective,
+        credential_gid_saved_set_setregid, credential_gid_denies_real_change,
+        credential_gid_root_transitions,   credential_gid_clears_saved_set,
+    };
+
+    static const int errors[] = {256, 257, 258, 259, 260, 320,
+                                 321, 322, 323, 324, 325, 326};
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        const int result = credential_case(cases[i]);
+        if (result != 0)
+            return errors[i];
+    }
 
     return 0;
 }
@@ -2334,6 +3096,178 @@ int main(int argc, char** argv) {
         if (kill(child, SIGKILL) != 0 || waitpid(child, &status, 0) != child ||
             !WIFSIGNALED(status) || WTERMSIG(status) != SIGKILL)
             return 131;
+    }
+
+    /* SIGCONT is the one signal whose resume is independent of its
+       disposition: POSIX resumes a stopped process even when SIGCONT is
+       ignored.  The child installs the ignore and acknowledges before the
+       parent stops it, so the disposition is in place at delivery time. */
+    {
+        int ready[2];
+
+        if (pipe(ready) != 0)
+            return 357;
+
+        const pid_t child = fork();
+        if (child < 0)
+            return 358;
+
+        if (child == 0) {
+            struct sigaction ignored = {0};
+
+            char byte = 'R';
+
+            ignored.sa_handler = SIG_IGN;
+
+            close(ready[0]);
+
+            if (sigemptyset(&ignored.sa_mask) != 0 ||
+                sigaction(SIGCONT, &ignored, NULL) != 0 || write(ready[1], &byte, 1) != 1)
+                _Exit(359);
+
+            for (;;) {
+                asm volatile("" ::: "memory");
+            }
+        }
+
+        close(ready[1]);
+
+        char byte   = 0;
+        int  status = 0;
+
+        if (read(ready[0], &byte, 1) != 1 || byte != 'R')
+            return 360;
+
+        close(ready[0]);
+
+        if (kill(child, SIGSTOP) != 0 || waitpid(child, &status, WUNTRACED) != child ||
+            !WIFSTOPPED(status) || WSTOPSIG(status) != SIGSTOP)
+            return 361;
+
+        if (kill(child, SIGCONT) != 0 || waitpid(child, &status, WCONTINUED) != child ||
+            !WIFCONTINUED(status))
+            return 362;
+
+        if (kill(child, SIGKILL) != 0 || waitpid(child, &status, 0) != child ||
+            !WIFSIGNALED(status) || WTERMSIG(status) != SIGKILL)
+            return 363;
+    }
+
+    /* A caught SIGCONT resumes the process first and only then runs the
+       handler.  The child installs the handler before acknowledging; the
+       handler writes 'C' back so the parent can prove it ran. */
+    {
+        int ready[2];
+
+        if (pipe(ready) != 0)
+            return 364;
+
+        const pid_t child = fork();
+        if (child < 0)
+            return 365;
+
+        if (child == 0) {
+            struct sigaction action = {0};
+
+            char byte = 'R';
+
+            action.sa_handler = sigcont_handler;
+
+            close(ready[0]);
+
+            if (sigemptyset(&action.sa_mask) != 0 ||
+                sigaction(SIGCONT, &action, NULL) != 0)
+                _Exit(366);
+
+            sigcont_pipe_write_fd = ready[1];
+
+            if (write(ready[1], &byte, 1) != 1)
+                _Exit(367);
+
+            for (;;) {
+                (void) sched_yield();
+            }
+        }
+
+        close(ready[1]);
+
+        char byte   = 0;
+        int  status = 0;
+
+        if (read(ready[0], &byte, 1) != 1 || byte != 'R')
+            return 368;
+
+        if (kill(child, SIGSTOP) != 0 || waitpid(child, &status, WUNTRACED) != child ||
+            !WIFSTOPPED(status) || WSTOPSIG(status) != SIGSTOP)
+            return 369;
+
+        if (kill(child, SIGCONT) != 0 || waitpid(child, &status, WCONTINUED) != child ||
+            !WIFCONTINUED(status))
+            return 370;
+
+        struct pollfd pfd = {ready[0], POLLIN, 0};
+
+        if (poll(&pfd, 1, 5000) != 1 || read(ready[0], &byte, 1) != 1 || byte != 'C') {
+            close(ready[0]);
+            (void) kill(child, SIGKILL);
+            (void) waitpid(child, &status, 0);
+
+            return 371;
+        }
+
+        close(ready[0]);
+
+        if (kill(child, SIGKILL) != 0 || waitpid(child, &status, 0) != child ||
+            !WIFSIGNALED(status) || WTERMSIG(status) != SIGKILL)
+            return 372;
+    }
+
+    /* SIGSTOP remains uncatchable and stops even when SIGCONT is ignored. */
+    {
+        int ready[2];
+
+        if (pipe(ready) != 0)
+            return 373;
+
+        const pid_t child = fork();
+        if (child < 0)
+            return 374;
+
+        if (child == 0) {
+            struct sigaction ignored = {0};
+
+            char byte = 'R';
+
+            ignored.sa_handler = SIG_IGN;
+
+            close(ready[0]);
+
+            if (sigemptyset(&ignored.sa_mask) != 0 ||
+                sigaction(SIGCONT, &ignored, NULL) != 0 || write(ready[1], &byte, 1) != 1)
+                _Exit(375);
+
+            for (;;) {
+                asm volatile("" ::: "memory");
+            }
+        }
+
+        close(ready[1]);
+
+        char byte   = 0;
+        int  status = 0;
+
+        if (read(ready[0], &byte, 1) != 1 || byte != 'R')
+            return 376;
+
+        close(ready[0]);
+
+        if (kill(child, SIGSTOP) != 0 || waitpid(child, &status, WUNTRACED) != child ||
+            !WIFSTOPPED(status) || WSTOPSIG(status) != SIGSTOP)
+            return 377;
+
+        if (kill(child, SIGKILL) != 0 || waitpid(child, &status, 0) != child ||
+            !WIFSIGNALED(status) || WTERMSIG(status) != SIGKILL)
+            return 378;
     }
 
     {
@@ -2898,6 +3832,21 @@ int main(int argc, char** argv) {
             strcmp(cwd, "/bin") != 0)
             return 50;
 
+        errno = 0;
+
+        if (chdir("") != -1 || errno != ENOENT || getcwd(cwd, sizeof(cwd)) == NULL ||
+            strcmp(cwd, "/bin") != 0)
+            return 311;
+
+        if (chdir(".") != 0 || getcwd(cwd, sizeof(cwd)) == NULL ||
+            strcmp(cwd, "/bin") != 0)
+            return 312;
+
+        errno = 0;
+
+        if (openat(AT_FDCWD, "", O_RDONLY) != -1 || errno != ENOENT)
+            return 313;
+
         if (direct_chdir("") != -EINVAL || getcwd(cwd, sizeof(cwd)) == NULL ||
             strcmp(cwd, "/bin") != 0)
             return 51;
@@ -3026,6 +3975,96 @@ int main(int argc, char** argv) {
 
             if (direct_chdir("/") != 0)
                 return 284;
+        }
+
+        /* Directory descriptors keep the object they were opened on:
+           rename moves it, and a recreated name is not adopted. */
+        {
+            struct stat value;
+
+            int dir_fd;
+            int child_fd;
+
+            (void) unlink("/tmp/dirfd-src/marker");
+            (void) unlink("/tmp/dirfd-moved/marker");
+            (void) unlink("/tmp/dirfd-moved/victim");
+            (void) rmdir("/tmp/dirfd-src/sub");
+            (void) rmdir("/tmp/dirfd-moved/sub");
+            (void) rmdir("/tmp/dirfd-src");
+            (void) rmdir("/tmp/dirfd-moved");
+
+            if (mkdir("/tmp/dirfd-src", 0755) != 0 ||
+                mkdir("/tmp/dirfd-src/sub", 0755) != 0)
+                return 341;
+
+            dir_fd = open("/tmp/dirfd-src", O_RDONLY | O_DIRECTORY);
+            if (dir_fd < 0)
+                return 342;
+
+            if (rename("/tmp/dirfd-src", "/tmp/dirfd-moved") != 0)
+                return 343;
+
+            if (fstatat(dir_fd, "sub", &value, 0) != 0 || !S_ISDIR(value.st_mode))
+                return 344;
+
+            child_fd = openat(dir_fd, "sub", O_RDONLY | O_DIRECTORY);
+            if (child_fd < 0)
+                return 345;
+
+            close(child_fd);
+
+            child_fd = openat(dir_fd, "victim", O_CREAT | O_RDWR, 0644);
+            if (child_fd < 0)
+                return 346;
+
+            if (fstatat(dir_fd, "victim", &value, 0) != 0 || !S_ISREG(value.st_mode))
+                return 347;
+
+            close(child_fd);
+
+            if (unlinkat(dir_fd, "victim", 0) != 0)
+                return 348;
+
+            if (stat("/tmp/dirfd-moved/victim", &value) == 0 || errno != ENOENT)
+                return 349;
+
+            if (mkdir("/tmp/dirfd-src", 0755) != 0)
+                return 350;
+
+            child_fd = open("/tmp/dirfd-src/marker", O_CREAT | O_RDWR, 0644);
+            if (child_fd < 0)
+                return 351;
+
+            close(child_fd);
+
+            errno = 0;
+
+            child_fd = openat(dir_fd, "marker", O_RDONLY);
+
+            if (child_fd >= 0 || errno != ENOENT) {
+                if (child_fd >= 0)
+                    close(child_fd);
+
+                return 352;
+            }
+
+            errno = 0;
+
+            if (fstatat(dir_fd, "marker", &value, 0) != -1 || errno != ENOENT)
+                return 353;
+
+            errno = 0;
+
+            if (unlinkat(dir_fd, "marker", 0) != -1 || errno != ENOENT)
+                return 354;
+
+            if (stat("/tmp/dirfd-src/marker", &value) != 0 || !S_ISREG(value.st_mode))
+                return 355;
+
+            if (close(dir_fd) != 0 || unlink("/tmp/dirfd-src/marker") != 0 ||
+                rmdir("/tmp/dirfd-src") != 0 || rmdir("/tmp/dirfd-moved/sub") != 0 ||
+                rmdir("/tmp/dirfd-moved") != 0)
+                return 356;
         }
 
         if (direct_chdir("/bin") != 0)
@@ -3817,6 +4856,61 @@ int main(int argc, char** argv) {
             return 27;
     }
 
+    /* Misaligned futex words are EINVAL for private and shared wait/wake
+       before any address or mapping validation. */
+    {
+        unsigned char storage[8] = {0};
+
+        unsigned int* unaligned = (unsigned int*) (void*) (storage + 1);
+        unsigned int* unmapped  = (unsigned int*) (uintptr_t) 1;
+
+        unsigned int word = 0;
+
+        errno = 0;
+
+        if (futex_wait(unaligned, 1) != -1 || errno != EINVAL)
+            return 357;
+
+        errno = 0;
+
+        if (futex_wake(unaligned, 1) != -1 || errno != EINVAL)
+            return 358;
+
+        if (__astia_process_futex(unaligned, FUTEX_WAIT, 1, NULL) != -EINVAL)
+            return 359;
+
+        if (__astia_process_futex(unaligned, FUTEX_WAKE, 1, NULL) != -EINVAL)
+            return 360;
+
+        if (__astia_process_futex(unmapped, FUTEX_WAIT_PRIVATE, 1, NULL) != -EINVAL)
+            return 361;
+
+        if (__astia_process_futex(unmapped, FUTEX_WAKE_PRIVATE, 1, NULL) != -EINVAL)
+            return 362;
+
+        if (__astia_process_futex(unmapped, FUTEX_WAIT, 1, NULL) != -EINVAL)
+            return 363;
+
+        if (__astia_process_futex(unmapped, FUTEX_WAKE, 1, NULL) != -EINVAL)
+            return 364;
+
+        /* An aligned, unmapped address keeps EFAULT semantics. */
+        if (__astia_process_futex(NULL, FUTEX_WAIT_PRIVATE, 1, NULL) != -EFAULT)
+            return 365;
+
+        if (__astia_process_futex(NULL, FUTEX_WAKE_PRIVATE, 1, NULL) != -EFAULT)
+            return 366;
+
+        /* Aligned words still reach the normal value comparison. */
+        errno = 0;
+
+        if (futex_wait(&word, 1) != -1 || errno != EAGAIN)
+            return 367;
+
+        if (futex_wake(&word, 1) != 0)
+            return 368;
+    }
+
     /* 28-30: a real futex block/wake between two userspace threads. */
     {
         libc_futex_word  = 0;
@@ -3987,6 +5081,53 @@ int main(int argc, char** argv) {
 
         if (munmap(wake_page, 4096) != 0 || close(fd) != 0)
             return 157;
+    }
+
+    /* A pending cancellation must not tear down a futex wait that did not
+       opt in to cancellation.  The waiter stays parked until a real wake,
+       and the request is delivered at the thread's next cancellation point. */
+    {
+        pthread_t worker;
+        void*     result = NULL;
+
+        libc_futex_cancel_word     = 0;
+        libc_futex_cancel_ready    = 0;
+        libc_futex_cancel_returned = 0;
+        libc_futex_cancel_result   = -1;
+
+        if (pthread_create(&worker, NULL, libc_futex_cancel_worker, NULL) != 0)
+            return 379;
+
+        while (!libc_futex_cancel_ready) {
+            sched_yield();
+        }
+
+        /* Let the worker publish its waiter before the request lands. */
+        for (int i = 0; i < 8; ++i) {
+            sched_yield();
+        }
+
+        if (pthread_cancel(worker) != 0)
+            return 380;
+
+        /* Bounded proof that the request did not complete the wait. */
+        for (int i = 0; i < 64; ++i) {
+            sched_yield();
+        }
+
+        if (libc_futex_cancel_returned || libc_futex_cancel_result != -1)
+            return 381;
+
+        libc_futex_cancel_word = 1;
+
+        if (futex_wake((unsigned int*) &libc_futex_cancel_word, 1) != 1)
+            return 382;
+
+        if (pthread_join(worker, &result) != 0 || result != PTHREAD_CANCELED)
+            return 383;
+
+        if (libc_futex_cancel_result != 0)
+            return 384;
     }
 
     /* 31-38: the minimal futex-backed pthread mutex and cancellation state. */
@@ -4573,6 +5714,103 @@ int main(int argc, char** argv) {
 
         if (pthread_kill(other, 0) != ESRCH || pthread_kill(other, SIGUSR2) != ESRCH)
             return 85;
+    }
+
+    {
+        struct sigaction action = {0};
+        sigset_t         unblocked;
+        pthread_t        worker;
+        void*            result = NULL;
+
+        int failed = 0;
+
+        libc_raise_calls          = 0;
+        libc_raise_wrong_thread   = 0;
+        libc_raise_worker_ready   = 0;
+        libc_raise_worker_release = 0;
+        libc_raise_caller         = pthread_self();
+
+        action.sa_handler = libc_raise_handler;
+
+        if (sigemptyset(&action.sa_mask) != 0 || sigaction(SIGUSR1, &action, NULL) != 0 ||
+            sigemptyset(&unblocked) != 0 || sigaddset(&unblocked, SIGUSR1) != 0 ||
+            sigprocmask(SIG_UNBLOCK, &unblocked, NULL) != 0) {
+            failed = 1;
+        }
+        else if (pthread_create(&worker, NULL, libc_raise_blocked_worker, NULL) != 0) {
+            failed = 1;
+        }
+        else {
+            while (!libc_raise_worker_ready) {
+                sched_yield();
+            }
+
+            if (raise(SIGUSR1) != 0 || libc_raise_calls != 1 || libc_raise_wrong_thread)
+                failed = 1;
+
+            libc_raise_worker_release = 1;
+
+            if (pthread_join(worker, &result) != 0 || result != NULL)
+                failed = 1;
+        }
+
+        if (failed)
+            return 311;
+    }
+
+    {
+        struct sigaction action = {0};
+        sigset_t         blocked;
+        sigset_t         pending;
+        pthread_t        worker;
+        void*            result = NULL;
+
+        int failed = 0;
+
+        libc_raise_calls          = 0;
+        libc_raise_wrong_thread   = 0;
+        libc_raise_worker_ready   = 0;
+        libc_raise_worker_release = 0;
+        libc_raise_caller         = pthread_self();
+
+        action.sa_handler = libc_raise_handler;
+
+        if (sigemptyset(&action.sa_mask) != 0 || sigaction(SIGUSR1, &action, NULL) != 0 ||
+            sigemptyset(&blocked) != 0 || sigaddset(&blocked, SIGUSR1) != 0 ||
+            sigprocmask(SIG_UNBLOCK, &blocked, NULL) != 0) {
+            failed = 1;
+        }
+        else if (pthread_create(&worker, NULL, libc_raise_unblocked_worker, NULL) != 0) {
+            failed = 1;
+        }
+        else {
+            while (!libc_raise_worker_ready) {
+                sched_yield();
+            }
+
+            if (sigprocmask(SIG_BLOCK, &blocked, NULL) != 0 || raise(SIGUSR1) != 0)
+                failed = 1;
+
+            for (int i = 0; failed == 0 && i < 1000 && libc_raise_calls == 0; ++i) {
+                sched_yield();
+            }
+
+            if (libc_raise_calls != 0 || sigpending(&pending) != 0 ||
+                !sigismember(&pending, SIGUSR1))
+                failed = 1;
+
+            if (sigprocmask(SIG_UNBLOCK, &blocked, NULL) != 0 || libc_raise_calls != 1 ||
+                libc_raise_wrong_thread)
+                failed = 1;
+
+            libc_raise_worker_release = 1;
+
+            if (pthread_join(worker, &result) != 0 || result != NULL)
+                failed = 1;
+        }
+
+        if (failed)
+            return 312;
     }
 
     {
@@ -5190,7 +6428,7 @@ int main(int argc, char** argv) {
             fseeko(stream, 0, SEEK_SET) != 0)
             return 67;
 
-        if (fwrite("y", 1, 1, stream) != 1 || ftello(stream) != 1 ||
+        if (fwrite("y", 1, 1, stream) != 1 || ftello(stream) != 2 ||
             fseeko(stream, 0, SEEK_END) != 0 || ftello(stream) != 2)
             return 68;
 
@@ -6063,6 +7301,47 @@ int main(int argc, char** argv) {
         printf("astia: execvp search ok\n");
     }
 
+    /* execve stages the pathname at PATH_MAX instead of a 256-byte buffer:
+       the boot initrd carries a fixture at a 293-byte absolute path, while a
+       path that does not terminate within PATH_MAX is ENAMETOOLONG.  Not
+       every initrd stages the fixture, so an absent one skips. */
+    {
+        char long_path[320];
+
+        exec_long_path(long_path);
+
+        const int long_path_result = exec_long_path_check(long_path);
+        if (long_path_result < 0)
+            return 315;
+
+        if (long_path_result == 0)
+            printf("astia: exec long path ok\n");
+    }
+
+    {
+        static char overlong[PATH_MAX + 2];
+
+        char* exec_argv[] = {overlong, NULL};
+        char* exec_envp[] = {NULL};
+
+        memset(overlong, 'a', sizeof overlong - 1);
+
+        overlong[sizeof overlong - 1] = '\0';
+
+        errno = 0;
+
+        if (execve(overlong, exec_argv, exec_envp) != -1 || errno != ENAMETOOLONG)
+            return 316;
+
+        const long unreadable =
+            astia_raw6(SYS_EXECVE, 1, (long) exec_argv, (long) exec_envp, 0, 0, 0);
+
+        if (unreadable != -EFAULT)
+            return 317;
+
+        printf("astia: exec path limit ok\n");
+    }
+
     /* execve must enforce the interpreter image's execute bit too: the same
        dynamic payload runs when its PT_INTERP target is executable and gets
        EACCES from execve once that target is 0644. */
@@ -6080,6 +7359,15 @@ int main(int argc, char** argv) {
         const int search_permission = exec_search_permission_check();
         if (search_permission != 0)
             return search_permission;
+    }
+
+    /* execve staging must accept real ARG_MAX arguments instead of the
+       former 256-byte/32-entry slots, and still reject over-budget vectors
+       with E2BIG rather than EFAULT. */
+    {
+        const int argument_limits = exec_argument_limits_check();
+        if (argument_limits != 0)
+            return argument_limits;
     }
 
     /* A write to a pipe with no reader must fail with EPIPE and raise
@@ -6646,6 +7934,22 @@ int main(int argc, char** argv) {
         printf("astia: open excl symlink ok\n");
     }
 
+    {
+        int aio_result = aio_deferred_contract();
+        if (aio_result != 0)
+            return aio_result;
+
+        printf("astia: aio deferred ok\n");
+    }
+
+    {
+        int aio_result = aio_transact_backpressure_contract();
+        if (aio_result != 0)
+            return aio_result;
+
+        printf("astia: aio deferred backpressure ok\n");
+    }
+
     /* 52: chroot and privilege-separation sequence.  chroot does not
        change cwd, so relative paths stay unreachable until chdir("/");
        then fork+exec must keep the new root and only see the jail. */
@@ -6714,6 +8018,14 @@ int main(int argc, char** argv) {
 
             printf("astia: chroot ok\n");
         }
+    }
+
+    {
+        int credential_result = credential_checks();
+        if (credential_result != 0)
+            return credential_result;
+
+        printf("astia: credentials ok\n");
     }
 
     /* 51: stdio over the rings; argc/argv arrived through CRT0 from

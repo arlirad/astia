@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Arlirad
 
+import fcntl
 import hashlib
 import importlib.machinery
 import importlib.util
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import tarfile
@@ -21,6 +23,11 @@ from pathlib import Path
 PKG = Path(__file__).resolve().parents[1] / "pkg"
 ARCH = "x86_64"
 ABI = "linux-gnu"
+LOCALES = ("C", "de_DE.UTF-8", "fr_FR.UTF-8")
+
+
+def locale_env(locale):
+    return {"LC_ALL": locale, "LANG": locale}
 
 
 def make_archive(repo, name, version, files, bad_manifest_path=None, archive_name=None):
@@ -112,15 +119,27 @@ class PackageManagerTest(unittest.TestCase):
     def run_pkg(self, *args, env=None):
         return self.run_pkg_at(self.root, *args, env=env)
 
-    def run_pkg_at(self, root, *args, env=None):
+    def run_pkg_at(self, root, *args, env=None, cwd=None, program=PKG):
         environment = None
         if env is not None:
             environment = os.environ.copy()
             environment.update(env)
         return subprocess.run(
-            [str(PKG), "--root", str(root), *args],
-            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment,
+            [str(program), "--root", str(root), *args],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment, cwd=cwd,
         )
+
+    def write_fake_helper(self, path, marker):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            f"open({str(marker)!r}, 'w').close()\n"
+            "root = sys.argv[sys.argv.index('--root') + 1]\n"
+            "sys.stdout.write('list\\0' + root + '\\0\\0\\0')\n"
+        )
+        path.chmod(0o755)
+        return path
 
     def sync_package(self, name="hello", version="1.0.0", **kwargs):
         entry = package_entry(self.repo, name, version, **kwargs)
@@ -215,6 +234,76 @@ class PackageManagerTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(cached.read_bytes(), old)
 
+    def test_missing_state_and_cache_initialise_across_locales(self):
+        self.sync_package()
+        for locale in LOCALES:
+            with self.subTest(locale=locale):
+                root = Path(self.temp.name) / f"missing-{locale.split('.')[0]}"
+                result = self.run_pkg_at(root, "list", env=locale_env(locale))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), "")
+                result = self.run_pkg_at(root, "sync", "--repo", str(self.repo), env=locale_env(locale))
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_state_file_content_is_classified_structurally(self):
+        internal = self.root / ".pkg"
+        internal.mkdir(parents=True, mode=0o700)
+        os.chmod(internal, 0o700)
+        state_file = internal / "state.json"
+        valid = json.dumps({"schema": 1, "installed": {}, "owners": {}})
+        cases = (
+            ("empty", "", "malformed package state"),
+            ("malformed", "{", "malformed package state"),
+            ("invalid", json.dumps({"schema": 2, "installed": {}, "owners": {}}), "malformed package state"),
+            ("valid", valid, None),
+        )
+        for name, content, error in cases:
+            for locale in LOCALES:
+                with self.subTest(case=name, locale=locale):
+                    state_file.write_text(content)
+                    result = self.run_pkg("list", env=locale_env(locale))
+                    if error is None:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.stdout.strip(), "")
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(error, result.stderr)
+
+    def test_unreadable_state_file_fails_closed(self):
+        internal = self.root / ".pkg"
+        internal.mkdir(parents=True, mode=0o700)
+        os.chmod(internal, 0o700)
+        state_file = internal / "state.json"
+        state_file.mkdir()
+        result = self.run_pkg("list")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("package state is not a regular file", result.stderr)
+        state_file.rmdir()
+        state_file.write_text(json.dumps({"schema": 1, "installed": {}, "owners": {}}))
+        state_file.chmod(0o000)
+        if os.geteuid() != 0:
+            result = self.run_pkg("list")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("cannot read package state", result.stderr)
+
+    def test_state_loader_does_not_match_error_text(self):
+        module = load_pkg_module()
+        self.root.mkdir(parents=True)
+        state = module.State(self.root)
+        original = module.read_file_at
+
+        def raise_with_missing_text(*_args, **_kwargs):
+            raise module.PkgError("cannot read package state: No such file or directory")
+
+        module.read_file_at = raise_with_missing_text
+        try:
+            with self.assertRaises(module.PkgError):
+                state.load()
+            with self.assertRaises(module.PkgError):
+                state.load_optional("cache.json", "package cache")
+        finally:
+            module.read_file_at = original
+
     def test_immutable_version_and_dependencies_deferred(self):
         self.sync_package()
         entry = package_entry(self.repo, "hello", "1.0.0")
@@ -241,6 +330,50 @@ class PackageManagerTest(unittest.TestCase):
         result = self.run_pkg("--arch", "x86_64", "-i", "hello")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("targets aarch64", result.stderr)
+
+    def test_architecture_configuration_waits_for_lock(self):
+        internal = self.root / ".pkg"
+        internal.mkdir(parents=True, mode=0o700)
+        os.chmod(internal, 0o700)
+        config = internal / "config.json"
+        process = None
+        try:
+            with open(internal / "lock", "a+") as held:
+                fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+                try:
+                    process = subprocess.Popen(
+                        [str(PKG), "--root", str(self.root), "--arch", "aarch64", "install", "hello"],
+                        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    )
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        process.wait(timeout=2)
+                    self.assertFalse(config.exists())
+                finally:
+                    fcntl.flock(held.fileno(), fcntl.LOCK_UN)
+            _, stderr = process.communicate(timeout=10)
+            self.assertNotEqual(process.returncode, 0)
+            self.assertIn("no synced repository", stderr)
+            self.assertEqual(json.loads(config.read_text())["architecture"], "aarch64")
+            self.assertFalse((self.root / ".pkg/state.json").exists())
+        finally:
+            if process is not None and process.poll() is None:
+                process.kill()
+                process.communicate()
+
+    def test_install_rejects_architecture_changed_under_lock(self):
+        module = load_pkg_module()
+        self.sync_package()
+        self.assertEqual(self.run_pkg("--arch", "x86_64", "install", "hello").returncode, 0)
+        config = self.root / ".pkg/config.json"
+        config.write_text(json.dumps({"schema": 1, "architecture": "aarch64"}))
+        state_before = (self.root / ".pkg/state.json").read_bytes()
+        state = module.State(self.root)
+        with state.lock():
+            with self.assertRaises(module.PkgError):
+                module.install_locked(state, "hello", None, "x86_64")
+        self.assertEqual(json.loads(config.read_text())["architecture"], "aarch64")
+        self.assertEqual((self.root / ".pkg/state.json").read_bytes(), state_before)
+        self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
 
     def test_incompatible_architecture_is_rejected(self):
         entry = package_entry(self.repo, "arm-only", "1.0.0", architecture="aarch64")
@@ -361,6 +494,95 @@ class PackageManagerTest(unittest.TestCase):
         self.assertEqual(json.loads((self.root / ".pkg/state.json").read_text()), state)
         result = self.run_pkg("status")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(transaction.exists())
+
+    def test_install_commit_fsync_failure_rolls_back_new_state_and_files(self):
+        self.sync_package()
+        result = self.run_pkg("-i", "hello", env={"PKG_TEST_FAIL_STATE_COMMIT_FSYNC": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("injected state commit fsync failure", result.stderr)
+        self.assertFalse((self.root / "bin/hello").exists())
+        self.assertFalse((self.root / ".pkg/state.json").exists())
+        self.assertFalse(list((self.root / ".pkg").glob(".txn-*")))
+
+    def test_install_commit_fsync_failure_keeps_old_state_and_files(self):
+        one = package_entry(self.repo, "hello", "1.0.0")
+        write_index(self.repo, {"hello": {"versions": {"1.0.0": one}}})
+        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        self.assertEqual(self.run_pkg("-i", "hello").returncode, 0)
+        state_before = (self.root / ".pkg/state.json").read_bytes()
+        new = package_entry(self.repo, "hello", "2.0.0")
+        write_index(self.repo, {"hello": {"versions": {"1.0.0": one, "2.0.0": new}}})
+        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        result = self.run_pkg("-i", "hello", "2.0.0", env={"PKG_TEST_FAIL_STATE_COMMIT_FSYNC": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.root / ".pkg/state.json").read_bytes(), state_before)
+        self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
+        self.assertFalse(list((self.root / ".pkg").glob(".txn-*")))
+
+    def test_install_rollback_failure_is_reported_and_recoverable(self):
+        one = package_entry(self.repo, "hello", "1.0.0")
+        write_index(self.repo, {"hello": {"versions": {"1.0.0": one}}})
+        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        self.assertEqual(self.run_pkg("-i", "hello").returncode, 0)
+        state_before = (self.root / ".pkg/state.json").read_bytes()
+        new = package_entry(self.repo, "hello", "2.0.0")
+        write_index(self.repo, {"hello": {"versions": {"1.0.0": one, "2.0.0": new}}})
+        self.assertEqual(self.run_pkg("sync", "--repo", str(self.repo)).returncode, 0)
+        result = self.run_pkg(
+            "-i", "hello", "2.0.0",
+            env={"PKG_TEST_FAIL_STATE_COMMIT_FSYNC": "1", "PKG_TEST_FAIL_RECOVERY_RESTORE": "1"},
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("rollback failed and was retained for recovery", result.stderr)
+        self.assertEqual((self.root / ".pkg/state.json").read_bytes(), state_before)
+        self.assertFalse((self.root / "bin/hello").exists())
+        transactions = list((self.root / ".pkg").glob(".txn-*"))
+        self.assertEqual(len(transactions), 1)
+        self.assertTrue((transactions[0] / "journal.json").exists())
+        result = self.run_pkg("status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / ".pkg/state.json").read_bytes(), state_before)
+        self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
+        self.assertFalse(transactions[0].exists())
+
+    def test_install_commits_state_and_files_together(self):
+        self.sync_package()
+        result = self.run_pkg("-i", "hello")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = json.loads((self.root / ".pkg/state.json").read_text())
+        self.assertEqual(state["installed"]["hello"]["version"], "1.0.0")
+        self.assertEqual(state["owners"]["bin/hello"], "hello")
+        self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
+        self.assertFalse(list((self.root / ".pkg").glob(".txn-*")))
+        result = self.run_pkg("-i", "hello", "1.0.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("already installed", result.stdout)
+        self.assertEqual((self.root / ".pkg/state.json").read_text(), json.dumps(state, sort_keys=True, indent=2) + "\n")
+
+    def test_crash_after_file_placement_rolls_back_state_and_files(self):
+        self.sync_package()
+        self.assertEqual(self.run_pkg("-i", "hello").returncode, 0)
+        state = json.loads((self.root / ".pkg/state.json").read_text())
+        transaction = self.root / ".pkg/.txn-crash-state"
+        backup = transaction / "backup"
+        backup.mkdir(parents=True)
+        target = self.root / "bin/hello"
+        target.replace(backup / "0")
+        target.write_text("hello 2.0.0\n")
+        new_state = json.loads(json.dumps(state))
+        new_state["installed"]["hello"]["version"] = "2.0.0"
+        (transaction / "journal.json").write_text(json.dumps({
+            "schema": 2,
+            "new_state": new_state,
+            "backups": [{"name": "0", "path": "bin/hello"}],
+            "placed": ["bin/hello"],
+            "state_backup": "state.json",
+        }))
+        result = self.run_pkg("status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "bin/hello").read_text(), "hello 1.0.0\n")
+        self.assertEqual(json.loads((self.root / ".pkg/state.json").read_text()), state)
         self.assertFalse(transaction.exists())
 
     def test_cleanup_fsync_failure_leaves_recoverable_tombstone(self):
@@ -486,6 +708,70 @@ class PackageManagerTest(unittest.TestCase):
         self.assertIn("2.0.0", result.stdout)
         result = self.run_pkg("upgrade")
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_cwd_build_glob_helper_is_not_executed(self):
+        marker = Path(self.temp.name) / "cwd-helper-ran"
+        self.write_fake_helper(Path(self.temp.name) / "build-evil/pkg/pkg_cli_parser", marker)
+        result = self.run_pkg_at(
+            self.root, "list", env={"PKG_GETOPT_HELPER": ""}, cwd=Path(self.temp.name)
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(marker.exists())
+
+    def test_explicit_helper_path_is_used(self):
+        marker = Path(self.temp.name) / "explicit-helper-ran"
+        helper = self.write_fake_helper(Path(self.temp.name) / "tools/pkg_cli_parser", marker)
+        result = self.run_pkg("list", env={"PKG_GETOPT_HELPER": str(helper)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(marker.exists())
+
+    def test_installed_sibling_helper_is_used(self):
+        install = Path(self.temp.name) / "install"
+        install.mkdir()
+        program = install / "pkg"
+        shutil.copy2(PKG, program)
+        program.chmod(0o755)
+        marker = Path(self.temp.name) / "sibling-ran"
+        self.write_fake_helper(install / "pkg_cli_parser", marker)
+        result = self.run_pkg_at(
+            self.root, "list", env={"PKG_GETOPT_HELPER": ""}, cwd=install, program=program
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(marker.exists())
+
+    def test_missing_explicit_helper_fails_without_fallback(self):
+        marker = Path(self.temp.name) / "cwd-helper-ran"
+        self.write_fake_helper(Path(self.temp.name) / "build-evil/pkg/pkg_cli_parser", marker)
+        missing = Path(self.temp.name) / "missing/pkg_cli_parser"
+        result = self.run_pkg_at(
+            self.root, "list",
+            env={"PKG_GETOPT_HELPER": str(missing)}, cwd=Path(self.temp.name),
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("configured getopt helper", result.stderr)
+        self.assertIn("not an executable file", result.stderr)
+        self.assertFalse(marker.exists())
+
+    def test_explicit_helper_wins_over_installed_sibling(self):
+        install = Path(self.temp.name) / "install"
+        install.mkdir()
+        program = install / "pkg"
+        shutil.copy2(PKG, program)
+        program.chmod(0o755)
+        sibling_marker = Path(self.temp.name) / "sibling-ran"
+        explicit_marker = Path(self.temp.name) / "explicit-ran"
+        self.write_fake_helper(install / "pkg_cli_parser", sibling_marker)
+        explicit = self.write_fake_helper(Path(self.temp.name) / "explicit/pkg_cli_parser", explicit_marker)
+        environment = os.environ.copy()
+        environment["PKG_GETOPT_HELPER"] = str(explicit)
+        result = subprocess.run(
+            [str(program), "--root", str(self.root), "list"],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=environment, cwd=install,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(explicit_marker.exists())
+        self.assertFalse(sibling_marker.exists())
 
     def test_python_parser_upgrade_matches_stacked_flags(self):
         module = load_pkg_module()

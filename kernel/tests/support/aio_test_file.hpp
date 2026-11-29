@@ -43,8 +43,8 @@ namespace aio_test {
         }
 
         core::task<i64> readv(span<const fs::buffer> buffers, u64 offset,
-                              core::cltoken token) override {
-            return submit_readv(buffers, offset, token);
+                              core::cltoken token, bool nonblock) override {
+            return submit_readv(buffers, offset, token, nonblock);
         }
 
         core::task<i64> writev(span<const fs::buffer> buffers, u64 offset,
@@ -72,6 +72,10 @@ namespace aio_test {
 
         fs::file_mode mode() const override {
             return fs::file_mode(type_, fs::default_file_permissions);
+        }
+
+        u64 inode() const override {
+            return inode_value;
         }
 
         long size() const override {
@@ -121,6 +125,7 @@ namespace aio_test {
 
         fs::file_timestamps  recorded_timestamps{};
         fs::file_type        type_           = fs::file_type::regular;
+        u64                  inode_value     = 0;
         long                 submit_result   = 0;
         long                 size_value      = 0;
         long                 truncate_result = 0;

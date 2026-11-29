@@ -56,6 +56,19 @@ pinned nano git endpoint is unavailable, the initializer verifies the official
 GNU nano 8.6 archive with SHA-256
 `f7abfbf0eed5f573ab51bd77a458f32d82f9859c55e9689f819d96fe1437a619`.
 
+The same initializer checks out curl `curl-8_23_0`
+(`3163ec065643ba20709f190111f42c3e1fe95273`) and GNU wget `v1.25.0`
+(`abb989138731341e5cfd285d272b24afb60fd1a9`) as pinned submodules. Their
+build scripts run `autoreconf`/`bootstrap` in a build-tree copy, so the
+submodules stay clean; wget reuses the pinned `user/gnulib` checkout. The
+wget checkout is bounded to 60 seconds on the Savannah endpoint; if it fails,
+the initializer retries the pinned tag from
+`https://github.com/arlirad/wget.git` and rejects the result unless
+`git rev-parse HEAD` equals the pin. `ASTIA_WGET_MIRROR`,
+`ASTIA_WGET_PRIMARY_TIMEOUT`, and `ASTIA_WGET_MIRROR_TIMEOUT` override the
+fallback URL and bounds. The fallback is covered by
+`toolchain/tests/run-init-userspace-wget-fallback.sh`.
+
 ## Build zsh
 
 With the pinned checkout:
@@ -170,13 +183,14 @@ configure `ASTIA_VGA_QEMU`, `ASTIA_VGA_MEMORY`,
 paths as needed. The target invokes this launcher directly and does not
 duplicate its QEMU command line.
 
-To incrementally build the development initrd with zsh, nano, libc, and
-coreutils without starting QEMU, build the `dev_initrd` CMake target. It
-initializes the pinned zsh/nano/gnulib sources when needed, reuses the
+To incrementally build the development initrd with zsh, nano, curl, wget,
+libc, and coreutils without starting QEMU, build the `dev_initrd` CMake target.
+It initializes the pinned zsh/nano/gnulib sources when needed, reuses the
 existing userspace build caches, and writes the archive to
 `<CMake binary dir>/dev-initrd/initrd.cpio` (by default). The expanded
 manifest is in `<CMake binary dir>/dev-initrd/root`; the archive contains
-`/sbin/init`, `/bin/zsh`, `/bin/nano`, coreutils, and `/etc/zshenv`.
+`/sbin/init`, `/bin/zsh`, `/bin/nano`, `/bin/curl`, `/bin/wget`, coreutils,
+and `/etc/zshenv`.
 `ASTIA_DEV_INITRD_RUN` may select another dedicated, non-symlink directory
 directly under the CMake binary directory; the target rejects build/source
 directories and other unsafe locations before cleaning its staging tree.
@@ -229,7 +243,7 @@ The previous launcher was not a clean build: it ran the kernel test only when
 an artifact was missing, so an existing stale `astiakrn_runtime` could be
 reused.
 
-The launcher also builds the native Astia coreutils from `coreutils/` and
+The launcher also builds the native Astia coreutils from `utils/coreutils/` and
 places them in `/bin` (`cat`, `echo`, `env`, `false`, `head`, `pwd`, `true`,
 `uname`, and `wc`).
 

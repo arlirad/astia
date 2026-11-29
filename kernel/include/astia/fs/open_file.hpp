@@ -16,6 +16,8 @@
 #include "types.hpp"
 
 namespace astia::fs {
+    class device_node_lease;
+
     namespace detail {
         /// Drive a control task that every current backend completes without
         /// suspending.  A backend that does suspend reports -EAGAIN; callers
@@ -50,7 +52,8 @@ namespace astia::fs {
         open_file(const open_file& other)
             : _parent(other._parent), _position(other._position),
               _position_state(other.position_state()), _flags(other._flags),
-              _mode(other._mode), _has_path(other._has_path), _mount(other._mount) {
+              _mode(other._mode), _has_path(other._has_path), _mount(other._mount),
+              _node_lease(other._node_lease) {
             for (u32 i = 0; i < path_max; ++i) {
                 _path[i] = other._path[i];
             }
@@ -88,7 +91,22 @@ namespace astia::fs {
                                    core::cltoken token = {});
         long            seek(i64 offset, i32 whence);
         long            submit(io::request& request);
-        u32             poll(u32 events) const;
+        /// Release the unused tail of an append reservation once the
+        /// operation has finished.  `base` is the reserved offset and
+        /// `written` the bytes the device actually stored, which may be
+        /// short of what was reserved.
+        void commit_append(u64 base, long written);
+
+        void commit_append(io::request& request, long written) {
+            if (!request.append_reserved())
+                return;
+
+            request.append_reserved(false);
+
+            commit_append(request.append_base(), written);
+        }
+
+        u32 poll(u32 events) const;
 
         u32 flags() const {
             return _flags;
@@ -133,6 +151,10 @@ namespace astia::fs {
         void set_path(const char* path);
         void attach_mount(mount* owner);
 
+        void attach_node_lease(mm::shptr<device_node_lease> lease) {
+            _node_lease = static_cast<mm::shptr<device_node_lease>&&>(lease);
+        }
+
         mount* mount_owner() const {
             return _mount.get();
         }
@@ -157,6 +179,7 @@ namespace astia::fs {
             u64            value;
             u64            append_position    = 0;
             bool           append_initialized = false;
+            u32            append_inflight    = 0;
             core::spinlock append_lock;
         };
 
@@ -183,6 +206,19 @@ namespace astia::fs {
 
         long reserve_append(u32 length, u64* offset);
 
+        bool access_allows(io::direction direction) const {
+            if (!_parent)
+                return true;
+
+            const file_mode mode = _parent->mode();
+
+            if (!mode.is_character_device() && !mode.is_block_device())
+                return true;
+
+            return direction == io::direction::input ? open_file_readable(_flags)
+                                                     : open_file_writable(_flags);
+        }
+
         mm::shptr<file>                    _parent;
         u64                                _position = 0;
         mutable mm::shptr<shared_position> _position_state;
@@ -191,5 +227,6 @@ namespace astia::fs {
         bool                               _has_path = false;
         char                               _path[path_max]{};
         mm::shptr<mount>                   _mount;
+        mm::shptr<device_node_lease>       _node_lease;
     };
 } // namespace astia::fs

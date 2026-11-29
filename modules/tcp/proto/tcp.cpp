@@ -1,23 +1,1317 @@
 #include "tcp.hpp"
 
-#include "../headers/tcp.hpp"
+#include <astia/arch/timer.hpp>
+#include <astia/core/timer.hpp>
+#include <astia/net/builder.hpp>
+
+#include <new>
 
 namespace astia::tcp {
+    namespace {
+        bool is_ipv4(const net::link_address& value) {
+            return value.family == net::address_family::inet && value.length == 4;
+        }
+
+        bool after(u32 left, u32 right) {
+            return static_cast<i32>(left - right) > 0;
+        }
+
+        u32 min_u32(u32 left, u32 right) {
+            return left < right ? left : right;
+        }
+
+        u32 max_u32(u32 left, u32 right) {
+            return left > right ? left : right;
+        }
+
+        /// RFC 5681 initial window guidelines.
+        u32 initial_window(u16 smss) {
+            if (smss > 2190)
+                return 2u * smss;
+
+            if (smss > 1095)
+                return 3u * smss;
+
+            return 4u * smss;
+        }
+
+        void drive(core::task<void> operation) {
+            while (!operation.done()) {
+                if (!operation.resume())
+                    break;
+            }
+        }
+
+        u16 mss_option(const net::packet_view& payload, const tcp_header& header) {
+            const u32 end = header.data_offset();
+
+            u32 offset = sizeof(tcp_header);
+
+            while (offset + 1 < end) {
+                u8 kind   = 0;
+                u8 length = 0;
+
+                if (!payload.peek(offset, &kind, 1))
+                    return 0;
+
+                if (kind == 0)
+                    break;
+
+                if (kind == 1) {
+                    ++offset;
+
+                    continue;
+                }
+
+                if (!payload.peek(offset + 1, &length, 1) || length < 2)
+                    return 0;
+
+                if (kind == 2 && length == 4) {
+                    u8 value[2]{};
+
+                    if (!payload.peek(offset + 2, value, 2))
+                        return 0;
+
+                    return static_cast<u16>((static_cast<u16>(value[0]) << 8) | value[1]);
+                }
+
+                offset += length;
+            }
+
+            return 0;
+        }
+
+        u16 negotiated_mss(const net::packet_view& payload, const tcp_header& header) {
+            const u16 advertised = mss_option(payload, header);
+            if (advertised == 0)
+                return 536;
+
+            return advertised < tcp_protocol::mss ? advertised : tcp_protocol::mss;
+        }
+
+        tcp_pseudo_header pseudo_for(const net::link_address& source,
+                                     const net::link_address& destination, u16 length) {
+            tcp_pseudo_header pseudo{};
+
+            for (u32 index = 0; index < 4; ++index) {
+                pseudo.source[index]      = source.bytes[index];
+                pseudo.destination[index] = destination.bytes[index];
+            }
+
+            pseudo.length = length;
+
+            return pseudo;
+        }
+    } // namespace
+
     net::protocol_id tcp_protocol::id() const {
         return net::protocol_id::tcp;
     }
 
+    connection* tcp_protocol::allocate() {
+        for (connection& value : _connections) {
+            if (value.used)
+                continue;
+
+            new (&value) connection();
+
+            value.used     = true;
+            value.window   = 4096;
+            value.state    = connection_state::closed;
+            value.parent   = 0xffff;
+            value.owner    = this;
+            value.cwnd     = initial_window(mss);
+            value.ssthresh = 65535;
+
+            return &value;
+        }
+
+        return nullptr;
+    }
+
+    connection* tcp_protocol::listen(endpoint local, u32 backlog) {
+        if (!local.valid())
+            return nullptr;
+
+        if (backlog == 0)
+            backlog = 1;
+
+        if (backlog > max_connections - 1)
+            backlog = max_connections - 1;
+
+        for (connection& value : _connections) {
+            if (!value.used || value.state != connection_state::listen)
+                continue;
+
+            if (value.local.port.value() == local.port.value() &&
+                value.local.host == local.host) {
+                value.backlog = static_cast<u8>(backlog);
+
+                return &value;
+            }
+        }
+
+        connection* value = allocate();
+        if (value == nullptr)
+            return nullptr;
+
+        value->state   = connection_state::listen;
+        value->local   = local;
+        value->window  = 4096;
+        value->backlog = static_cast<u8>(backlog);
+
+        return value;
+    }
+
+    connection* tcp_protocol::connect(endpoint local, endpoint remote, route path) {
+        if (!local.valid() || !remote.valid() || path.egress == nullptr ||
+            !is_ipv4(path.source) || !is_ipv4(path.destination) ||
+            !path.link_destination.valid())
+            return nullptr;
+
+        connection* value = allocate();
+        if (value == nullptr)
+            return nullptr;
+
+        value->state            = connection_state::syn_sent;
+        value->local            = local;
+        value->remote           = remote;
+        value->egress           = path.egress;
+        value->link_destination = path.link_destination;
+        value->source           = path.source;
+        value->destination      = path.destination;
+        value->snd_una          = _next_sequence;
+        value->snd_nxt          = _next_sequence;
+        value->rcv_nxt          = 0;
+
+        _next_sequence += 1;
+
+        drive(send_segment(*value, flag_syn, value->snd_una, 0, {}));
+
+        value->snd_nxt = value->snd_una + 1;
+
+        return value;
+    }
+
+    connection* tcp_protocol::accept(connection& listener) {
+        if (listener.state != connection_state::listen || !listener.used)
+            return nullptr;
+
+        const u16 parent = static_cast<u16>(&listener - _connections);
+
+        for (connection& value : _connections) {
+            if (!value.used || value.parent != parent || value.accepted ||
+                value.state == connection_state::listen ||
+                value.state == connection_state::closed)
+                continue;
+
+            value.accepted = true;
+
+            return &value;
+        }
+
+        return nullptr;
+    }
+
+    u32 tcp_protocol::unaccepted_children(const connection& listener) const {
+        const u16 parent = static_cast<u16>(&listener - _connections);
+
+        u32 count = 0;
+
+        for (const connection& value : _connections) {
+            if (!value.used || value.parent != parent || value.accepted ||
+                value.state == connection_state::listen ||
+                value.state == connection_state::closed)
+                continue;
+
+            ++count;
+        }
+
+        return count;
+    }
+
+    u32 tcp_protocol::connection_count() const {
+        u32 count = 0;
+
+        for (const connection& value : _connections) {
+            if (value.used)
+                ++count;
+        }
+
+        return count;
+    }
+
+    connection* tcp_protocol::find_exact(const endpoint& local, const endpoint& remote) {
+        for (connection& value : _connections) {
+            if (!value.used || value.state == connection_state::listen)
+                continue;
+
+            if (value.local.port.value() != local.port.value() ||
+                value.remote.port.value() != remote.port.value())
+                continue;
+
+            if (value.local.host != local.host || value.remote.host != remote.host)
+                continue;
+
+            return &value;
+        }
+
+        return nullptr;
+    }
+
+    connection* tcp_protocol::find_listener(const endpoint& local) {
+        for (connection& value : _connections) {
+            if (!value.used || value.state != connection_state::listen)
+                continue;
+
+            if (value.local.port.value() != local.port.value())
+                continue;
+
+            if (value.local.host.valid() && value.local.host != local.host)
+                continue;
+
+            return &value;
+        }
+
+        return nullptr;
+    }
+
     void tcp_protocol::receive(const net::protocol_packet& packet) {
-        if (packet.egress == nullptr || packet.payload.length < sizeof(tcp_header))
+        if (packet.egress == nullptr || packet.payload.length < header_bytes)
+            return;
+
+        if (!is_ipv4(packet.source) || !is_ipv4(packet.destination))
             return;
 
         const tcp_header header = packet.payload.slice<tcp_header>();
 
-        const u32 data_offset = header.data_offset();
+        const u32 offset = header.data_offset();
 
-        if (data_offset < sizeof(tcp_header) || data_offset > packet.payload.length)
+        if (offset < header_bytes || offset > packet.payload.length)
             return;
 
-        // TODO: connection table, handshake, retransmission and windows.
+        if (packet.payload.length > 65535)
+            return;
+
+        if (header.checksum_value.value() != 0) {
+            const auto pseudo = pseudo_for(packet.source, packet.destination,
+                                           static_cast<u16>(packet.payload.length));
+
+            if (tcp::checksum(pseudo, packet.payload) != 0)
+                return;
+        }
+
+        const endpoint local{packet.destination,
+                             net::port{header.destination_port.value()}};
+        const endpoint remote{packet.source, net::port{header.source_port.value()}};
+
+        connection* value = find_exact(local, remote);
+
+        if (value != nullptr) {
+            handle(*value, packet, header, packet.payload);
+
+            return;
+        }
+
+        if ((header.flags() & flag_syn) == 0 || (header.flags() & flag_ack) != 0)
+            return;
+
+        connection* listener = find_listener(local);
+        if (listener == nullptr) {
+            reset_unknown(packet, header);
+
+            return;
+        }
+
+        // RFC 9293 treats a full backlog as "no room to queue the request";
+        // dropping the SYN lets the peer retry instead of burning a TCB.
+        if (unaccepted_children(*listener) >= listener->backlog)
+            return;
+
+        value = allocate();
+        if (value == nullptr)
+            return;
+
+        value->state            = connection_state::syn_received;
+        value->local            = local;
+        value->remote           = remote;
+        value->egress           = packet.egress;
+        value->link_destination = packet.link_source;
+        value->source           = packet.destination;
+        value->destination      = packet.source;
+        value->snd_una          = _next_sequence;
+        value->snd_nxt          = _next_sequence;
+        value->rcv_nxt          = static_cast<u32>(header.sequence) + 1;
+        value->peer_mss         = negotiated_mss(packet.payload, header);
+        value->peer_window      = header.window;
+        value->last_peer_window = header.window;
+        value->cwnd             = initial_window(value->peer_mss);
+        value->parent           = static_cast<u16>(listener - _connections);
+
+        notify(*listener, event_child);
+
+        _next_sequence += 1;
+
+        drive(send_segment(*value, flag_syn | flag_ack, value->snd_una, value->rcv_nxt,
+                           {}));
+
+        value->snd_nxt = value->snd_una + 1;
+    }
+
+    void tcp_protocol::reset_unknown(const net::protocol_packet& packet,
+                                     const tcp_header&           header) {
+        const u16 flags = header.flags();
+
+        connection value{};
+
+        value.local  = {packet.destination, net::port{header.destination_port.value()}};
+        value.remote = {packet.source, net::port{header.source_port.value()}};
+
+        value.egress           = packet.egress;
+        value.link_destination = packet.link_source;
+        value.source           = packet.destination;
+        value.destination      = packet.source;
+
+        if ((flags & flag_ack) != 0) {
+            drive(send_segment(value, flag_rst, static_cast<u32>(header.acknowledgement),
+                               0, {}));
+
+            return;
+        }
+
+        const u32 data_length = packet.payload.length - header.data_offset();
+
+        u32 advance = data_length;
+
+        if ((flags & flag_syn) != 0)
+            ++advance;
+
+        if ((flags & flag_fin) != 0)
+            ++advance;
+
+        drive(send_segment(value, flag_rst | flag_ack, 0,
+                           static_cast<u32>(header.sequence) + advance, {}));
+    }
+
+    void tcp_protocol::handle(connection& value, const net::protocol_packet& packet,
+                              const tcp_header& header, net::packet_view payload) {
+        (void) packet;
+
+        const u16 flags = header.flags();
+        const u32 seq   = static_cast<u32>(header.sequence);
+        const u32 ack   = static_cast<u32>(header.acknowledgement);
+
+        if (flags & flag_rst) {
+            abort(value);
+
+            return;
+        }
+
+        const u32  data_offset = header.data_offset();
+        const bool has_payload = payload.length > data_offset;
+
+        if (flags & flag_ack) {
+            // An ACK beyond SND.NXT is not acceptable (RFC 9293, 3.10.7.4):
+            // drop the segment and reassert our sequence view.
+            if (after(ack, value.snd_nxt)) {
+                drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
+
+                return;
+            }
+
+            const bool new_ack = after(ack, value.snd_una);
+
+            // RFC 5681, section 2: duplicate means no new data, no SYN/FIN,
+            // outstanding data, and an unchanged advertised window.
+            const bool duplicate = !new_ack && ack == value.snd_una &&
+                                   value.snd_una != value.snd_nxt && !has_payload &&
+                                   (flags & (flag_syn | flag_fin)) == 0 &&
+                                   header.window == value.last_peer_window;
+
+            value.last_peer_window = header.window;
+            value.peer_window      = header.window;
+
+            if (new_ack) {
+                const u32 acknowledged = ack - value.snd_una;
+
+                value.snd_una = ack;
+
+                value.dup_acks = 0;
+                value.retries  = 0;
+
+                for (connection::unacked_segment& segment : value.unacked) {
+                    if (!segment.used)
+                        continue;
+
+                    const u32 end = segment.seq + segment_advance(segment);
+
+                    if (after(end, ack))
+                        continue;
+
+                    if (value.rtt_pending && end == value.rtt_seq &&
+                        !segment.retransmitted) {
+                        const u64 now = arch::timer_ticks();
+
+                        sample_rtt(value,
+                                   now > segment.sent_at ? now - segment.sent_at : 0);
+                    }
+
+                    segment.used = false;
+                }
+
+                // RFC 5681, section 3.2: leave fast recovery once the ACK
+                // covers everything that was in flight when it started.
+                if (value.in_recovery && !after(value.recovery_point, ack)) {
+                    value.in_recovery = false;
+                    value.cwnd        = value.ssthresh;
+                }
+                else if (!value.in_recovery && acknowledged != 0) {
+                    if (value.cwnd < value.ssthresh) {
+                        // Slow start: at most one SMSS per ACK.
+                        value.cwnd += min_u32(acknowledged, value.peer_mss);
+                    }
+                    else {
+                        // Congestion avoidance: roughly one SMSS per RTT.
+                        const u32 increment = static_cast<u32>(value.peer_mss) *
+                                              value.peer_mss /
+                                              (value.cwnd == 0 ? 1 : value.cwnd);
+
+                        value.cwnd += increment == 0 ? 1 : increment;
+                    }
+                }
+
+                restart_timer(value);
+            }
+            else if (duplicate) {
+                ++value.dup_acks;
+
+                if (value.dup_acks == 3)
+                    fast_retransmit(value);
+                else if (value.dup_acks > 3 && value.in_recovery)
+                    value.cwnd += value.peer_mss;
+            }
+
+            notify(value, event_window);
+        }
+
+        if (value.state == connection_state::syn_sent) {
+            if ((flags & (flag_syn | flag_ack)) == (flag_syn | flag_ack) &&
+                ack == value.snd_nxt) {
+                value.rcv_nxt          = seq + 1;
+                value.peer_mss         = negotiated_mss(packet.payload, header);
+                value.peer_window      = header.window;
+                value.last_peer_window = header.window;
+                value.cwnd             = initial_window(value.peer_mss);
+                value.state            = connection_state::established;
+
+                // RFC 6298, 5.7: once a SYN timeout has backed the RTO off,
+                // data transmission starts with at least 3 s.
+                if (value.syn_retransmitted && value.rto_ticks < 3000)
+                    value.rto_ticks = 3000;
+
+                notify(value, event_established);
+
+                drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
+            }
+
+            return;
+        }
+
+        if (value.state == connection_state::syn_received) {
+            if ((flags & flag_ack) && ack == value.snd_nxt) {
+                value.peer_window      = header.window;
+                value.last_peer_window = header.window;
+                value.cwnd             = initial_window(value.peer_mss);
+                value.state            = connection_state::established;
+
+                if (value.syn_retransmitted && value.rto_ticks < 3000)
+                    value.rto_ticks = 3000;
+
+                notify(value, event_established);
+            }
+
+            return;
+        }
+
+        if (value.state == connection_state::fin_wait_1) {
+            if ((flags & flag_ack) && ack == value.snd_nxt)
+                value.state = connection_state::fin_wait_2;
+
+            if ((flags & flag_fin) && seq == value.rcv_nxt) {
+                value.rcv_nxt += 1;
+
+                notify(value, event_closed);
+
+                drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
+
+                enter_time_wait(value);
+            }
+
+            return;
+        }
+
+        if (value.state == connection_state::fin_wait_2) {
+            if ((flags & flag_fin) && seq == value.rcv_nxt) {
+                value.rcv_nxt += 1;
+
+                notify(value, event_closed);
+
+                drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
+
+                enter_time_wait(value);
+            }
+
+            return;
+        }
+
+        if (value.state == connection_state::last_ack) {
+            if ((flags & flag_ack) && ack == value.snd_nxt)
+                abort(value);
+
+            return;
+        }
+
+        if (value.state == connection_state::time_wait) {
+            // RFC 9293, 3.10.7.4: restart the 2MSL timer on any segment and
+            // acknowledge a retransmitted FIN so the peer can close.
+            value.timer_armed = false;
+
+            core::detail::disarm_timer(&value);
+
+            if (core::detail::arm_timer_callback(&value, time_wait_trampoline,
+                                                 connection::time_wait_ticks))
+                value.timer_armed = true;
+            else
+                abort(value);
+
+            if (flags & (flag_syn | flag_fin))
+                drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
+
+            return;
+        }
+
+        if (value.state != connection_state::established &&
+            value.state != connection_state::close_wait)
+            return;
+
+        const auto data = payload.slice(data_offset, payload.length - data_offset);
+
+        if (data.length != 0) {
+            if (seq == value.rcv_nxt) {
+                const u32 accepted = queue(value, data);
+                if (accepted != 0) {
+                    value.rcv_nxt += accepted;
+
+                    drain_pending(value);
+
+                    notify(value, event_data);
+                }
+            }
+            else if (after(seq, value.rcv_nxt)) {
+                store_pending(value, seq, data);
+            }
+
+            drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
+        }
+
+        if (flags & flag_fin) {
+            if (seq + data.length == value.rcv_nxt) {
+                value.rcv_nxt += 1;
+                value.state = connection_state::close_wait;
+
+                drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
+            }
+        }
+    }
+
+    u32 tcp_protocol::flight_size(const connection& value) const {
+        return value.snd_nxt - value.snd_una;
+    }
+
+    void tcp_protocol::restart_timer(connection& value) {
+        core::detail::disarm_timer(&value);
+
+        value.timer_armed = false;
+
+        bool outstanding = false;
+
+        for (const connection::unacked_segment& segment : value.unacked) {
+            if (segment.used) {
+                outstanding = true;
+
+                break;
+            }
+        }
+
+        if (!outstanding)
+            return;
+
+        if (core::detail::arm_timer_callback(&value, retransmit_trampoline,
+                                             value.rto_ticks))
+            value.timer_armed = true;
+    }
+
+    void tcp_protocol::sample_rtt(connection& value, u64 sample) {
+        value.rtt_pending = false;
+
+        if (sample == 0)
+            return;
+
+        if (!value.rtt_valid) {
+            value.srtt_ticks   = sample;
+            value.rttvar_ticks = sample / 2;
+            value.rtt_valid    = true;
+        }
+        else {
+            const u64 delta = value.srtt_ticks > sample ? value.srtt_ticks - sample
+                                                        : sample - value.srtt_ticks;
+
+            value.rttvar_ticks = (3 * value.rttvar_ticks + delta) / 4;
+            value.srtt_ticks   = (7 * value.srtt_ticks + sample) / 8;
+        }
+
+        // RFC 6298, 2.3-2.4: RTO = SRTT + max(G, 4*RTTVAR), floored at 1 s.
+        const u64 variance = value.rttvar_ticks < 1 ? 1 : 4 * value.rttvar_ticks;
+
+        u64 rto = value.srtt_ticks + variance;
+
+        if (rto < connection::min_rto_ticks)
+            rto = connection::min_rto_ticks;
+
+        if (rto > connection::max_rto_ticks)
+            rto = connection::max_rto_ticks;
+
+        value.rto_ticks = rto;
+    }
+
+    void tcp_protocol::fast_retransmit(connection& value) {
+        connection::unacked_segment* lost = nullptr;
+
+        for (connection::unacked_segment& segment : value.unacked) {
+            if (!segment.used || segment.seq != value.snd_una)
+                continue;
+
+            lost = &segment;
+
+            break;
+        }
+
+        const u32 flight = flight_size(value);
+
+        value.ssthresh       = max_u32(flight / 2, static_cast<u32>(2) * value.peer_mss);
+        value.cwnd           = value.ssthresh + static_cast<u32>(3) * value.peer_mss;
+        value.recovery_point = value.snd_nxt;
+        value.in_recovery    = true;
+        value.rtt_pending    = false;
+
+        if (lost == nullptr)
+            return;
+
+        lost->retransmitted = true;
+
+        drive(send_segment(value, lost->flags, lost->seq, value.rcv_nxt,
+                           span<const u8>(lost->data, lost->length), false));
+
+        restart_timer(value);
+    }
+
+    void tcp_protocol::enter_time_wait(connection& value) {
+        value.state       = connection_state::time_wait;
+        value.retries     = 0;
+        value.dup_acks    = 0;
+        value.in_recovery = false;
+        value.rtt_pending = false;
+
+        for (connection::unacked_segment& segment : value.unacked) {
+            segment.used = false;
+        }
+
+        core::detail::disarm_timer(&value);
+
+        value.timer_armed = false;
+
+        // If no timer source exists we cannot honour the 2MSL quiet period;
+        // releasing the TCB beats keeping a stale endpoint forever.
+        if (core::detail::arm_timer_callback(&value, time_wait_trampoline,
+                                             connection::time_wait_ticks))
+            value.timer_armed = true;
+        else
+            abort(value);
+    }
+
+    void tcp_protocol::expire_time_wait(connection& value) {
+        if (value.used && value.state == connection_state::time_wait)
+            abort(value);
+    }
+
+    void tcp_protocol::time_wait_trampoline(void* context) {
+        auto* value = static_cast<connection*>(context);
+
+        if (value != nullptr && value->owner != nullptr)
+            value->owner->expire_time_wait(*value);
+    }
+
+    u32 tcp_protocol::queue(connection& value, net::packet_view payload) {
+        arch::interrupt_spinlock_guard guard(value.rx_lock);
+
+        const span<const u8> segments[2] = {payload.first, payload.second};
+
+        const u32 limit  = value.rx_capacity - value.rx_count;
+        u32       copied = 0;
+
+        for (const span<const u8>& segment : segments) {
+            for (usz index = 0; index < segment.size() && copied < limit; ++index) {
+                const u32 position = (value.rx_head + copied) % connection::rx_capacity;
+
+                value.rx_buffer[position] = segment.data()[index];
+
+                ++copied;
+            }
+        }
+
+        value.rx_head = (value.rx_head + copied) % connection::rx_capacity;
+        value.rx_count += copied;
+
+        return copied;
+    }
+
+    bool tcp_protocol::store_pending(connection& value, u32 seq,
+                                     net::packet_view payload) {
+        if (payload.length > mss)
+            return false;
+
+        for (connection::pending_segment& pending : value.pending) {
+            if (pending.used)
+                continue;
+
+            pending.used   = true;
+            pending.seq    = seq;
+            pending.length = static_cast<u16>(payload.length);
+
+            if (!payload.copy_to(pending.data, payload.length)) {
+                pending.used = false;
+
+                return false;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    void tcp_protocol::drain_pending(connection& value) {
+        bool progress = true;
+
+        while (progress) {
+            progress = false;
+
+            for (connection::pending_segment& pending : value.pending) {
+                if (!pending.used || pending.seq != value.rcv_nxt)
+                    continue;
+
+                if (pending.length > value.rx_space())
+                    continue;
+
+                queue(value,
+                      net::packet_view{span<const u8>(pending.data, pending.length)});
+
+                value.rcv_nxt += pending.length;
+                pending.used = false;
+                progress     = true;
+            }
+        }
+    }
+
+    i64 tcp_protocol::pop(connection& value, span<u8> data) {
+        arch::interrupt_spinlock_guard guard(value.rx_lock);
+
+        if (value.rx_count == 0)
+            return -EAGAIN;
+
+        const u32 count =
+            value.rx_count < data.size() ? value.rx_count : static_cast<u32>(data.size());
+
+        for (u32 index = 0; index < count; ++index) {
+            const u32 position = (value.rx_tail + index) % connection::rx_capacity;
+
+            data.data()[index] = value.rx_buffer[position];
+        }
+
+        value.rx_tail = (value.rx_tail + count) % connection::rx_capacity;
+        value.rx_count -= count;
+
+        return count;
+    }
+
+    i64 tcp_protocol::try_send(connection& value, span<const u8> data) {
+        if (value.state != connection_state::established)
+            return -ENOTCONN;
+
+        u32 offset = 0;
+
+        while (offset < data.size()) {
+            const u32 in_flight = value.snd_nxt - value.snd_una;
+            const u32 limit =
+                value.cwnd < value.peer_window ? value.cwnd : value.peer_window;
+            const u32 available = limit > in_flight ? limit - in_flight : 0;
+
+            if (available == 0)
+                break;
+
+            const usz chunk = data.size() - offset < value.peer_mss ? data.size() - offset
+                              : available < value.peer_mss          ? available
+                                                                    : value.peer_mss;
+            if (chunk == 0)
+                break;
+
+            drive(send_segment(value, flag_ack | flag_psh, value.snd_nxt, value.rcv_nxt,
+                               span<const u8>(data.data() + offset, chunk)));
+
+            value.snd_nxt += static_cast<u32>(chunk);
+            offset += static_cast<u32>(chunk);
+        }
+
+        return static_cast<i64>(offset);
+    }
+
+    i64 tcp_protocol::try_receive(connection& value, span<u8> data) {
+        return pop(value, data);
+    }
+
+    void tcp_protocol::close(connection& value) {
+        if (value.state == connection_state::established) {
+            drive(send_segment(value, flag_fin | flag_ack, value.snd_nxt, value.rcv_nxt,
+                               {}));
+
+            value.snd_nxt += 1;
+            value.state = connection_state::fin_wait_1;
+
+            return;
+        }
+
+        if (value.state == connection_state::close_wait) {
+            drive(send_segment(value, flag_fin | flag_ack, value.snd_nxt, value.rcv_nxt,
+                               {}));
+
+            value.snd_nxt += 1;
+            value.state = connection_state::last_ack;
+
+            return;
+        }
+
+        abort(value);
+    }
+
+    void tcp_protocol::abort(connection& value) {
+        core::detail::disarm_timer(&value);
+
+        value.timer_armed = false;
+
+        notify(value, event_closed);
+
+        value.state = connection_state::closed;
+        value.used  = false;
+    }
+
+    void tcp_protocol::retransmit_trampoline(void* context) {
+        auto* value = static_cast<connection*>(context);
+
+        if (value != nullptr && value->owner != nullptr)
+            value->owner->retransmit(*value);
+    }
+
+    u32 tcp_protocol::segment_advance(const connection::unacked_segment& value) {
+        u32 advance = value.length;
+
+        if ((value.flags & flag_syn) != 0)
+            ++advance;
+
+        if ((value.flags & flag_fin) != 0)
+            ++advance;
+
+        return advance;
+    }
+
+    void tcp_protocol::retransmit(connection& value) {
+        if (!value.used || value.state == connection_state::closed ||
+            value.state == connection_state::time_wait)
+            return;
+
+        connection::unacked_segment* oldest = nullptr;
+
+        for (connection::unacked_segment& segment : value.unacked) {
+            if (!segment.used)
+                continue;
+
+            oldest = &segment;
+
+            break;
+        }
+
+        if (oldest == nullptr) {
+            value.timer_armed = false;
+
+            return;
+        }
+
+        if (value.retries >= connection::max_retries) {
+            abort(value);
+
+            return;
+        }
+
+        ++value.retries;
+
+        if ((oldest->flags & flag_syn) != 0)
+            value.syn_retransmitted = true;
+
+        // RFC 5681, 3.1: a timeout collapses the congestion window to the
+        // loss window and marks the current flight as lost.
+        const u32 flight = flight_size(value);
+
+        value.ssthresh    = max_u32(flight / 2, static_cast<u32>(2) * value.peer_mss);
+        value.cwnd        = value.peer_mss;
+        value.in_recovery = false;
+        value.dup_acks    = 0;
+
+        // Karn's algorithm: a retransmitted segment invalidates the pending
+        // RTT measurement.
+        value.rtt_pending = false;
+
+        oldest->retransmitted = true;
+
+        drive(send_segment(value, oldest->flags, oldest->seq, value.rcv_nxt,
+                           span<const u8>(oldest->data, oldest->length), false));
+
+        value.rto_ticks = value.rto_ticks < connection::max_rto_ticks / 2
+                              ? value.rto_ticks * 2
+                              : connection::max_rto_ticks;
+
+        restart_timer(value);
+    }
+
+    connection::waiter* tcp_protocol::acquire_waiter(connection& value) {
+        core::spinlock_guard guard(value.wait_lock);
+
+        for (connection::waiter& waiter : value.waiters) {
+            if (waiter.refs != 0)
+                continue;
+
+            new (&waiter.done) core::completion<u8>();
+
+            waiter.next  = nullptr;
+            waiter.refs  = 1;
+            waiter.state = connection::waiter_state::free;
+
+            return &waiter;
+        }
+
+        return nullptr;
+    }
+
+    void tcp_protocol::release_waiter(connection& value, connection::waiter* waiter) {
+        if (waiter == nullptr)
+            return;
+
+        core::spinlock_guard guard(value.wait_lock);
+
+        if (waiter->refs == 0)
+            return;
+
+        --waiter->refs;
+
+        if (waiter->refs == 0) {
+            waiter->next  = nullptr;
+            waiter->state = connection::waiter_state::free;
+        }
+    }
+
+    void tcp_protocol::notify(connection& value, u32 events) {
+        connection::waiter* list = nullptr;
+
+        {
+            core::spinlock_guard guard(value.wait_lock);
+
+            value.events |= events;
+            list          = value.waiting;
+            value.waiting = nullptr;
+
+            for (connection::waiter* cursor = list; cursor != nullptr;
+                 cursor                     = cursor->next) {
+                cursor->state = connection::waiter_state::delivering;
+
+                ++cursor->refs;
+            }
+        }
+
+        while (list != nullptr) {
+            connection::waiter* next = list->next;
+
+            list->next = nullptr;
+
+            list->done.complete_deferred(1);
+
+            release_waiter(value, list);
+
+            list = next;
+        }
+    }
+
+    core::task<i64> tcp_protocol::wait(connection& value, u32 events,
+                                       core::cltoken token) {
+        while (true) {
+            if (token.canceled())
+                co_return -ECANCELED;
+
+            {
+                core::spinlock_guard guard(value.wait_lock);
+
+                if ((value.events & events) != 0) {
+                    value.events &= ~events;
+
+                    co_return 0;
+                }
+            }
+
+            connection::waiter* waiter = acquire_waiter(value);
+            if (waiter == nullptr)
+                co_return -EAGAIN;
+
+            bool armed = false;
+
+            {
+                core::spinlock_guard guard(value.wait_lock);
+
+                if ((value.events & events) == 0) {
+                    waiter->next  = value.waiting;
+                    value.waiting = waiter;
+                    waiter->state = connection::waiter_state::waiting;
+                    armed         = true;
+                }
+            }
+
+            if (!armed) {
+                release_waiter(value, waiter);
+
+                continue;
+            }
+
+            const auto result = co_await waiter->done;
+
+            release_waiter(value, waiter);
+
+            if (!result.has_value)
+                co_return -ECANCELED;
+        }
+    }
+
+    core::task<i64> connection::wait_established(core::cltoken token) {
+        if (owner == nullptr)
+            co_return -ENODEV;
+
+        while (true) {
+            if (state == connection_state::established)
+                co_return 0;
+
+            if (state == connection_state::closed || state == connection_state::listen)
+                co_return -ECONNRESET;
+
+            const auto result = co_await owner->wait(
+                *this, tcp_protocol::event_established | tcp_protocol::event_closed,
+                token);
+
+            if (!result.has_value)
+                co_return -ECANCELED;
+
+            if (result.value < 0)
+                co_return result.value;
+        }
+    }
+
+    core::task<i64> connection::send(span<const u8> data, core::cltoken token) {
+        if (owner == nullptr)
+            co_return -ENODEV;
+
+        u32 offset = 0;
+
+        while (offset < data.size()) {
+            if (token.canceled())
+                co_return -ECANCELED;
+
+            const i64 sent = owner->try_send(
+                *this, span<const u8>(data.data() + offset, data.size() - offset));
+            if (sent < 0)
+                co_return sent;
+
+            offset += static_cast<u32>(sent);
+
+            if (offset == data.size())
+                break;
+
+            const auto waited = co_await owner->wait(
+                *this, tcp_protocol::event_window | tcp_protocol::event_closed, token);
+
+            if (!waited.has_value)
+                co_return -ECANCELED;
+
+            if (waited.value < 0)
+                co_return waited.value;
+        }
+
+        co_return static_cast<i64>(offset);
+    }
+
+    core::task<i64> connection::receive(span<u8> data, core::cltoken token) {
+        if (owner == nullptr)
+            co_return -ENODEV;
+
+        while (true) {
+            const i64 result = owner->try_receive(*this, data);
+
+            if (result != -EAGAIN)
+                co_return result;
+
+            if (state == connection_state::closed ||
+                state == connection_state::close_wait)
+                co_return 0;
+
+            const auto waited = co_await owner->wait(
+                *this, tcp_protocol::event_data | tcp_protocol::event_closed, token);
+
+            if (!waited.has_value)
+                co_return -ECANCELED;
+
+            if (waited.value < 0)
+                co_return waited.value;
+        }
+    }
+
+    core::task<connection*> connection::accept(core::cltoken token) {
+        if (owner == nullptr || state != connection_state::listen)
+            co_return nullptr;
+
+        while (true) {
+            connection* value = owner->accept(*this);
+            if (value != nullptr)
+                co_return value;
+
+            const auto waited = co_await owner->wait(
+                *this, tcp_protocol::event_child | tcp_protocol::event_closed, token);
+
+            if (!waited.has_value || waited.value < 0)
+                co_return nullptr;
+        }
+    }
+
+    core::task<void> tcp_protocol::send_segment(connection& value, u16 flags, u32 seq,
+                                                u32 ack, span<const u8> payload,
+                                                bool track) {
+        struct storage_guard {
+            u8* data = nullptr;
+
+            ~storage_guard() {
+                delete[] data;
+            }
+        } storage{new (std::nothrow) u8[net::datagram_capacity]};
+
+        if (storage.data == nullptr)
+            co_return error_t::enomem;
+
+        net::packet_builder builder(storage.data, net::datagram_capacity);
+
+        u8* payload_bytes = builder.prepend(payload.size());
+        if (payload_bytes == nullptr)
+            co_return error_t::enone;
+
+        for (usz index = 0; index < payload.size(); ++index) {
+            payload_bytes[index] = payload.data()[index];
+        }
+
+        u8* options_bytes = nullptr;
+
+        if ((flags & flag_syn) != 0) {
+            options_bytes = builder.prepend(4);
+            if (options_bytes == nullptr)
+                co_return error_t::enone;
+        }
+
+        u8* header_bytes = builder.prepend(sizeof(tcp_header));
+        if (header_bytes == nullptr)
+            co_return error_t::enone;
+
+        auto* header = reinterpret_cast<tcp_header*>(header_bytes);
+
+        *header                   = {};
+        header->source_port       = value.local.port.value();
+        header->destination_port  = value.remote.port.value();
+        header->sequence          = seq;
+        header->acknowledgement   = ack;
+        header->data_offset_flags = options_bytes != nullptr ? 0x6000 : 0x5000;
+
+        header->set_flags(flags);
+
+        header->window         = static_cast<u16>(value.rx_space());
+        header->checksum_value = 0;
+        header->urgent         = 0;
+
+        if (options_bytes != nullptr) {
+            options_bytes[0] = 2;
+            options_bytes[1] = 4;
+            options_bytes[2] = static_cast<u8>(mss >> 8);
+            options_bytes[3] = static_cast<u8>(mss & 0xff);
+        }
+
+        const auto pseudo = pseudo_for(value.source, value.destination,
+                                       static_cast<u16>(builder.length()));
+
+        header->checksum_value = tcp::checksum(pseudo, builder.data());
+
+        net::protocol_tx request{};
+
+        request.egress           = value.egress;
+        request.link_destination = value.link_destination;
+        request.source           = value.source;
+        request.destination      = value.destination;
+        request.upper            = net::protocol_id::tcp;
+        request.builder          = &builder;
+
+        co_await net::tx(net::protocol_id::ipv4, request);
+
+        if (track && ((flags & (flag_syn | flag_fin)) != 0 || !payload.empty())) {
+            const u64 now = arch::timer_ticks();
+
+            for (connection::unacked_segment& segment : value.unacked) {
+                if (segment.used)
+                    continue;
+
+                segment.used          = true;
+                segment.seq           = seq;
+                segment.flags         = flags;
+                segment.length        = static_cast<u16>(payload.size());
+                segment.sent_at       = now;
+                segment.retransmitted = false;
+
+                for (usz index = 0; index < payload.size(); ++index) {
+                    segment.data[index] = payload.data()[index];
+                }
+
+                break;
+            }
+
+            // RFC 6298, section 3: one RTT measurement is outstanding at a
+            // time; Karn's algorithm discards it after a retransmission.
+            if (!payload.empty() && !value.rtt_pending) {
+                value.rtt_pending = true;
+                value.rtt_seq     = seq + static_cast<u32>(payload.size());
+                value.rtt_sent_at = now;
+            }
+
+            if (!value.timer_armed && core::detail::arm_timer_callback(
+                                          &value, retransmit_trampoline, value.rto_ticks))
+                value.timer_armed = true;
+        }
+
+        co_return error_t::enone;
     }
 } // namespace astia::tcp

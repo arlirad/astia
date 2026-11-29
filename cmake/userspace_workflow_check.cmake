@@ -14,11 +14,21 @@ foreach(_astia_submodule
         "path = user/ncurses"
         "url = https://github.com/ThomasDickey/ncurses-snapshots.git"
         "path = user/openssh"
-        "url = https://github.com/openssh/openssh-portable.git")
+        "url = https://github.com/openssh/openssh-portable.git"
+        "path = user/curl"
+        "path = user/wget")
     if(NOT _astia_gitmodules MATCHES "${_astia_submodule}")
         message(FATAL_ERROR ".gitmodules is missing: ${_astia_submodule}")
     endif()
 endforeach()
+if(NOT _astia_gitmodules MATCHES
+       "url = https://github.com/(curl/curl|arlirad/curl)\\.git")
+    message(FATAL_ERROR "the curl submodule URL is missing or unrecognized")
+endif()
+if(NOT _astia_gitmodules MATCHES
+       "url = https://(git\\.savannah\\.gnu\\.org/git/wget|github\\.com/arlirad/wget)\\.git")
+    message(FATAL_ERROR "the wget submodule URL is missing or unrecognized")
+endif()
 if(NOT EXISTS "${_astia_root}/user/nano/autogen.sh" AND
    NOT EXISTS "${_astia_root}/user/nano/configure")
     message(FATAL_ERROR "the pinned nano source is missing bootstrap files")
@@ -26,7 +36,7 @@ endif()
 
 execute_process(
     COMMAND git -C "${_astia_root}" ls-files --stage -- user/zsh user/nano
-        user/gnulib user/ncurses user/openssh
+        user/gnulib user/ncurses user/openssh user/curl user/wget
     OUTPUT_VARIABLE _astia_gitlinks
     OUTPUT_STRIP_TRAILING_WHITESPACE
     RESULT_VARIABLE _astia_gitlinks_status)
@@ -48,6 +58,14 @@ endif()
 if(NOT _astia_gitlinks MATCHES
        "160000 d76b2675116617394cd355a3437b4963a562b64d 0[ \t]+user/openssh")
     message(FATAL_ERROR "OpenSSH is not pinned to the reviewed revision")
+endif()
+if(NOT _astia_gitlinks MATCHES
+       "160000 3163ec065643ba20709f190111f42c3e1fe95273 0[ \t]+user/curl")
+    message(FATAL_ERROR "curl is not pinned to the reviewed revision")
+endif()
+if(NOT _astia_gitlinks MATCHES
+       "160000 abb989138731341e5cfd285d272b24afb60fd1a9 0[ \t]+user/wget")
+    message(FATAL_ERROR "wget is not pinned to the reviewed revision")
 endif()
 
 foreach(_astia_launcher
@@ -72,7 +90,7 @@ file(READ "${_astia_root}/toolchain/package-openssh-initrd.sh"
         _astia_openssh_package)
 file(READ "${_astia_root}/toolchain/build-init-libc.sh" _astia_init_libc_build)
 file(READ "${_astia_root}/toolchain/init-userspace.sh" _astia_userspace_init)
-file(READ "${_astia_root}/coreutils/build.sh" _astia_coreutils_build)
+file(READ "${_astia_root}/utils/coreutils/build.sh" _astia_coreutils_build)
 foreach(_astia_text _astia_zsh_build _astia_nano_build _astia_openssh_build
         _astia_coreutils_build)
     if(NOT "${${_astia_text}}" MATCHES "astia")

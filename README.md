@@ -59,8 +59,9 @@ The repository follows a layered kernel/userspace layout:
 - `kernel/src/` and `kernel/include/`: kernel implementation and public ABI.
 - `modules/`: loadable drivers and typed module fixtures (`nvme`, `virtio-blk`).
 - `libc/`: freestanding libc headers, implementation, and host tests.
-- `init/`, `daemond/`, `coreutils/`, `sysutils/`: native init, service
-  management, portable userspace utilities, and Astia-specific module tools.
+- `init/`, `daemond/`: native init and service management.
+- `utils/`: portable userspace utilities (`coreutils/`) and Astia-specific
+  module tools (`sysutils/`).
 - `pkg/`: sandboxed host-Linux package manager prototype and static repository
   format.
 - `toolchain/`: Clang sysroot, zsh/nano builds, initrd packaging, and QEMU
@@ -350,6 +351,7 @@ boundaries.
 - [Signal semantics](docs/signals.md)
 - [CTest suites](docs/ctest.md)
 - [Toolchain and userspace](toolchain/README.md)
+- [Userspace tool documentation](docs/1/)
 - [Man-page documentation guide](tools/man/DOCUMENTING.md)
 
 For changes, open an issue or pull request on

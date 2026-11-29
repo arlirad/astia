@@ -36,6 +36,7 @@ struct sink {
 #define FLOAT_BODY_LIMIT 1000
 #define FLOAT_BODY_SIZE 1002
 #define FLOAT_EXP_RESERVE 7
+#define FLOAT_HEX_EXP_RESERVE 10
 #define WIDE_CHAR_BUF_SIZE 8
 
 static void sink_putc(struct sink* s, char c) {
@@ -480,56 +481,94 @@ static size_t float_fixed_body(char* out, double value, size_t precision, int al
     return n;
 }
 
-static size_t float_hex_body(char* out, double value, size_t precision,
-                             int precision_set) {
+static size_t float_hex_body(char* out, double value, size_t precision, int precision_set,
+                             int alternate) {
     uint64_t bits;
     uint64_t fraction;
+    uint64_t sig;
 
     unsigned exponent_bits;
     int      exponent;
+    unsigned int_digit;
     size_t   n = 0;
     size_t   digits;
     size_t   i;
+    unsigned nibble[13];
 
     memcpy(&bits, &value, sizeof bits);
 
     fraction      = bits & UINT64_C(0xfffffffffffff);
     exponent_bits = (unsigned) ((bits >> 52) & UINT64_C(0x7ff));
 
-    float_append(out, &n, '0');
-    float_append(out, &n, 'x');
-
     if (exponent_bits == 0) {
-        exponent = -1022;
-
-        float_append(out, &n, '0');
+        exponent  = fraction == 0 ? 0 : -1022;
+        int_digit = 0;
     }
     else {
-        exponent = (int) exponent_bits - 1023;
-
-        float_append(out, &n, '1');
+        exponent  = (int) exponent_bits - 1023;
+        int_digit = 1;
     }
 
-    float_append(out, &n, '.');
+    sig = ((uint64_t) int_digit << 52) | fraction;
 
-    digits = precision_set ? precision : 13;
-    if (digits > 1000)
-        digits = 1000;
-
-    for (i = 0; i < digits; i++) {
-        unsigned shift  = i < 13 ? 52U - (unsigned) (i + 1) * 4U : 0;
-        unsigned nibble = i < 13 ? (unsigned) ((fraction >> shift) & 0xf) : 0;
-
-        float_append(out, &n, "0123456789abcdef"[nibble]);
+    for (i = 0; i < 13; i++) {
+        nibble[i] = (unsigned) ((fraction >> (48U - 4U * (unsigned) i)) & 0xfU);
     }
 
-    if (!precision_set) {
-        while (n > 0 && out[n - 1] == '0') {
-            n--;
+    if (precision_set) {
+        if (precision > FLOAT_BODY_LIMIT - FLOAT_HEX_EXP_RESERVE)
+            precision = FLOAT_BODY_LIMIT - FLOAT_HEX_EXP_RESERVE;
+
+        digits = precision;
+        if (digits < 13) {
+            unsigned drop = (unsigned) (52 - 4 * digits);
+
+            uint64_t kept = sig >> drop;
+            uint64_t half = UINT64_C(1) << (drop - 1);
+            uint64_t rest = sig & ((UINT64_C(1) << drop) - 1);
+
+            if (rest > half || (rest == half && (kept & 1U) != 0))
+                kept++;
+
+            int_digit = (unsigned) (kept >> (4 * digits));
+
+            for (i = 0; i < digits; i++) {
+                nibble[i] = (unsigned) ((kept >> (4 * (digits - 1 - i))) & 0xfU);
+            }
+        }
+    }
+    else {
+        digits = 13;
+    }
+
+    float_append(out, &n, '0');
+    float_append(out, &n, 'x');
+    float_append(out, &n, "0123456789abcdef"[int_digit]);
+
+    if (precision_set) {
+        if (digits != 0 || alternate)
+            float_append(out, &n, '.');
+
+        for (i = 0; i < digits; i++) {
+            unsigned digit = i < 13 ? nibble[i] : 0U;
+
+            float_append(out, &n, "0123456789abcdef"[digit]);
+        }
+    }
+    else {
+        size_t last = 13;
+
+        while (last != 0 && nibble[last - 1] == 0) {
+            last--;
         }
 
-        if (n > 0 && out[n - 1] == '.')
-            n--;
+        if (last != 0 || alternate) {
+            float_append(out, &n, '.');
+
+            for (i = 0; i < last; i++) {
+                float_append(out, &n, "0123456789abcdef"[nibble[i]]);
+            }
+        }
     }
 
     float_append(out, &n, 'p');
@@ -623,7 +662,7 @@ static size_t float_body(char* out, double value, char spec, size_t precision,
         precision = 6;
 
     if (spec == 'a' || spec == 'A')
-        return float_hex_body(out, value, precision, precision_set);
+        return float_hex_body(out, value, precision, precision_set, alternate);
 
     if (spec == 'f' || spec == 'F')
         return float_fixed_body(out, value, precision, alternate);

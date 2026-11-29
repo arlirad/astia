@@ -20,27 +20,28 @@ namespace astia::io::aio::operations {
                 co_return -EFAULT;
 
             char socket_path[fs::path_max]{};
-            long path_rc = decode_unix_path(a, socket_path, sizeof socket_path);
-            if (path_rc < 0)
-                co_return static_cast<i32>(path_rc);
 
-            auto* current = proc::current_process();
-            if (current == nullptr)
-                co_return -ESRCH;
+            if (a.family == AF_UNIX) {
+                long path_rc = resolve_unix_path(a, socket_path, sizeof socket_path);
+                if (path_rc < 0)
+                    co_return static_cast<i32>(path_rc);
 
-            path_rc = current->resolve_path(socket_path, socket_path, sizeof socket_path,
-                                            false);
-            if (path_rc < 0)
-                co_return static_cast<i32>(path_rc);
+                auto* current = proc::current_process();
+                if (current == nullptr)
+                    co_return -ESRCH;
 
-            if (!socket_node_writable(current, socket_path))
-                co_return -EACCES;
+                const long permission = unix_connect_permission(current, socket_path);
+                if (permission < 0)
+                    co_return static_cast<i32>(permission);
+            }
 
-            const auto* socket = handle->parent()->unix_socket_capability();
+            if (auto* sock = dgram_for(handle))
+                co_return static_cast<i32>(sock->connect(a, socket_path));
 
-            long rc = socket == nullptr ? -EOPNOTSUPP : socket->connect(*handle, a);
+            if (auto* sock = stream_for(handle))
+                co_return static_cast<i32>(sock->connect(a, socket_path));
 
-            co_return static_cast<i32>(rc);
+            co_return -EOPNOTSUPP;
         }
     };
 

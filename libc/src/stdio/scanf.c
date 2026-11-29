@@ -1,17 +1,26 @@
+#include "internal/stdio_pushback.h"
+
 #include <ctype.h>
+#include <errno.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
+
+#define SCAN_WIDE_MAX 8
+
+enum { SCAN_TOKEN_CAP = 256 };
 
 struct scan_input {
     int (*get)(void*);
-    int (*unget)(int, void*);
-    void*  data;
-    size_t count;
-    int    input_eof;
+    void*         data;
+    size_t        count;
+    int           input_eof;
+    unsigned char pushback[SCAN_TOKEN_CAP];
+    size_t        pushback_len;
 };
 
 struct string_input {
@@ -27,27 +36,22 @@ static int string_get(void* data) {
     return *in->p++;
 }
 
-static int string_unget(int c, void* data) {
-    struct string_input* in = data;
-
-    if (c == EOF || in->p == NULL)
-        return EOF;
-
-    in->p--;
-
-    return 0;
-}
-
 static int file_get(void* data) {
     return fgetc((FILE*) data);
 }
 
-static int file_unget(int c, void* data) {
-    return ungetc(c, (FILE*) data) == EOF ? EOF : 0;
-}
-
 static int scan_get(struct scan_input* in) {
-    int c = in->get(in->data);
+    int c;
+
+    if (in->pushback_len != 0) {
+        in->input_eof = 0;
+
+        in->count++;
+
+        return in->pushback[--in->pushback_len];
+    }
+
+    c = in->get(in->data);
     if (c == EOF)
         in->input_eof = 1;
     else
@@ -57,12 +61,14 @@ static int scan_get(struct scan_input* in) {
 }
 
 static void scan_unget(struct scan_input* in, int c) {
-    if (c != EOF && in->unget(c, in->data) == 0) {
-        in->input_eof = 0;
+    if (c == EOF || in->pushback_len == SCAN_TOKEN_CAP)
+        return;
 
-        if (in->count != 0)
-            in->count--;
-    }
+    in->pushback[in->pushback_len++] = (unsigned char) c;
+    in->input_eof                    = 0;
+
+    if (in->count != 0)
+        in->count--;
 }
 
 static void scan_push_back(struct scan_input* in, const char* text) {
@@ -71,6 +77,60 @@ static void scan_push_back(struct scan_input* in, const char* text) {
     while (n != 0) {
         scan_unget(in, (unsigned char) text[--n]);
     }
+}
+
+static void scan_unget_bytes(struct scan_input* in, const char* bytes, size_t count) {
+    while (count != 0) {
+        scan_unget(in, (unsigned char) bytes[--count]);
+    }
+}
+
+/*
+ * Reads one multibyte character and converts it as mbrtowc(3) would.
+ * Returns 1 when a wide character was stored, 0 at a clean end of input and
+ * -1 when the sequence is malformed or incomplete; the bytes of the failed
+ * attempt are pushed back so the caller's input position is unchanged.
+ */
+static int scan_wide_char(struct scan_input* in, wchar_t* out, mbstate_t* state) {
+    char   bytes[SCAN_WIDE_MAX];
+    size_t used = 0;
+
+    while (used < sizeof bytes) {
+        int c = scan_get(in);
+        if (c == EOF) {
+            if (used != 0) {
+                scan_unget_bytes(in, bytes, used);
+
+                errno = EILSEQ;
+
+                return -1;
+            }
+
+            return 0;
+        }
+
+        size_t result;
+
+        bytes[used++] = (char) c;
+        result        = mbrtowc(out, &bytes[used - 1], 1, state);
+
+        if (result == (size_t) -2)
+            continue;
+
+        if (result == (size_t) -1) {
+            scan_unget_bytes(in, bytes, used);
+
+            return -1;
+        }
+
+        return 1;
+    }
+
+    scan_unget_bytes(in, bytes, used);
+
+    errno = EILSEQ;
+
+    return -1;
 }
 
 static void skip_input_space(struct scan_input* in) {
@@ -83,56 +143,61 @@ static void skip_input_space(struct scan_input* in) {
     scan_unget(in, c);
 }
 
-static int scanset_has(const char* set, int c) {
-    int invert = 0;
+enum { SCANSET_BYTES = 256 / 8 };
 
-    const char* p = set;
+struct scanset {
+    unsigned char bits[SCANSET_BYTES];
+    int           invert;
+};
 
-    if (*p == '^') {
-        invert = 1;
+static void scanset_init(struct scanset* set) {
+    memset(set->bits, 0, sizeof set->bits);
 
-        p++;
-    }
-
-    while (*p != '\0') {
-        if (p[1] == '-' && p[2] != '\0' && p[2] != ']') {
-            if (c >= (unsigned char) p[0] && c <= (unsigned char) p[2])
-                return !invert;
-
-            p += 3;
-        }
-        else {
-            if (c == (unsigned char) *p)
-                return !invert;
-
-            p++;
-        }
-    }
-
-    return invert;
+    set->invert = 0;
 }
 
-static const char* parse_scanset(const char* format, char* set, size_t cap) {
-    size_t n = 0;
+static void scanset_add(struct scanset* set, unsigned char c) {
+    set->bits[c / 8] |= (unsigned char) (1u << (c % 8));
+}
 
-    if (*format == '^' && n + 1 < cap)
-        set[n++] = *format++;
+static int scanset_has(const struct scanset* set, int c) {
+    unsigned char byte   = (unsigned char) c;
+    int           member = (set->bits[byte / 8] >> (byte % 8)) & 1u;
+
+    return set->invert ? !member : member;
+}
+
+static const char* parse_scanset(const char* format, struct scanset* set) {
+    scanset_init(set);
+
+    if (*format == '^') {
+        set->invert = 1;
+
+        format++;
+    }
 
     if (*format == ']') { /* first ] is literal in a scanset */
-        if (n + 1 < cap)
-            set[n++] = *format;
+        scanset_add(set, ']');
 
         format++;
     }
 
     while (*format != '\0' && *format != ']') {
-        if (n + 1 < cap)
-            set[n++] = *format;
+        if (format[1] == '-' && format[2] != '\0' && format[2] != ']') {
+            int c;
 
-        format++;
+            for (c = (unsigned char) format[0]; c <= (unsigned char) format[2]; c++) {
+                scanset_add(set, (unsigned char) c);
+            }
+
+            format += 3;
+        }
+        else {
+            scanset_add(set, (unsigned char) *format);
+
+            format++;
+        }
     }
-
-    set[n] = '\0';
 
     return *format == ']' ? format + 1 : format;
 }
@@ -199,6 +264,17 @@ static int parse_integer(const char* token, char spec, long long* signed_value,
     return end != token;
 }
 
+static void scan_return_pushback(struct scan_input* in) {
+    size_t i;
+
+    for (i = 0; i < in->pushback_len; i++) {
+        if (__astia_file_pushback((FILE*) in->data, in->pushback[i]) == EOF)
+            break;
+    }
+
+    in->pushback_len = 0;
+}
+
 static int scan_engine(struct scan_input* in, const char* format, va_list ap) {
     int assigned = 0;
     int matched  = 1;
@@ -247,7 +323,7 @@ static int scan_engine(struct scan_input* in, const char* format, va_list ap) {
             int  width;
             char length = 0;
             char spec;
-            char token[256];
+            char token[SCAN_TOKEN_CAP];
             int  ok = 0;
 
             if (*p == '*') {
@@ -388,60 +464,125 @@ static int scan_engine(struct scan_input* in, const char* format, va_list ap) {
                 int n = width == 0 ? 1 : width;
                 int i;
 
-                char* dest = suppress ? NULL : va_arg(ap, char*);
-
                 ok = 1;
 
-                for (i = 0; i < n; i++) {
-                    int c = scan_get(in);
-                    if (c == EOF) {
-                        ok = 0;
+                if (length == 'l') {
+                    wint_t*   dest = suppress ? NULL : va_arg(ap, wint_t*);
+                    mbstate_t state;
 
-                        break;
+                    memset(&state, 0, sizeof state);
+
+                    for (i = 0; i < n; i++) {
+                        wchar_t wc;
+                        int     result = scan_wide_char(in, &wc, &state);
+
+                        if (result <= 0) {
+                            ok = 0;
+
+                            break;
+                        }
+
+                        if (!suppress)
+                            dest[i] = (wint_t) wc;
                     }
+                }
+                else {
+                    char* dest = suppress ? NULL : va_arg(ap, char*);
 
-                    if (!suppress)
-                        dest[i] = (char) c;
+                    for (i = 0; i < n; i++) {
+                        int c = scan_get(in);
+                        if (c == EOF) {
+                            ok = 0;
+
+                            break;
+                        }
+
+                        if (!suppress)
+                            dest[i] = (char) c;
+                    }
                 }
             }
             else if (spec == 's' || spec == '[') {
-                char set[128];
-
-                char* dest = suppress ? NULL : va_arg(ap, char*);
+                struct scanset set;
 
                 size_t n = 0;
                 int    c;
 
                 if (spec == '[') {
-                    p = parse_scanset(p, set, sizeof set);
+                    p = parse_scanset(p, &set);
                 }
                 else {
-                    set[0] = '^';
-                    set[1] = '\0';
+                    scanset_init(&set);
+
+                    set.invert = 1;
                 }
 
                 if (spec == 's')
                     skip_input_space(in);
 
-                while (width == 0 || (int) n < width) {
-                    c = scan_get(in);
+                if (length == 'l') {
+                    wchar_t*  dest = suppress ? NULL : va_arg(ap, wchar_t*);
+                    mbstate_t state;
 
-                    if (c == EOF || (spec == 's' ? isspace((unsigned char) c)
-                                                 : !scanset_has(set, c))) {
+                    memset(&state, 0, sizeof state);
+
+                    while (width == 0 || (int) n < width) {
+                        wchar_t wc;
+                        int     result;
+
+                        c = scan_get(in);
+
+                        if (c == EOF)
+                            break;
+
+                        if (spec == 's' ? isspace((unsigned char) c)
+                                        : !scanset_has(&set, c)) {
+                            scan_unget(in, c);
+
+                            break;
+                        }
+
                         scan_unget(in, c);
-                        break;
+
+                        result = scan_wide_char(in, &wc, &state);
+                        if (result <= 0)
+                            break;
+
+                        if (!suppress)
+                            dest[n] = wc;
+
+                        n++;
                     }
 
-                    if (!suppress)
-                        dest[n] = (char) c;
+                    ok = n != 0;
 
-                    n++;
+                    if (ok && !suppress)
+                        dest[n] = L'\0';
                 }
+                else {
+                    char* dest = suppress ? NULL : va_arg(ap, char*);
 
-                ok = n != 0;
+                    while (width == 0 || (int) n < width) {
+                        c = scan_get(in);
 
-                if (ok && !suppress)
-                    dest[n] = '\0';
+                        if (c == EOF || (spec == 's' ? isspace((unsigned char) c)
+                                                     : !scanset_has(&set, c))) {
+                            scan_unget(in, c);
+
+                            break;
+                        }
+
+                        if (!suppress)
+                            dest[n] = (char) c;
+
+                        n++;
+                    }
+
+                    ok = n != 0;
+
+                    if (ok && !suppress)
+                        dest[n] = '\0';
+                }
             }
             else if (spec == 'n') {
                 if (!suppress) {
@@ -471,7 +612,10 @@ static int scan_engine(struct scan_input* in, const char* format, va_list ap) {
 
 int vsscanf(const char* input, const char* format, va_list ap) {
     struct string_input data = {(const unsigned char*) input};
-    struct scan_input   in   = {string_get, string_unget, &data, 0, 0};
+    struct scan_input   in   = {0};
+
+    in.get  = string_get;
+    in.data = &data;
 
     return scan_engine(&in, format, ap);
 }
@@ -491,12 +635,21 @@ int sscanf(const char* input, const char* format, ...) {
 }
 
 int vfscanf(FILE* stream, const char* format, va_list ap) {
-    struct scan_input in = {file_get, file_unget, stream, 0, 0};
+    struct scan_input in = {0};
+
+    int rc;
 
     if (stream == NULL)
         return EOF;
 
-    return scan_engine(&in, format, ap);
+    in.get  = file_get;
+    in.data = stream;
+
+    rc = scan_engine(&in, format, ap);
+
+    scan_return_pushback(&in);
+
+    return rc;
 }
 
 int fscanf(FILE* stream, const char* format, ...) {

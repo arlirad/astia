@@ -77,13 +77,16 @@ public sealed class FileSystemArtifactStore : IDurableArtifactStore
                 await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            try
+            var reusedExisting = CommitTemporaryArtifact(
+                temporaryPath,
+                finalPath,
+                hash,
+                bytes.Length);
+            EnsureArtifactFileSafe(finalPath);
+
+            if (!reusedExisting)
             {
-                File.Move(temporaryPath, finalPath, overwrite: false);
-            }
-            catch (IOException) when (File.Exists(finalPath))
-            {
-                File.Delete(temporaryPath);
+                EnsureArtifactContentMatches(finalPath, hash, bytes.Length);
             }
         }
         catch
@@ -96,8 +99,71 @@ public sealed class FileSystemArtifactStore : IDurableArtifactStore
             throw;
         }
 
-        EnsureArtifactFileSafe(finalPath);
         return new StoredArtifact(package, ContentHash.Create(hash), bytes.Length);
+    }
+
+    private bool CommitTemporaryArtifact(
+        string temporaryPath,
+        string finalPath,
+        string expectedHash,
+        long expectedLength)
+    {
+        if (IsStoredArtifactIntact(finalPath, expectedHash, expectedLength))
+        {
+            File.Delete(temporaryPath);
+            return true;
+        }
+
+        File.Move(temporaryPath, finalPath, overwrite: true);
+        return false;
+    }
+
+    private static void EnsureArtifactContentMatches(
+        string path,
+        string expectedHash,
+        long expectedLength)
+    {
+        if (!TryComputeFileHash(path, expectedLength, out var actualHash)
+            || actualHash != expectedHash)
+        {
+            throw new InvalidOperationException(
+                "Stored artifact content does not match its content hash and length on disk.");
+        }
+    }
+
+    private static bool IsStoredArtifactIntact(
+        string path,
+        string expectedHash,
+        long expectedLength) =>
+        TryComputeFileHash(path, expectedLength, out var actualHash)
+        && actualHash == expectedHash;
+
+    private static bool TryComputeFileHash(
+        string path,
+        long expectedLength,
+        out string hash)
+    {
+        hash = string.Empty;
+
+        if (!UnixFileMetadata.TryOpenRegularFile(path, out var handle, out var length)
+            || handle is null
+            || length != expectedLength)
+        {
+            handle?.Dispose();
+            return false;
+        }
+
+        using (handle)
+        using (var stream = new FileStream(
+            handle,
+            FileAccess.Read,
+            bufferSize: 81920,
+            isAsync: false))
+        {
+            hash = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+        }
+
+        return true;
     }
 
     public Task<ArtifactContent?> FindAsync(
@@ -255,17 +321,22 @@ public sealed class FileSystemArtifactStore : IDurableArtifactStore
 
     private void EnsureArtifactFileSafe(string path)
     {
-        if (!UnixFileMetadata.TryOpenRegularFile(path, out var handle, out _)
+        if (!UnixFileMetadata.TryOpenRegularFile(
+                path,
+                out var handle,
+                out _,
+                out var ownerUid,
+                out var mode)
             || handle is null)
         {
+            handle?.Dispose();
             throw new InvalidOperationException(
                 "Stored artifact is not a regular non-symlink file.");
         }
 
         handle.Dispose();
 
-        if (File.GetUnixFileMode(path) != PrivateFileMode
-            || UnixFileMetadata.GetOwnerUid(path) != UnixFileMetadata.GetEffectiveUid())
+        if (mode != PrivateFileMode || ownerUid != UnixFileMetadata.GetEffectiveUid())
         {
             throw new InvalidOperationException(
                 "Stored artifact is not a private service-owned 0600 file.");

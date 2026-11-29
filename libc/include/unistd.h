@@ -15,6 +15,8 @@
 extern "C" {
 #endif
 
+#define _POSIX_VERSION 200809L
+
 int           getpid(void);
 int           getppid(void);
 int           gettid(void);
@@ -28,7 +30,11 @@ char*         ttyname(int fd);
 int           ttyname_r(int fd, char* buffer, size_t buffer_size);
 char*         getlogin(void);
 int           getlogin_r(char* name, unsigned long name_size);
-int           gethostname(char* name, size_t namelen);
+/* Copy the node name into `name` as a NUL-terminated string.  Returns 0
+ * when the complete name fits.  An undersized buffer still receives a
+ * truncated, NUL-terminated name, but returns -1 with errno =
+ * ENAMETOOLONG.  A NULL `name` or zero `namelen` is rejected with EINVAL. */
+int gethostname(char* name, size_t namelen);
 
 /* Create a process from the executable at `path` with the given
  * NULL-terminated argv/envp (a null vector means empty).  Returns the
@@ -87,6 +93,14 @@ int  symlink(const char* target, const char* link_path);
 long readlink(const char* path, char* buffer, unsigned long capacity);
 int  unlink(const char* path);
 int  unlinkat(int dirfd, const char* path, int flags);
+int  rmdir(const char* path);
+#define _PC_LINK_MAX 0
+#define _PC_NAME_MAX 3
+#define _PC_PATH_MAX 4
+#define _PC_PIPE_BUF 5
+
+long pathconf(const char* path, int name);
+long fpathconf(int fd, int name);
 #define AT_REMOVEDIR 0x200
 int  getgroups(int count, gid_t groups[]);
 int  setgroups(int count, const gid_t groups[]);

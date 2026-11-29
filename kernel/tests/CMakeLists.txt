@@ -94,9 +94,37 @@ target_include_directories(astia_host_file_runtime PRIVATE ${_astia_test_include
 target_compile_options(astia_host_file_runtime PRIVATE
         -fno-pie -fno-rtti -ffunction-sections -fdata-sections -fno-sanitize=all)
 
+# Shared generated fixtures need exactly one producer: the Makefile generator
+# copies a custom command's recipe into every consumer's build.make, so a file
+# listed in several targets' DEPENDS is built once per target and races under
+# -j. Register the output and have consumers depend on the target instead.
+function(astia_add_fixture_producer target output)
+    add_custom_target(${target} DEPENDS ${output})
+    set_property(GLOBAL PROPERTY "ASTIA_FIXTURE_PRODUCER_${output}" ${target})
+endfunction()
+
+function(astia_fixture_dep out_var output)
+    get_property(_producer GLOBAL PROPERTY "ASTIA_FIXTURE_PRODUCER_${output}")
+    if (_producer)
+        set(${out_var} ${_producer} PARENT_SCOPE)
+    else ()
+        set(${out_var} ${output} PARENT_SCOPE)
+    endif ()
+endfunction()
+
+function(astia_register_embed_dependencies target)
+    foreach (_source IN LISTS ARGN)
+        get_property(_producer GLOBAL PROPERTY "ASTIA_EMBED_PRODUCER_${_source}")
+        if (_producer)
+            add_dependencies(${target} ${_producer})
+        endif ()
+    endforeach ()
+endfunction()
+
 function(astia_add_host_test name)
     add_executable(${name} ${ARGN} support/freestanding_new.cpp)
     set_target_properties(${name} PROPERTIES LINK_OPTIONS "")
+    astia_register_embed_dependencies(${name} ${ARGN})
     target_link_libraries(${name} PRIVATE c astia_test_support)
     target_include_directories(${name} PRIVATE ${_astia_test_includes})
     target_compile_options(${name} PRIVATE -fno-threadsafe-statics)
@@ -120,11 +148,26 @@ astia_add_host_test(acpi_host_test acpi_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi/aml/namespace.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi/aml/parse.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi/power.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi/prt.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi/resources.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/shutdown.cpp)
 target_include_directories(acpi_host_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi)
 target_compile_definitions(acpi_host_test PRIVATE ASTIA_HOST_TEST=1)
 astia_add_test_label(acpi_host_test "acpi;host;deterministic")
+astia_add_host_test(acpi_corpus_test acpi_corpus_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/support/acpi_corpus.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi/madt.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi/tables.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi/aml/core.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi/aml/decode.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi/aml/eval.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi/aml/namespace.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi/aml/parse.cpp)
+target_include_directories(acpi_corpus_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi)
+target_compile_definitions(acpi_corpus_test PRIVATE ASTIA_HOST_TEST=1)
+astia_add_test_label(acpi_corpus_test "acpi;host;deterministic")
 astia_add_host_test(astia_shutdown_host_test shutdown_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/shutdown.cpp)
 target_compile_definitions(astia_shutdown_host_test PRIVATE ASTIA_HOST_TEST=1)
@@ -240,6 +283,22 @@ target_compile_options(astia_thread_park_test PRIVATE
         -ffunction-sections -fdata-sections)
 target_link_options(astia_thread_park_test PRIVATE -Wl,--gc-sections)
 astia_add_test_label(astia_thread_park_test "deterministic;proc")
+astia_add_host_test(astia_waiter_registry_test
+        waiter_registry_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
+)
+target_compile_options(astia_waiter_registry_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_waiter_registry_test PRIVATE -Wl,--gc-sections)
+astia_add_test_label(astia_waiter_registry_test "deterministic;proc")
+astia_add_host_test(astia_signal_waiter_registry_test
+        signal_waiter_registry_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
+)
+target_compile_options(astia_signal_waiter_registry_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_signal_waiter_registry_test PRIVATE -Wl,--gc-sections)
+astia_add_test_label(astia_signal_waiter_registry_test "deterministic;proc")
 astia_add_host_test(astia_fs_async_test
         fs_async_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/fs_io.cpp
@@ -262,6 +321,16 @@ astia_add_host_test(astia_pipe_test
 target_compile_options(astia_pipe_test PRIVATE -fno-sanitize=vptr)
 target_link_options(astia_pipe_test PRIVATE -fno-sanitize=vptr)
 astia_add_test_label(astia_pipe_test "deterministic;ipc")
+astia_add_host_test(astia_futex_test
+        futex_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/futex.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
+)
+target_compile_definitions(astia_futex_test PRIVATE ASTIA_FUTEX_HOST_TEST=1)
+target_compile_options(astia_futex_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_futex_test PRIVATE -Wl,--gc-sections)
+astia_add_test_label(astia_futex_test "deterministic;ipc")
 astia_add_host_test(astia_mapping_test mapping_test.cpp)
 astia_add_host_test(astia_mmap_chunk_test mmap_chunk_test.cpp)
 astia_add_host_test(astia_user_layout_test user_layout_test.cpp)
@@ -294,7 +363,11 @@ astia_add_host_test(astia_regs_test regs_test.cpp)
 astia_add_host_test(astia_capabilities_test capabilities_test.cpp)
 astia_add_host_test(astia_capabilities_header_test capabilities_header_test.cpp)
 astia_add_host_test(astia_io_header_test io_header_test.cpp)
-astia_add_host_test(astia_io_request_test io_request_test.cpp)
+astia_add_host_test(astia_io_request_test
+        io_request_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
+        support/resume_queue_host.cpp)
 astia_add_host_test(astia_irq_header_test irq_header_test.cpp)
 astia_add_host_test(astia_interrupts_guard_test interrupts_guard_test.cpp)
 astia_add_test_label(astia_interrupts_guard_test "kernel;deterministic")
@@ -336,7 +409,11 @@ astia_add_host_test(astia_console_test
         console_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/console.cpp)
 astia_add_host_test(astia_ownership_test ownership_test.cpp)
-astia_add_host_test(astia_signal_test signal_test.cpp)
+astia_add_host_test(astia_signal_test signal_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp)
+target_compile_options(astia_signal_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_signal_test PRIVATE -Wl,--gc-sections)
 target_compile_definitions(astia_signal_test PRIVATE ASTIA_SIGNAL_HOST_TEST=1)
 astia_add_host_test(astia_aio_test aio_test.cpp)
 astia_add_host_test(astia_aio_ring_metadata_test aio_ring_metadata_test.cpp)
@@ -352,7 +429,8 @@ set(ASTIA_AIO_HANDLER_TEST_SOURCES
         ${ASTIA_AIO_CORE_HANDLER_TEST_SOURCES}
         ${ASTIA_AIO_FS_HANDLER_TEST_SOURCES}
         ${ASTIA_AIO_NET_HANDLER_TEST_SOURCES}
-        ${ASTIA_AIO_READINESS_HANDLER_TEST_SOURCES})
+        ${ASTIA_AIO_READINESS_HANDLER_TEST_SOURCES}
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/socketer.cpp)
 set(ASTIA_AIO_REGISTRY_TEST_SOURCES
         aio_registry_test_support.cpp
         support/file_host.cpp
@@ -401,6 +479,10 @@ astia_add_host_test(astia_fd_table_test
 target_link_libraries(astia_fd_table_test PRIVATE Threads::Threads)
 astia_add_test_label(astia_fd_table_test "deterministic;proc")
 astia_add_host_test(astia_process_group_test process_group_test.cpp)
+astia_add_host_test(astia_rlimit_policy_test rlimit_policy_test.cpp)
+astia_add_test_label(astia_rlimit_policy_test "deterministic;proc")
+astia_add_host_test(astia_process_path_staging_test process_path_staging_test.cpp)
+astia_add_test_label(astia_process_path_staging_test "deterministic;proc")
 set(ASTIA_HOST_TEST_LAUNCHER ${ASTIA_ARENA_TEST_LAUNCHER})
 astia_add_host_test(astia_cwd_context_test
         cwd_context_test.cpp
@@ -655,16 +737,20 @@ set(ASTIA_MODULES_SOURCE_DIR ${ASTIA_KERNEL_SOURCE_DIR}/../modules)
 # Embed an object as a C++ TU exposing `unsigned char <blob_name>[]` + `_len`.
 function(astia_embed_blob out_cpp obj_path blob_name)
     set(_cpp ${obj_path}.cpp)
+    astia_fixture_dep(_obj_dep ${obj_path})
     add_custom_command(
             OUTPUT ${_cpp}
             COMMAND ${CMAKE_COMMAND} -E env
                     XXD=${ASTIA_XXD}
                     sh ${CMAKE_CURRENT_SOURCE_DIR}/embed_blob.sh
                     ${obj_path} ${blob_name} ${_cpp}
-            DEPENDS ${obj_path} ${CMAKE_CURRENT_SOURCE_DIR}/embed_blob.sh
+            DEPENDS ${_obj_dep} ${CMAKE_CURRENT_SOURCE_DIR}/embed_blob.sh
             COMMENT "Embedding ${blob_name}"
             VERBATIM
     )
+    add_custom_target(astia_embed_${blob_name} DEPENDS ${_cpp})
+    set_property(GLOBAL PROPERTY "ASTIA_EMBED_PRODUCER_${_cpp}"
+            astia_embed_${blob_name})
     set(${out_cpp} ${_cpp} PARENT_SCOPE)
 endfunction()
 
@@ -880,6 +966,7 @@ add_custom_command(
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/fixture_exec.c
         COMMENT "Compiling ET_DYN fixture fixture_dyn.so"
 )
+astia_add_fixture_producer(astia_fixture_dyn ${_fix_dir}/fixture_dyn.so)
 astia_embed_blob(_fixture_dyn_cpp ${_fix_dir}/fixture_dyn.so fixture_dyn_blob)
 
 # ET_EXEC (fixed-address) executable, linked at 0x10000000.
@@ -892,6 +979,7 @@ add_custom_command(
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/fixture_exec.c
         COMMENT "Compiling ET_EXEC fixture fixture_exec.elf"
 )
+astia_add_fixture_producer(astia_fixture_exec ${_fix_dir}/fixture_exec.elf)
 astia_embed_blob(_fixture_exec_cpp ${_fix_dir}/fixture_exec.elf fixture_exec_blob)
 
 # elf: the generic loader, exercised end-to-end against all three fixtures.
@@ -923,6 +1011,7 @@ add_custom_command(
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_initrd.sh
         COMMENT "Building newc initrd fixture"
 )
+astia_add_fixture_producer(astia_fixture_initrd_newc ${_fix_dir}/initrd_newc.cpio)
 astia_embed_blob(_initrd_newc_cpp ${_fix_dir}/initrd_newc.cpio initrd_newc_blob)
 
 add_custom_command(
@@ -934,6 +1023,7 @@ add_custom_command(
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_initrd.sh
         COMMENT "Building crc initrd fixture"
 )
+astia_add_fixture_producer(astia_fixture_initrd_crc ${_fix_dir}/initrd_crc.cpio)
 astia_embed_blob(_initrd_crc_cpp ${_fix_dir}/initrd_crc.cpio initrd_crc_blob)
 
 add_custom_command(
@@ -941,10 +1031,11 @@ add_custom_command(
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh gzip
                 ${ASTIA_GZIP} ${_fix_dir}/initrd_newc.cpio
                 ${_fix_dir}/initrd_newc.cpio.gz
-        DEPENDS ${_fix_dir}/initrd_newc.cpio
+        DEPENDS astia_fixture_initrd_newc
                 ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh
         COMMENT "Building gzip initrd fixture"
 )
+astia_add_fixture_producer(astia_fixture_initrd_gzip ${_fix_dir}/initrd_newc.cpio.gz)
 astia_embed_blob(_initrd_gzip_cpp ${_fix_dir}/initrd_newc.cpio.gz initrd_gzip_blob)
 
 add_custom_command(
@@ -952,10 +1043,11 @@ add_custom_command(
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh zstd
                 ${ASTIA_ZSTD} ${_fix_dir}/initrd_newc.cpio
                 ${_fix_dir}/initrd_newc.cpio.zst
-        DEPENDS ${_fix_dir}/initrd_newc.cpio
+        DEPENDS astia_fixture_initrd_newc
                 ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh
         COMMENT "Building zstd initrd fixture"
 )
+astia_add_fixture_producer(astia_fixture_initrd_zstd ${_fix_dir}/initrd_newc.cpio.zst)
 astia_embed_blob(_initrd_zstd_cpp ${_fix_dir}/initrd_newc.cpio.zst initrd_zstd_blob)
 
 add_custom_command(
@@ -963,10 +1055,12 @@ add_custom_command(
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh zstd-nosize
                 ${ASTIA_ZSTD} ${_fix_dir}/initrd_newc.cpio
                 ${_fix_dir}/initrd_newc_nosize.cpio.zst
-        DEPENDS ${_fix_dir}/initrd_newc.cpio
+        DEPENDS astia_fixture_initrd_newc
                 ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh
         COMMENT "Building zstd initrd fixture without a content size"
 )
+astia_add_fixture_producer(astia_fixture_initrd_zstd_nosize
+        ${_fix_dir}/initrd_newc_nosize.cpio.zst)
 astia_embed_blob(_initrd_zstd_nosize_cpp
         ${_fix_dir}/initrd_newc_nosize.cpio.zst initrd_zstd_nosize_blob)
 
@@ -1186,13 +1280,23 @@ set(ASTIA_ARENA_ASLR_TEST_NAMES
         astia_frame_allocator_test
         astia_page_map_test
         astia_address_space_test
+        astia_process_mmap_test
+        astia_process_credentials_test
         astia_heap_test
         astia_phys_region_test
         astia_path_service_test
         astia_tls_arena_test
         astia_ext4_vfs_test
         astia_tmpfs_readdir_test
-        astia_tmpfs_timestamps_test)
+        astia_tmpfs_timestamps_test
+        astia_tmpfs_ownership_test
+        astia_tmpfs_create_test
+        astia_tmpfs_sparse_test
+        astia_tmpfs_shared_memory_test
+        astia_devfs_tty_test
+        astia_devfs_device_permissions_test
+        astia_device_registry_test
+        astia_pty_vfs_test)
 
 function(astia_add_arena_test name)
     if (name IN_LIST ASTIA_ARENA_ASLR_TEST_NAMES)
@@ -1244,6 +1348,48 @@ astia_add_arena_test(astia_address_space_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
 )
+
+# The real mmap.cpp/process.cpp drive a process VMA list against the arena page
+# map. Function sections drop the file, scheduler, and thread paths this test
+# never reaches, so stubs only cover the handful of symbols that survive.
+astia_add_arena_test(astia_process_mmap_test
+        process_mmap_test.cpp
+        process_mmap_stubs.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/mmap.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/heap.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
+)
+target_compile_options(astia_process_mmap_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_process_mmap_test PRIVATE -Wl,--gc-sections)
+target_link_libraries(astia_process_mmap_test PRIVATE Threads::Threads)
+astia_add_test_label(astia_process_mmap_test "deterministic;proc")
+
+astia_add_arena_test(astia_process_credentials_test
+        process_credentials_test.cpp
+        process_mmap_stubs.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/heap.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
+)
+target_compile_options(astia_process_credentials_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_process_credentials_test PRIVATE -Wl,--gc-sections)
+target_link_libraries(astia_process_credentials_test PRIVATE Threads::Threads)
+astia_add_test_label(astia_process_credentials_test "deterministic;proc")
 
 # mm::heap: the free-list allocator over a window backed by arena frames.
 astia_add_arena_test(astia_heap_test
@@ -1309,6 +1455,7 @@ astia_add_arena_test(astia_ext4_vfs_test
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_hash.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_journal.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/module_main.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
@@ -1319,8 +1466,10 @@ astia_add_arena_test(astia_ext4_vfs_test
 )
 target_link_libraries(astia_ext4_vfs_test PRIVATE fs)
 target_compile_options(astia_ext4_vfs_test PRIVATE -fno-rtti)
+target_compile_definitions(astia_ext4_vfs_test PRIVATE ASTIA_DEVFS_HOST_TEST=1)
 target_include_directories(astia_ext4_vfs_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
+        ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs
         ${CMAKE_SOURCE_DIR}/modules/ext4)
 astia_remove_test_label(astia_ext4_vfs_test "sanitizer-host")
 astia_add_test_label(astia_ext4_vfs_test "sanitizer-host-partial")
@@ -1341,6 +1490,7 @@ add_executable(astia_ext4_rw_vfs_test
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_hash.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_journal.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_reader.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
@@ -1355,11 +1505,12 @@ target_link_libraries(astia_ext4_rw_vfs_test PRIVATE c astia_test_support fs)
 target_include_directories(astia_ext4_rw_vfs_test PRIVATE
         ${_astia_test_includes}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
+        ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs
         ${CMAKE_SOURCE_DIR}/modules/ext4)
 target_compile_options(astia_ext4_rw_vfs_test PRIVATE
         -fno-threadsafe-statics -fno-rtti -fno-pie)
 target_compile_definitions(astia_ext4_rw_vfs_test PRIVATE ASTIA_HOST_TEST=1
-        ASTIA_EXT4_TEST_HOOKS=1)
+        ASTIA_EXT4_TEST_HOOKS=1 ASTIA_DEVFS_HOST_TEST=1)
 target_link_options(astia_ext4_rw_vfs_test PRIVATE
         "-Wl,-no-pie"
         "-Wl,--defsym=__kernel_start=0x08000000"
@@ -1388,6 +1539,7 @@ add_executable(astia_ext4_sparse_test
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_hash.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_journal.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_reader.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
@@ -1402,10 +1554,12 @@ target_link_libraries(astia_ext4_sparse_test PRIVATE c astia_test_support fs)
 target_include_directories(astia_ext4_sparse_test PRIVATE
         ${_astia_test_includes}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
+        ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs
         ${CMAKE_SOURCE_DIR}/modules/ext4)
 target_compile_options(astia_ext4_sparse_test PRIVATE
         -fno-threadsafe-statics -fno-rtti -fno-pie)
-target_compile_definitions(astia_ext4_sparse_test PRIVATE ASTIA_HOST_TEST=1)
+target_compile_definitions(astia_ext4_sparse_test PRIVATE ASTIA_HOST_TEST=1
+        ASTIA_DEVFS_HOST_TEST=1)
 target_link_options(astia_ext4_sparse_test PRIVATE
         "-Wl,-no-pie"
         "-Wl,--defsym=__kernel_start=0x08000000"
@@ -1479,6 +1633,78 @@ add_test(NAME ext4_indexed_test
 set_tests_properties(ext4_indexed_test PROPERTIES
         ENVIRONMENT "EXT4_INDEXED_DIR=${CMAKE_CURRENT_BINARY_DIR}/ext4-indexed")
 astia_add_test_label(ext4_indexed_test "ext4;filesystem;sanitizer-host-partial")
+astia_add_arena_test(astia_devfs_tty_test
+        devfs_tty_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs/devfs.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/device_ready_host.cpp
+        support/pty_vfs_host.cpp
+        support/interrupts_host.cpp
+)
+target_link_libraries(astia_devfs_tty_test PRIVATE fs)
+target_compile_options(astia_devfs_tty_test PRIVATE -fno-rtti)
+target_compile_definitions(astia_devfs_tty_test PRIVATE ASTIA_DEVFS_HOST_TEST=1)
+target_include_directories(astia_devfs_tty_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
+        ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs)
+astia_remove_test_label(astia_devfs_tty_test "sanitizer-host")
+astia_add_test_label(astia_devfs_tty_test "sanitizer-host-partial")
+
+astia_add_arena_test(astia_devfs_device_permissions_test
+        devfs_device_permissions_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs/devfs.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/device_ready_host.cpp
+        support/pty_vfs_host.cpp
+        support/interrupts_host.cpp
+)
+target_link_libraries(astia_devfs_device_permissions_test PRIVATE fs)
+target_compile_options(astia_devfs_device_permissions_test PRIVATE -fno-rtti)
+target_compile_definitions(astia_devfs_device_permissions_test PRIVATE ASTIA_DEVFS_HOST_TEST=1)
+target_include_directories(astia_devfs_device_permissions_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
+        ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs)
+astia_remove_test_label(astia_devfs_device_permissions_test "sanitizer-host")
+astia_add_test_label(astia_devfs_device_permissions_test "sanitizer-host-partial")
+
+astia_add_arena_test(astia_device_registry_test
+        device_registry_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs/devfs.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/device_ready_host.cpp
+        support/pty_vfs_host.cpp
+        support/interrupts_host.cpp
+)
+target_link_libraries(astia_device_registry_test PRIVATE fs)
+target_compile_options(astia_device_registry_test PRIVATE -fno-rtti)
+target_compile_definitions(astia_device_registry_test PRIVATE ASTIA_DEVFS_HOST_TEST=1)
+target_include_directories(astia_device_registry_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
+        ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs)
+astia_remove_test_label(astia_device_registry_test "sanitizer-host")
+astia_add_test_label(astia_device_registry_test "sanitizer-host-partial")
+
+astia_add_arena_test(astia_pty_vfs_test
+        pty_vfs_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/chr/tty/pty_vfs.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/chr/tty/pty.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/chr/tty.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/heap.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        support/arena.cpp
+        support/interrupts_host.cpp)
+target_link_libraries(astia_pty_vfs_test PRIVATE fs)
+target_compile_options(astia_pty_vfs_test PRIVATE -fno-rtti)
+target_include_directories(astia_pty_vfs_test PRIVATE ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
+
 
 astia_add_arena_test(astia_tmpfs_readdir_test
         tmpfs_readdir_test.cpp
@@ -1513,6 +1739,74 @@ target_include_directories(astia_tmpfs_timestamps_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
 astia_remove_test_label(astia_tmpfs_timestamps_test "sanitizer-host")
 astia_add_test_label(astia_tmpfs_timestamps_test "sanitizer-host-partial")
+
+astia_add_arena_test(astia_tmpfs_ownership_test
+        tmpfs_ownership_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/device_ready_host.cpp
+        support/pty_vfs_host.cpp
+        support/interrupts_host.cpp
+)
+target_link_libraries(astia_tmpfs_ownership_test PRIVATE fs)
+target_compile_options(astia_tmpfs_ownership_test PRIVATE -fno-rtti)
+target_include_directories(astia_tmpfs_ownership_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
+astia_remove_test_label(astia_tmpfs_ownership_test "sanitizer-host")
+astia_add_test_label(astia_tmpfs_ownership_test "sanitizer-host-partial")
+
+astia_add_arena_test(astia_tmpfs_create_test
+        tmpfs_create_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/device_ready_host.cpp
+        support/pty_vfs_host.cpp
+        support/interrupts_host.cpp
+)
+target_link_libraries(astia_tmpfs_create_test PRIVATE fs Threads::Threads)
+target_compile_options(astia_tmpfs_create_test PRIVATE -fno-rtti)
+target_include_directories(astia_tmpfs_create_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
+astia_remove_test_label(astia_tmpfs_create_test "sanitizer-host")
+astia_add_test_label(astia_tmpfs_create_test "sanitizer-host-partial")
+
+astia_add_arena_test(astia_tmpfs_sparse_test
+        tmpfs_sparse_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/device_ready_host.cpp
+        support/pty_vfs_host.cpp
+        support/interrupts_host.cpp
+)
+target_link_libraries(astia_tmpfs_sparse_test PRIVATE fs Threads::Threads)
+target_compile_options(astia_tmpfs_sparse_test PRIVATE -fno-rtti)
+target_include_directories(astia_tmpfs_sparse_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
+astia_remove_test_label(astia_tmpfs_sparse_test "sanitizer-host")
+astia_add_test_label(astia_tmpfs_sparse_test "sanitizer-host-partial")
+
+astia_add_arena_test(astia_tmpfs_shared_memory_test
+        tmpfs_shared_memory_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/device_ready_host.cpp
+        support/pty_vfs_host.cpp
+        support/interrupts_host.cpp
+)
+target_link_libraries(astia_tmpfs_shared_memory_test PRIVATE fs)
+target_compile_options(astia_tmpfs_shared_memory_test PRIVATE -fno-rtti)
+target_include_directories(astia_tmpfs_shared_memory_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
+astia_remove_test_label(astia_tmpfs_shared_memory_test "sanitizer-host")
+astia_add_test_label(astia_tmpfs_shared_memory_test "sanitizer-host-partial")
 
 # On-target integration test: boot the real kernel under QEMU and let its
 # isa-debug-exit status decide pass/fail. Covers what host tests cannot (CR3,
@@ -1557,6 +1851,8 @@ if (ARCH STREQUAL "x86_64")
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ""
                 "core: version=${ASTIA_VERSION_version}"
+                "devfs: mounted /dev"
+                "mod: devfs resident rc=0"
                 "pci: enumerated"
                 "selftest: interrupts ok (lapic)"
                 "selftest: clock ok"
@@ -1628,6 +1924,8 @@ if (ARCH STREQUAL "x86_64")
                 ${ASTIA_ET_REL_FIXTURE_HEADERS}
                 COMMENT "Compiling ET_REL fixture hello_initrd.km"
         )
+        astia_add_fixture_producer(astia_fixture_hello_initrd
+                ${_fix_dir}/hello_initrd.km)
         # The libc in ring 3: the same sources the host tests link, but
         # freestanding and non-PIE, with the AIO ports as Astia's side of the
         # seams.  Userspace images link this against tests/crt0.S.
@@ -1685,11 +1983,17 @@ if (ARCH STREQUAL "x86_64")
                 -o ${_fix_dir}/crt0.o ${CMAKE_CURRENT_SOURCE_DIR}/crt0.S
                 DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/crt0.S
                 COMMENT "Compiling userspace CRT0 fixture")
+        add_custom_target(astia_userspace_crt0
+                DEPENDS ${_fix_dir}/crt0.o)
         if (ASTIA_CROSS_USERSPACE AND ASTIA_CLANG)
             set(_cross_dir ${_fix_dir}/clang)
             set(_cross_libc_sources ${_astia_libc_abs_sources})
             file(GLOB _cross_abi_headers CONFIGURE_DEPENDS
                     ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/api/*.h)
+            file(GLOB_RECURSE _cross_libc_headers CONFIGURE_DEPENDS
+                    ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include/*.h
+                    ${ASTIA_KERNEL_SOURCE_DIR}/../libc/src/*.h
+                    ${ASTIA_KERNEL_SOURCE_DIR}/../libc/src/*.inc)
             add_custom_command(
                     OUTPUT ${_cross_dir}/image/init_libc
                     BYPRODUCTS ${_cross_dir}/image/libc.so
@@ -1706,8 +2010,12 @@ if (ARCH STREQUAL "x86_64")
                     ${_cross_libc_sources}
                     ${ASTIA_KERNEL_SOURCE_DIR}/../libc/CMakeLists.txt
                     ${_cross_abi_headers}
+                    ${_cross_libc_headers}
                     COMMENT "Cross-building libc-backed userspace image init_libc"
             )
+            add_custom_target(astia_cross_libc_fixture
+                    DEPENDS ${_cross_dir}/image/init_libc)
+            set(_libc_shared_target astia_cross_libc_fixture)
             set(_init_libc_image ${_cross_dir}/image/init_libc)
             set(_libc_shared_so ${_cross_dir}/image/libc.so)
         else ()
@@ -1725,12 +2033,28 @@ if (ARCH STREQUAL "x86_64")
                     -o ${_fix_dir}/init_libc ${_fix_dir}/crt0.o
                     ${_fix_dir}/init_libc_main.o ${_libc_shared_so}
                     DEPENDS ${_fix_dir}/crt0.o
+                    ${CMAKE_CURRENT_SOURCE_DIR}/crt0.S
                     ${CMAKE_CURRENT_SOURCE_DIR}/init_libc.c
                     astia_userspace_libc_shared
                     COMMENT "Linking libc-backed userspace image init_libc"
             )
+            add_custom_target(astia_init_libc
+                    DEPENDS ${_fix_dir}/init_libc)
+            set(_libc_shared_target astia_userspace_libc_shared)
             set(_init_libc_image ${_fix_dir}/init_libc)
         endif ()
+
+    # The initrd recipes copy this artifact into their staging trees, so they
+    # must depend on the generated file: a custom target in DEPENDS is only an
+    # order-only dependency and leaves the archive stale after a rebuild.
+    set(_init_libc_dep ${_init_libc_image})
+
+    # The exec long-path test runs a fixture from an absolute path well past
+    # the old 256-byte staging buffer.  Two 130-byte components keep the path
+    # valid on every filesystem that carries it.
+    string(REPEAT "a" 130 _exec_long_a)
+    string(REPEAT "b" 130 _exec_long_b)
+    set(_exec_long_rel "bin/exec-long-path/${_exec_long_a}/${_exec_long_b}")
 
     add_custom_command(
             OUTPUT ${_fix_dir}/boot_initrd.cpio
@@ -1756,6 +2080,16 @@ if (ARCH STREQUAL "x86_64")
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/boot_stage/bin
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_init_libc_image} ${_fix_dir}/boot_stage/bin/init_libc
+                COMMAND ${CMAKE_C_COMPILER} -c -ffreestanding -fno-pic -fno-pie
+                -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables
+                -mno-red-zone -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                -o ${_fix_dir}/exec_argv_probe.o
+                ${CMAKE_CURRENT_SOURCE_DIR}/exec_argv_probe.c
+                COMMAND ${CMAKE_C_COMPILER} -nostdlib -static -Wl,-no-pie
+                -Wl,-e,_start -Wl,-Ttext-segment=0x40000000
+                -o ${_fix_dir}/exec_argv_probe ${_fix_dir}/exec_argv_probe.o
+                COMMAND ${CMAKE_COMMAND} -E copy
+                ${_fix_dir}/exec_argv_probe ${_fix_dir}/boot_stage/bin/
                 COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
                 -Wl,-e,_start -o ${_fix_dir}/ld.stub.so
                 ${CMAKE_CURRENT_SOURCE_DIR}/interp_stub.S
@@ -1774,6 +2108,11 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/ld.stub.so ${_fix_dir}/boot_stage/lib/
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_fix_dir}/interp_main ${_fix_dir}/boot_stage/bin/
+                COMMAND ${CMAKE_COMMAND} -E make_directory
+                ${_fix_dir}/boot_stage/${_exec_long_rel}
+                COMMAND ${CMAKE_COMMAND} -E copy
+                ${_fix_dir}/interp_main
+                ${_fix_dir}/boot_stage/${_exec_long_rel}/interp_main
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_fix_dir}/interp_exec_perm ${_fix_dir}/boot_stage/bin/
                 COMMAND ${CMAKE_COMMAND} -E copy
@@ -2074,7 +2413,9 @@ if (ARCH STREQUAL "x86_64")
                 sh ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 ${_fix_dir}/boot_stage ${_fix_dir}/boot_initrd.cpio
                 mod sbin/init sbin/truncated-elf bin/init_libc
+                bin/exec_argv_probe
                 bin/interp_main lib/ld.stub.so lib/ld.astia.so lib/libfixture.so
+                ${_exec_long_rel}/interp_main
                 bin/interp_exec_perm bin/interp_exec_search
                 lib/libfixture_base.so lib/libfixture_ifunc.so
                 bin/interp_link bin/interp_now bin/interp_nophdr bin/interp_ifunc
@@ -2096,7 +2437,8 @@ if (ARCH STREQUAL "x86_64")
                 jail/init_libc jail/lib/libc.so jail/lib/ld.astia.so jail/etc/passwd
                 DEPENDS ${_fix_dir}/hello_initrd.km ${_fix_dir}/fixture_exec.elf
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_truncated_elf.sh
-                ${CMAKE_CURRENT_SOURCE_DIR}/init_user.c ${_init_libc_image}
+                ${CMAKE_CURRENT_SOURCE_DIR}/init_user.c ${_init_libc_dep}
+                ${CMAKE_CURRENT_SOURCE_DIR}/exec_argv_probe.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/interp_stub.S
                 ${CMAKE_CURRENT_SOURCE_DIR}/interp_main.S
                 ${ASTIA_KERNEL_SOURCE_DIR}/../dl/error.c
@@ -2141,7 +2483,7 @@ if (ARCH STREQUAL "x86_64")
                 ${CMAKE_CURRENT_SOURCE_DIR}/interp_badver.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/dyn_libc.c
                 ${_fix_dir}/crt0.o
-                ${_libc_shared_so}
+                ${_libc_shared_target}
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/passwd ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/group
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing boot initrd boot_initrd.cpio"
@@ -2179,6 +2521,8 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/module_missing_dependency.km
                 DEPENDS astia_module_missing_dependency_object
                 COMMENT "Copying invalid-dependency ET_REL fixture")
+        astia_add_fixture_producer(astia_fixture_module_missing_dependency
+                ${_fix_dir}/module_missing_dependency.km)
 
         add_custom_command(
                 OUTPUT ${_fix_dir}/module_syscall_init
@@ -2221,7 +2565,7 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/module_syscall_initrd.cpio
                 mod sbin/init bin/init_libc etc/passwd
                 DEPENDS ${_fix_dir}/module_syscall_init
-                ${_fix_dir}/hello_initrd.km ${_fix_dir}/module_missing_dependency.km
+                astia_fixture_hello_initrd astia_fixture_module_missing_dependency
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/passwd
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing module syscall initrd")
@@ -2264,20 +2608,28 @@ if (ARCH STREQUAL "x86_64")
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/boot_initrd.cpio
+                "devfs: mounted /dev"
+                "mod: devfs resident rc=0"
                 "mod: mod/hello_initrd.km rc=0"
                 "selftest: statx ok"
                 "user thread exit pid="
                 "spawn reaped pid=1 status=0 path=/sbin/init"
+                "astia: aio deferred ok"
+                "astia: aio deferred backpressure ok"
+                "astia: credentials ok"
                 "astia: libc ok"
                 "astia: mkdir symlink ok"
                 "astia: open excl symlink ok"
                 "astia: exit parked waiters start"
                 "astia: exec permission ok"
                 "astia: execvp search ok"
+                "astia: exec long path ok"
+                "astia: exec path limit ok"
                 "astia: random ok"
                 "astia: interp ok"
                 "astia: interp exec permission ok"
                 "astia: exec search permission ok"
+                "astia: exec argv limits ok"
                 "astia: w^x ok"
                 "astia: copy reloc ok"
                 "astia: relro ok"
@@ -2330,6 +2682,7 @@ if (ARCH STREQUAL "x86_64")
                 "astia: tpoff32 ok"
                 "astia: relative ro ok"
                 "astia: exec repeat ok"
+                "astia: exec argv limits ok"
                 "astia: dyn tls clone ok"
                 "astia: dl binding enospc ok"
         )
@@ -2348,6 +2701,7 @@ if (ARCH STREQUAL "x86_64")
                 "astia: tpoff32 ok"
                 "astia: relative ro ok"
                 "astia: exec repeat ok"
+                "astia: exec argv limits ok"
                 "astia: dyn tls clone ok"
                 "astia: dl binding enospc ok"
         )
@@ -2406,32 +2760,36 @@ if (ARCH STREQUAL "x86_64")
                     ${_libc_shared_so} -lgcc
                     DEPENDS ${_native_sources} ${_native_extra_objects}
                     ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/daemond.h
+                    ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/units.h
                     ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include/daemon_protocol.h
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../coreutils/src/common.h
-                    ${_fix_dir}/crt0.o astia_userspace_libc_shared
-                    ${_libc_shared_so}
+                    ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src/common.h
+                    astia_userspace_crt0 astia_userspace_libc_shared
+                    ${_libc_shared_target}
                     COMMENT "Building native ${name} image")
+            add_custom_target(astia_build_${name}
+                    DEPENDS ${_fix_dir}/${name})
         endfunction()
         astia_add_native_program(native_init
                 ${ASTIA_KERNEL_SOURCE_DIR}/../init/init.c "")
         astia_add_native_program(native_daemond
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/daemond.c ""
+                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/units.c
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/stop.c)
         astia_add_native_program(native_daemondctl
-                ${ASTIA_KERNEL_SOURCE_DIR}/../coreutils/src/daemonctl.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../coreutils/src)
+                ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src/daemonctl.c
+                ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src)
         astia_add_native_program(native_ps
-                ${ASTIA_KERNEL_SOURCE_DIR}/../coreutils/src/ps.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../coreutils/src)
+                ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src/ps.c
+                ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src)
         astia_add_native_program(native_true
-                ${ASTIA_KERNEL_SOURCE_DIR}/../coreutils/src/true.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../coreutils/src)
+                ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src/true.c
+                ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src)
         astia_add_native_program(native_stop_client
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/stop_client.c "")
         add_custom_target(astia_native_programs
-                DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
-                ${_fix_dir}/native_daemondctl ${_fix_dir}/native_ps ${_fix_dir}/native_true
-                ${_fix_dir}/native_stop_client)
+                DEPENDS astia_build_native_init astia_build_native_daemond
+                astia_build_native_daemondctl astia_build_native_ps
+                astia_build_native_true astia_build_native_stop_client)
         add_custom_command(
                 OUTPUT ${_fix_dir}/native_boot_initrd.cpio
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/native_stage/sbin
@@ -2446,21 +2804,23 @@ if (ARCH STREQUAL "x86_64")
                 COMMAND ${CMAKE_COMMAND} -E copy ${_fix_dir}/native_daemond ${_fix_dir}/native_stage/sbin/daemond
                 COMMAND ${CMAKE_COMMAND} -E copy ${_fix_dir}/native_daemondctl ${_fix_dir}/native_stage/bin/daemonctl
                 COMMAND ${CMAKE_COMMAND} -E copy ${_fix_dir}/native_ps ${_fix_dir}/native_stage/bin/ps
-                COMMAND ${CMAKE_COMMAND} -E copy ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/rc ${_fix_dir}/native_stage/etc/rc
+                COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/native_stage/etc/daemond
                 COMMAND ${CMAKE_COMMAND} -E copy ${_init_libc_image} ${_fix_dir}/native_stage/bin/init_libc
                 COMMAND ${CMAKE_COMMAND} -E env ASTIA_CPIO=${ASTIA_CPIO}
                 sh ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 ${_fix_dir}/native_stage ${_fix_dir}/native_boot_initrd.cpio
-                sbin/init sbin/daemond bin/daemonctl bin/ps bin/init_libc etc/rc
+                sbin/init sbin/daemond bin/daemonctl bin/ps bin/init_libc etc/daemond
                 lib/libc.so lib/ld.astia.so
-                DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
-                ${_fix_dir}/native_daemondctl ${_fix_dir}/native_ps
-                ${_init_libc_image} ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/rc
-                ${_fix_dir}/boot_initrd.cpio ${_libc_shared_so}
+                DEPENDS astia_build_native_init astia_build_native_daemond
+                astia_build_native_daemondctl astia_build_native_ps
+                ${_init_libc_dep}
+                astia_boot_initrd ${_libc_shared_target}
                 astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native init/daemond initrd")
-        # The stock rc has no service records.  daemond must stay resident
+        add_custom_target(astia_native_boot_initrd
+                DEPENDS ${_fix_dir}/native_boot_initrd.cpio)
+        # An empty unit directory has no services.  daemond must stay resident
         # instead of exiting and taking PID 1 down, so the kernel never
         # finishes its lifecycle; the bounded timeout is the expected
         # outcome and the patterns pin the reason.
@@ -2492,17 +2852,18 @@ if (ARCH STREQUAL "x86_64")
                 COMMAND ${CMAKE_COMMAND} -E copy ${_fix_dir}/native_daemond ${_fix_dir}/native_service_stage/sbin/daemond
                 COMMAND ${CMAKE_COMMAND} -E copy ${_fix_dir}/native_true ${_fix_dir}/native_service_stage/bin/true
                 COMMAND ${CMAKE_COMMAND} -E copy ${_init_libc_image} ${_fix_dir}/native_service_stage/bin/init_libc
-                COMMAND ${CMAKE_COMMAND} -E copy ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/service.rc ${_fix_dir}/native_service_stage/etc/rc
+                COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/native_service_stage/etc/daemond
+                COMMAND ${CMAKE_COMMAND} -E copy ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/service/true.yaml ${_fix_dir}/native_service_stage/etc/daemond/true.yaml
                 COMMAND ${CMAKE_COMMAND} -E env ASTIA_CPIO=${ASTIA_CPIO}
                 sh ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 ${_fix_dir}/native_service_stage ${_fix_dir}/native_service_boot_initrd.cpio
-                sbin/init sbin/daemond bin/true bin/init_libc etc/rc
+                sbin/init sbin/daemond bin/true bin/init_libc etc/daemond
                 lib/libc.so lib/ld.astia.so
-                DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
-                ${_fix_dir}/native_true ${_init_libc_image}
-                ${_fix_dir}/boot_initrd.cpio ${_libc_shared_so}
+                DEPENDS astia_build_native_init astia_build_native_daemond
+                astia_build_native_true ${_init_libc_dep}
+                astia_boot_initrd ${_libc_shared_target}
                 astia_userspace_libc_shared
-                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/service.rc
+                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/service/true.yaml
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native service supervision initrd")
         add_test(NAME astia_native_daemond_service
@@ -2511,7 +2872,7 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/native_service_boot_initrd.cpio
                 "init: daemond started"
                 "daemond: reaped service pid="
-                "daemond: restarting service: /bin/true attempt=1"
+                "daemond: restarting service: true attempt=1"
                 "daemond: clean shutdown"
                 "init: clean shutdown")
         set_tests_properties(astia_native_daemond_service PROPERTIES TIMEOUT 300)
@@ -2537,16 +2898,18 @@ if (ARCH STREQUAL "x86_64")
                 COMMAND ${CMAKE_COMMAND} -E copy ${_fix_dir}/native_daemondctl ${_fix_dir}/native_escalation_stage/bin/daemonctl
                 COMMAND ${CMAKE_COMMAND} -E copy ${_fix_dir}/native_stop_client ${_fix_dir}/native_escalation_stage/bin/stop-client
                 COMMAND ${CMAKE_COMMAND} -E copy ${_init_libc_image} ${_fix_dir}/native_escalation_stage/bin/init_libc
-                COMMAND ${CMAKE_COMMAND} -E copy ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/escalation.rc ${_fix_dir}/native_escalation_stage/etc/rc
+                COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/native_escalation_stage/etc/daemond
+                COMMAND ${CMAKE_COMMAND} -E copy ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/escalation/stop-client.yaml ${_fix_dir}/native_escalation_stage/etc/daemond/stop-client.yaml
                 COMMAND ${CMAKE_COMMAND} -E env ASTIA_CPIO=${ASTIA_CPIO}
                 sh ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 ${_fix_dir}/native_escalation_stage ${_fix_dir}/native_escalation_boot_initrd.cpio
-                sbin/init sbin/daemond bin/daemonctl bin/stop-client bin/init_libc etc/rc
+                sbin/init sbin/daemond bin/daemonctl bin/stop-client bin/init_libc etc/daemond
                 lib/libc.so lib/ld.astia.so
-                DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
-                ${_fix_dir}/native_daemondctl ${_fix_dir}/native_stop_client
-                ${_init_libc_image} ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/escalation.rc
-                ${_fix_dir}/boot_initrd.cpio ${_libc_shared_so}
+                DEPENDS astia_build_native_init astia_build_native_daemond
+                astia_build_native_daemondctl astia_build_native_stop_client
+                ${_init_libc_dep}
+                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/escalation/stop-client.yaml
+                astia_boot_initrd ${_libc_shared_target}
                 astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native daemond SIGKILL escalation initrd")
@@ -2578,16 +2941,18 @@ if (ARCH STREQUAL "x86_64")
                 COMMAND ${CMAKE_COMMAND} -E copy ${_fix_dir}/native_daemondctl ${_fix_dir}/native_failure_stage/bin/daemonctl
                 COMMAND ${CMAKE_COMMAND} -E copy ${_fix_dir}/native_ps ${_fix_dir}/native_failure_stage/bin/ps
                 COMMAND ${CMAKE_COMMAND} -E copy ${_init_libc_image} ${_fix_dir}/native_failure_stage/bin/init_libc
-                COMMAND ${CMAKE_COMMAND} -E copy ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/failure.rc ${_fix_dir}/native_failure_stage/etc/rc
+                COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/native_failure_stage/etc/daemond
+                COMMAND ${CMAKE_COMMAND} -E copy ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/failure/malformed.yaml ${_fix_dir}/native_failure_stage/etc/daemond/malformed.yaml
                 COMMAND ${CMAKE_COMMAND} -E env ASTIA_CPIO=${ASTIA_CPIO}
                 sh ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 ${_fix_dir}/native_failure_stage ${_fix_dir}/native_failure_boot_initrd.cpio
-                sbin/init sbin/daemond bin/daemonctl bin/ps bin/init_libc etc/rc
+                sbin/init sbin/daemond bin/daemonctl bin/ps bin/init_libc etc/daemond
                 lib/libc.so lib/ld.astia.so
-                DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
-                ${_fix_dir}/native_daemondctl ${_fix_dir}/native_ps
-                ${_init_libc_image} ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/failure.rc
-                ${_fix_dir}/boot_initrd.cpio ${_libc_shared_so}
+                DEPENDS astia_build_native_init astia_build_native_daemond
+                astia_build_native_daemondctl astia_build_native_ps
+                ${_init_libc_dep}
+                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/failure/malformed.yaml
+                astia_boot_initrd ${_libc_shared_target}
                 astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing failing native daemond initrd")
@@ -2599,7 +2964,7 @@ if (ARCH STREQUAL "x86_64")
                 sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/native_failure_boot_initrd.cpio
-                "daemond: malformed service record"
+                "daemond: unit malformed:"
                 "init: daemond exited status="
                 "init: daemond failed")
         set_tests_properties(astia_native_daemond_failure PROPERTIES TIMEOUT 300)
@@ -2624,19 +2989,25 @@ if (ARCH STREQUAL "x86_64")
                 COMMAND ${CMAKE_COMMAND} -E copy ${_fix_dir}/native_daemondctl ${_fix_dir}/native_visibility_stage/bin/daemonctl
                 COMMAND ${CMAKE_COMMAND} -E copy ${_fix_dir}/native_ps ${_fix_dir}/native_visibility_stage/bin/ps
                 COMMAND ${CMAKE_COMMAND} -E copy ${_init_libc_image} ${_fix_dir}/native_visibility_stage/bin/init_libc
-                COMMAND ${CMAKE_COMMAND} -E copy ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/visibility.rc ${_fix_dir}/native_visibility_stage/etc/rc
+                COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/native_visibility_stage/etc/daemond
+                COMMAND ${CMAKE_COMMAND} -E copy ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/visibility/ps.yaml ${_fix_dir}/native_visibility_stage/etc/daemond/ps.yaml
+                COMMAND ${CMAKE_COMMAND} -E copy ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/visibility/daemonctl.yaml ${_fix_dir}/native_visibility_stage/etc/daemond/daemonctl.yaml
                 COMMAND ${CMAKE_COMMAND} -E env ASTIA_CPIO=${ASTIA_CPIO}
                 sh ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 ${_fix_dir}/native_visibility_stage ${_fix_dir}/native_visibility_boot_initrd.cpio
-                sbin/init sbin/daemond bin/daemonctl bin/ps bin/init_libc etc/rc
+                sbin/init sbin/daemond bin/daemonctl bin/ps bin/init_libc etc/daemond
                 lib/libc.so lib/ld.astia.so
-                DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
-                ${_fix_dir}/native_daemondctl ${_fix_dir}/native_ps
-                ${_init_libc_image} ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/visibility.rc
-                ${_fix_dir}/boot_initrd.cpio ${_libc_shared_so}
+                DEPENDS astia_build_native_init astia_build_native_daemond
+                astia_build_native_daemondctl astia_build_native_ps
+                ${_init_libc_dep}
+                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/visibility/ps.yaml
+                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/visibility/daemonctl.yaml
+                astia_boot_initrd ${_libc_shared_target}
                 astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native daemond visibility initrd")
+        add_custom_target(astia_native_visibility_boot_initrd
+                DEPENDS ${_fix_dir}/native_visibility_boot_initrd.cpio)
         add_test(NAME astia_native_daemond_visibility
                 COMMAND env
                 "ASTIA_EXPECT_ONCE_PATTERN=daemond: started"
@@ -2646,13 +3017,13 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/native_visibility_boot_initrd.cpio
                 "PID    PPID   PGID   UID    GID    STAT CTTY       COMMAND"
                 "services=2"
-                "service=/bin/daemonctl state=running"
+                "service=daemonctl state=running"
                 "daemond: reaped service pid="
                 "daemond: clean shutdown"
                 "init: clean shutdown")
         set_tests_properties(astia_native_daemond_visibility PROPERTIES TIMEOUT 300)
 
-        # A missing rc must be reported with its errno and must not terminate
+        # A missing unit directory must be reported and must not terminate
         # the supervisor: PID 1 still has a live child.
         add_custom_command(
                 OUTPUT ${_fix_dir}/native_missing_rc_boot_initrd.cpio
@@ -2671,11 +3042,13 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/native_missing_rc_stage ${_fix_dir}/native_missing_rc_boot_initrd.cpio
                 sbin/init sbin/daemond bin/daemonctl
                 lib/libc.so lib/ld.astia.so
-                DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
-                ${_fix_dir}/native_daemondctl ${_fix_dir}/boot_initrd.cpio
-                ${_libc_shared_so} astia_userspace_libc_shared
+                DEPENDS astia_build_native_init astia_build_native_daemond
+                astia_build_native_daemondctl astia_boot_initrd
+                ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native daemond missing-rc initrd")
+        add_custom_target(astia_native_missing_rc_boot_initrd
+                DEPENDS ${_fix_dir}/native_missing_rc_boot_initrd.cpio)
         add_test(NAME astia_native_daemond_missing_rc
                 COMMAND env
                 ASTIA_EXPECT_TIMEOUT=1
@@ -2685,7 +3058,7 @@ if (ARCH STREQUAL "x86_64")
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/native_missing_rc_boot_initrd.cpio
                 "init: daemond started"
-                "daemond: open /etc/rc failed: errno=2; starting with no services"
+                "daemond: no unit directory /etc/daemond; starting with no services"
                 "daemond: no services configured; idling")
         set_tests_properties(astia_native_daemond_missing_rc PROPERTIES TIMEOUT 60)
 
@@ -2704,10 +3077,12 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/native_launch_failure_stage ${_fix_dir}/native_launch_failure_boot_initrd.cpio
                 sbin/init
                 lib/libc.so lib/ld.astia.so
-                DEPENDS ${_fix_dir}/native_init ${_fix_dir}/boot_initrd.cpio
-                ${_libc_shared_so} astia_userspace_libc_shared
+                DEPENDS astia_build_native_init astia_boot_initrd
+                ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native init launch-failure initrd")
+        add_custom_target(astia_native_launch_failure_boot_initrd
+                DEPENDS ${_fix_dir}/native_launch_failure_boot_initrd.cpio)
         add_test(NAME astia_native_daemond_launch_failure
                 COMMAND env
                 ASTIA_EXPECT_QEMU_STATUS=3
@@ -2720,12 +3095,40 @@ if (ARCH STREQUAL "x86_64")
         set_tests_properties(astia_native_daemond_launch_failure PROPERTIES TIMEOUT 300)
 
         add_custom_target(astia_native_initrd_fixtures ALL
-                DEPENDS ${_fix_dir}/native_boot_initrd.cpio
-                ${_fix_dir}/native_service_boot_initrd.cpio
-                ${_fix_dir}/native_failure_boot_initrd.cpio
-                ${_fix_dir}/native_visibility_boot_initrd.cpio
-                ${_fix_dir}/native_missing_rc_boot_initrd.cpio
-                ${_fix_dir}/native_launch_failure_boot_initrd.cpio)
+                DEPENDS astia_native_boot_initrd
+                astia_native_service_boot_initrd
+                astia_native_failure_boot_initrd
+                astia_native_visibility_boot_initrd
+                astia_native_missing_rc_boot_initrd
+                astia_native_launch_failure_boot_initrd)
+
+        function(astia_add_power_syscall_fixture name operation)
+            add_custom_command(
+                    OUTPUT ${_fix_dir}/${name}_initrd.cpio
+                    COMMAND ${CMAKE_COMMAND} -E make_directory
+                    ${_fix_dir}/${name}_stage/sbin
+                    COMMAND ${CMAKE_C_COMPILER} -c -ffreestanding -fno-pic -fno-pie
+                    -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables
+                    -mno-red-zone -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                    -DASTIA_POWER_FIXTURE_OPERATION=${operation}
+                    -o ${_fix_dir}/${name}.o
+                    ${CMAKE_CURRENT_SOURCE_DIR}/power_syscall_qemu_fixture.c
+                    COMMAND ${CMAKE_C_COMPILER} -nostdlib -static -Wl,-no-pie
+                    -Wl,-e,_start -Wl,-Ttext-segment=0x40000000
+                    -o ${_fix_dir}/${name}_stage/sbin/init ${_fix_dir}/${name}.o
+                    COMMAND ${CMAKE_COMMAND} -E env ASTIA_CPIO=${ASTIA_CPIO}
+                    sh ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
+                    ${_fix_dir}/${name}_stage ${_fix_dir}/${name}_initrd.cpio sbin/init
+                    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/power_syscall_qemu_fixture.c
+                    ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
+                    COMMENT "Building ${name} userspace power fixture")
+        endfunction()
+        astia_add_power_syscall_fixture(power_reboot ASTIA_POWER_REBOOT)
+        astia_add_power_syscall_fixture(power_shutdown ASTIA_POWER_SHUTDOWN)
+
+        add_custom_target(astia_power_syscall_fixtures ALL
+                DEPENDS ${_fix_dir}/power_reboot_initrd.cpio
+                ${_fix_dir}/power_shutdown_initrd.cpio)
 
         if (GRUB_FILE AND GRUB_MKRESCUE AND XORRISO)
             add_custom_target(astia_grub_iso ALL
@@ -2796,6 +3199,53 @@ if (ARCH STREQUAL "x86_64")
                     $<TARGET_FILE:astiakrn_acpi_reject>)
             set_tests_properties(acpi_q35_malformed_aml PROPERTIES
                     TIMEOUT 40
+                    LABELS "acpi;qemu;deterministic"
+                    RESOURCE_LOCK astia-qemu
+                    RUN_SERIAL TRUE)
+
+            function(astia_add_power_syscall_iso target fixture iso_name)
+                add_custom_target(${target}
+                        COMMAND ${CMAKE_COMMAND} -E make_directory
+                                ${CMAKE_BINARY_DIR}/${fixture}-iso/boot/grub
+                        COMMAND ${CMAKE_COMMAND} -E copy
+                                $<TARGET_FILE:astiakrn_test>
+                                ${CMAKE_BINARY_DIR}/${fixture}-iso/boot/astiakrn
+                        COMMAND ${CMAKE_COMMAND} -E copy
+                                ${_fix_dir}/${fixture}_initrd.cpio
+                                ${CMAKE_BINARY_DIR}/${fixture}-iso/boot/initrd.cpio
+                        COMMAND ${CMAKE_COMMAND} -E copy
+                                ${CMAKE_CURRENT_SOURCE_DIR}/integration/power-grub.cfg
+                                ${CMAKE_BINARY_DIR}/${fixture}-iso/boot/grub/grub.cfg
+                        COMMAND ${GRUB_FILE} --is-x86-multiboot2
+                                $<TARGET_FILE:astiakrn_test>
+                        COMMAND ${GRUB_MKRESCUE} -o ${CMAKE_BINARY_DIR}/${iso_name}
+                                ${CMAKE_BINARY_DIR}/${fixture}-iso
+                        BYPRODUCTS ${CMAKE_BINARY_DIR}/${iso_name}
+                        DEPENDS astiakrn_test ${_fix_dir}/${fixture}_initrd.cpio
+                                ${CMAKE_CURRENT_SOURCE_DIR}/integration/power-grub.cfg
+                        COMMENT "Building ${fixture} power-syscall GRUB ISO")
+            endfunction()
+            astia_add_power_syscall_iso(astia_power_reboot_iso power_reboot
+                    astia-power-reboot.iso)
+            astia_add_power_syscall_iso(astia_power_shutdown_iso power_shutdown
+                    astia-power-shutdown.iso)
+
+            add_test(NAME acpi_q35_power_reboot
+                    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_acpi_q35.sh
+                    syscall-reboot ${ASTIA_QEMU}
+                    ${CMAKE_BINARY_DIR}/astia-power-reboot.iso)
+            set_tests_properties(acpi_q35_power_reboot PROPERTIES
+                    TIMEOUT 300
+                    LABELS "acpi;qemu;deterministic"
+                    RESOURCE_LOCK astia-qemu
+                    RUN_SERIAL TRUE)
+
+            add_test(NAME acpi_q35_power_shutdown
+                    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_acpi_q35.sh
+                    syscall-shutdown ${ASTIA_QEMU}
+                    ${CMAKE_BINARY_DIR}/astia-power-shutdown.iso)
+            set_tests_properties(acpi_q35_power_shutdown PROPERTIES
+                    TIMEOUT 300
                     LABELS "acpi;qemu;deterministic"
                     RESOURCE_LOCK astia-qemu
                     RUN_SERIAL TRUE)

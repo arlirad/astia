@@ -34,6 +34,95 @@ namespace {
     astia::vaddr_t kvirt(astia::vaddr_t offset) {
         return astia::arch::kernel_base + offset;
     }
+
+    // Full-recursion address: every level takes the recursive slot, so it
+    // aliases the root table page of whichever map the CPU is walking.
+    astia::vaddr_t recursive_self(astia::usz offset = 0) {
+        const astia::u64 slot = (astia::arch::recursive_base >> 39) & 0x1ff;
+
+        return astia::arch::recursive_base + (slot << 30) + (slot << 21) + (slot << 12) +
+               offset;
+    }
+
+    // Clears the simulated per-CPU root registers around a test: a leftover
+    // root could coincide with a frame a later map reuses and wrongly license
+    // the recursive window.
+    struct cpu_model_guard {
+        cpu_model_guard() {
+            astia::arch::host_page_map_reset();
+        }
+
+        ~cpu_model_guard() {
+            astia::arch::host_page_map_reset();
+        }
+
+        cpu_model_guard(const cpu_model_guard&)            = delete;
+        cpu_model_guard& operator=(const cpu_model_guard&) = delete;
+    };
+
+    // Walk a root table the way the CPU does, without consulting any parent
+    // fallback: the physical pointers are arena addresses in host tests.
+    astia::paddr_t hardware_translate(astia::paddr_t root, astia::vaddr_t virt) {
+        constexpr astia::u64 present      = 1ull << 0;
+        constexpr astia::u64 huge         = 1ull << 7;
+        constexpr astia::u64 address_mask = 0x000FFFFFFFFFF000ull;
+
+        auto table = reinterpret_cast<const astia::u64*>(root);
+
+        ASTIA_CHECK(table != nullptr);
+
+        if (table == nullptr)
+            return page_map::invalid;
+
+        astia::u64 entry = table[(virt >> 39) & 0x1ff];
+
+        if ((entry & present) == 0)
+            return page_map::invalid;
+
+        table = reinterpret_cast<const astia::u64*>(entry & address_mask);
+
+        ASTIA_CHECK(table != nullptr);
+
+        if (table == nullptr)
+            return page_map::invalid;
+
+        entry = table[(virt >> 30) & 0x1ff];
+
+        if ((entry & present) == 0)
+            return page_map::invalid;
+
+        if ((entry & huge) != 0)
+            return (entry & (~0ull << 30)) | (virt & 0x3fffffff);
+
+        table = reinterpret_cast<const astia::u64*>(entry & address_mask);
+
+        ASTIA_CHECK(table != nullptr);
+
+        if (table == nullptr)
+            return page_map::invalid;
+
+        entry = table[(virt >> 21) & 0x1ff];
+
+        if ((entry & present) == 0)
+            return page_map::invalid;
+
+        if ((entry & huge) != 0)
+            return (entry & (~0ull << 21)) | (virt & 0x1fffff);
+
+        table = reinterpret_cast<const astia::u64*>(entry & address_mask);
+
+        ASTIA_CHECK(table != nullptr);
+
+        if (table == nullptr)
+            return page_map::invalid;
+
+        entry = table[(virt >> 12) & 0x1ff];
+
+        if ((entry & present) == 0)
+            return page_map::invalid;
+
+        return (entry & address_mask) | (virt & 0xfff);
+    }
 } // namespace
 
 ASTIA_TEST(page_map_create_allocates_empty_root) {
@@ -95,6 +184,66 @@ ASTIA_TEST(page_map_unmap_removes_4k) {
     ASTIA_CHECK(!pm.unmap(0x999000));
 }
 
+ASTIA_TEST(page_map_unmap_releases_empty_tables) {
+    auto                 pm       = make_map();
+    const astia::u64     virt     = 0x0000400000000000ull;
+    const astia::paddr_t phys     = astia_test::arena_base + 0x200000;
+    const astia::usz     baseline = astia::mm::kernel_frames().available_frames();
+
+    ASTIA_CHECK(pm.map_4k(virt, phys, rw));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline - 3);
+
+    ASTIA_CHECK(pm.map_4k(virt + 0x1000, phys + 0x1000, rw));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline - 3);
+
+    ASTIA_CHECK(pm.unmap(virt));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline - 3);
+    ASTIA_CHECK(pm.unmap(virt + 0x1000));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline);
+
+    // A second round proves the frames returned to the allocator can be
+    // handed out again, not merely dropped from the map.
+    ASTIA_CHECK(pm.map_4k(virt, phys, rw));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline - 3);
+    ASTIA_CHECK(pm.unmap(virt));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline);
+    ASTIA_CHECK(pm.translate(virt) == page_map::invalid);
+}
+
+ASTIA_TEST(page_map_unmap_keeps_shared_kernel_tables) {
+    auto                 parent = make_map();
+    const astia::u64     first  = kvirt(0x000000);
+    const astia::u64     second = kvirt(0x200000);
+    const astia::paddr_t phys1  = astia_test::arena_base + 0x200000;
+    const astia::paddr_t phys2  = astia_test::arena_base + 0x400000;
+    const astia::usz     base   = astia::mm::kernel_frames().available_frames();
+
+    ASTIA_CHECK(parent.map_4k(first, phys1, rw));
+    ASTIA_CHECK(parent.map_4k(second, phys2, rw));
+
+    {
+        auto child = page_map::create(&parent);
+
+        ASTIA_CHECK(child.valid());
+        ASTIA_CHECK(child.translate(first) == phys1);
+        ASTIA_CHECK(child.translate(second) == phys2);
+
+        const astia::usz child_base = astia::mm::kernel_frames().available_frames();
+
+        // The 4 KiB table becomes empty, but the page directory and PDPT are
+        // still the child's kernel half: only the table frame may go.
+        ASTIA_CHECK(parent.unmap(first));
+        ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == child_base + 1);
+        ASTIA_CHECK(child.translate(first) == page_map::invalid);
+        ASTIA_CHECK(child.translate(second) == phys2);
+        ASTIA_CHECK(hardware_translate(child.root(), second) == phys2);
+    }
+
+    // The child is gone, so the last unmap may now release every level.
+    ASTIA_CHECK(parent.unmap(second));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == base);
+}
+
 ASTIA_TEST(page_map_protect_4k_changes_flags) {
     auto             pm      = make_map();
     const astia::u64 virt    = 0x510000;
@@ -146,6 +295,53 @@ ASTIA_TEST(page_map_rejects_misaligned_and_non_canonical) {
 
     ASTIA_CHECK(!pm.map_4k(non_canonical, astia_test::arena_base + 0xa00000, rw));
     ASTIA_CHECK(pm.translate(non_canonical) == page_map::invalid);
+}
+
+ASTIA_TEST(page_map_rejects_physical_above_address_width) {
+    auto             pm   = make_map();
+    const astia::u64 virt = 0x630000;
+    const astia::u64 phys = astia_test::arena_base + 0x230000;
+
+    // A mapping made before the rejections must keep resolving as it was.
+    ASTIA_CHECK(pm.map_4k(virt, phys, rw));
+
+    const astia::u64 above_width = 1ull << 52;
+
+    // 1 << 52 is both 4 KiB and 2 MiB aligned, so only the width check can
+    // reject it; masking would have aliased it onto physical 0.
+    ASTIA_CHECK(!pm.map_4k(virt + 0x1000, above_width, rw));
+    ASTIA_CHECK(!pm.map_4k(virt + 0x1000, above_width + 0x1000, rw));
+    ASTIA_CHECK(!pm.map_4k(virt + 0x1000, 1ull << 63, rw));
+    ASTIA_CHECK(!pm.map_4k(virt + 0x1000, ~0ull & ~0xfffull, rw));
+    ASTIA_CHECK(!pm.map_2m(0x200000, above_width, rw));
+    ASTIA_CHECK(!pm.map_2m(0x200000, above_width + 0x200000, rw));
+    ASTIA_CHECK(!pm.map_2m(0x200000, ~0ull & ~0x1fffffull, rw));
+
+    // The rejected addresses installed nothing at all.
+    ASTIA_CHECK(pm.translate(virt + 0x1000) == page_map::invalid);
+    ASTIA_CHECK(pm.translate(0x200000) == page_map::invalid);
+
+    // ...and the earlier mapping is untouched.
+    ASTIA_CHECK(pm.translate(virt) == phys);
+    ASTIA_CHECK(pm.writable(virt));
+}
+
+ASTIA_TEST(page_map_accepts_max_encodable_physical_address) {
+    auto pm = make_map();
+
+    // Highest 4 KiB frame whose base fits the entry field's 52 bits.
+    const astia::u64 max_base    = (1ull << 52) - 0x1000;
+    const astia::u64 max_aligned = ((1ull << 51) - 1) & ~0xfffull;
+    // Highest 2 MiB frame: its last byte is the last encodable address.
+    const astia::u64 max_2m = (1ull << 52) - 0x200000;
+
+    ASTIA_CHECK(pm.map_4k(0x640000, max_aligned, rw));
+    ASTIA_CHECK(pm.translate(0x640000) == max_aligned);
+    ASTIA_CHECK(pm.map_4k(0x641000, max_base, rw));
+    ASTIA_CHECK(pm.translate(0x641fff) == max_base + 0xfff);
+    ASTIA_CHECK(pm.map_2m(0x400000, max_2m, rw));
+    ASTIA_CHECK(pm.translate(0x400000) == max_2m);
+    ASTIA_CHECK(pm.translate(0x5fffff) == max_2m + 0x1fffff);
 }
 
 ASTIA_TEST(page_map_device_flag_is_noop_on_x86_64) {
@@ -228,6 +424,46 @@ ASTIA_TEST(page_map_parent_fallback_for_late_kernel_maps) {
     ASTIA_CHECK(child.translate(virt) == parent.translate(virt));
 }
 
+ASTIA_TEST(page_map_late_kernel_slot_reaches_existing_children) {
+    // The generic MMIO window lives in PML4 slot 384, which is still empty
+    // when early processes are created.
+    constexpr astia::u64 late_slot = 0xFFFFC00000000000ull;
+
+    auto parent = make_map();
+    auto child  = page_map::create(&parent);
+
+    ASTIA_CHECK(parent.valid());
+
+    if (!parent.valid())
+        return;
+
+    ASTIA_CHECK(child.valid());
+
+    if (!child.valid())
+        return;
+
+    const astia::u64 virt = late_slot + 0x200000;
+    const astia::u64 phys = astia_test::arena_base + 0x400000;
+    const astia::usz slot = (virt >> 39) & 0x1ff;
+
+    ASTIA_CHECK(
+        ((reinterpret_cast<const astia::u64*>(child.root())[slot]) & (1ull << 0)) == 0);
+
+    // Populate a kernel slot that did not exist when the child was created.
+    ASTIA_CHECK(parent.map_4k(virt, phys, rw));
+
+    const astia::u64 parent_entry =
+        reinterpret_cast<const astia::u64*>(parent.root())[slot];
+    const astia::u64 child_entry =
+        reinterpret_cast<const astia::u64*>(child.root())[slot];
+
+    // The child's own root now points at the parent's PDPT, so the hardware
+    // walk — not just translate()'s parent fallback — resolves the mapping.
+    ASTIA_CHECK((parent_entry & (1ull << 0)) != 0);
+    ASTIA_CHECK(child_entry == parent_entry);
+    ASTIA_CHECK(hardware_translate(child.root(), virt) == phys);
+}
+
 ASTIA_TEST(page_map_child_maps_only_its_own_half) {
     auto             parent = make_map();
     auto             child  = page_map::create(&parent);
@@ -255,10 +491,8 @@ ASTIA_TEST(page_map_recursive_slot_points_at_own_root) {
     // reading the root page itself: PML4[slot] -> root -> ... -> root, so
     // the full-recursion address aliases the root table page. Each map's
     // alias must resolve to *its own* root, not the parent's.
-    const astia::u64 slot = (astia::arch::recursive_base >> 39) & 0x1ff;
     const astia::u64 off  = 0x123;
-    const astia::u64 self =
-        astia::arch::recursive_base + (slot << 30) + (slot << 21) + (slot << 12) + off;
+    const astia::u64 self = recursive_self(off);
 
     ASTIA_CHECK(parent.translate(self) == parent.root() + off);
     ASTIA_CHECK(child.translate(self) == child.root() + off);
@@ -266,19 +500,89 @@ ASTIA_TEST(page_map_recursive_slot_points_at_own_root) {
 }
 
 ASTIA_TEST(page_map_recursive_window_is_reserved) {
-    auto             pm   = make_map();
-    const astia::u64 slot = (astia::arch::recursive_base >> 39) & 0x1ff;
-    const astia::u64 full =
-        astia::arch::recursive_base + (slot << 30) + (slot << 21) + (slot << 12);
+    auto pm = make_map();
 
     // Nothing may be mapped on top of the self-referencing slot...
     ASTIA_CHECK(!pm.map_4k(astia::arch::recursive_base + 0x1000,
                            astia_test::arena_base + 0x200000, rw));
     ASTIA_CHECK(!pm.map_2m(astia::arch::recursive_base + 0x200000,
                            astia_test::arena_base + 0x400000, rw));
-    ASTIA_CHECK(!pm.unmap(full));
+    ASTIA_CHECK(!pm.unmap(recursive_self()));
 
     // ...but the window still translates through the self-entry: the
     // full-recursion address resolves to the root page at offset 0.
-    ASTIA_CHECK(pm.translate(full) == pm.root());
+    ASTIA_CHECK(pm.translate(recursive_self()) == pm.root());
+}
+
+ASTIA_TEST(page_map_recursive_window_is_per_cpu) {
+    cpu_model_guard model;
+    auto            a = make_map();
+    auto            b = make_map();
+
+    ASTIA_CHECK(a.root() != b.root());
+    ASTIA_CHECK(a.map_4k(0x400000, astia_test::arena_base + 0x200000, rw));
+    ASTIA_CHECK(b.map_4k(0x400000, astia_test::arena_base + 0x300000, rw));
+
+    // CPU 0 runs A while CPU 1 runs B, so the process-global "last activated"
+    // map can no longer stand in for the per-CPU root register.
+    astia::arch::host_page_map_run_on_cpu(0);
+    a.activate();
+    astia::arch::host_page_map_run_on_cpu(1);
+    b.activate();
+
+    astia::arch::host_page_map_run_on_cpu(0);
+    ASTIA_CHECK(astia::arch::host_page_map_installed_root() == a.root());
+
+    // Each CPU resolves the recursive window through its own root.
+    ASTIA_CHECK(a.translate(recursive_self(0x40)) == a.root() + 0x40);
+    // A map this CPU is not running is read through the direct map, never
+    // through CPU 0's window.
+    ASTIA_CHECK(b.translate(recursive_self(0x40)) == b.root() + 0x40);
+}
+
+ASTIA_TEST(page_map_switch_rebinds_recursive_window) {
+    cpu_model_guard model;
+    auto            a = make_map();
+    auto            b = make_map();
+
+    const astia::u64 a_phys = astia_test::arena_base + 0x500000;
+    const astia::u64 b_phys = astia_test::arena_base + 0x600000;
+
+    astia::arch::host_page_map_run_on_cpu(0);
+    a.activate();
+
+    ASTIA_CHECK(a.map_4k(0x500000, a_phys, rw));
+    ASTIA_CHECK(a.translate(0x500000) == a_phys);
+
+    // An address-space switch on this CPU rebinds the window: the new root's
+    // recursive slot is what the alias resolves through from now on.
+    b.activate();
+    ASTIA_CHECK(astia::arch::host_page_map_installed_root() == b.root());
+
+    ASTIA_CHECK(b.map_4k(0x500000, b_phys, rw));
+    ASTIA_CHECK(b.translate(0x500000) == b_phys);
+    ASTIA_CHECK(a.translate(0x500000) == a_phys);
+    ASTIA_CHECK(b.translate(recursive_self(0x80)) == b.root() + 0x80);
+    ASTIA_CHECK(a.translate(recursive_self(0x80)) == a.root() + 0x80);
+}
+
+ASTIA_TEST(page_map_foreign_map_write_uses_its_own_tables) {
+    cpu_model_guard model;
+    auto            a = make_map();
+    auto            b = make_map();
+
+    const astia::u64 phys = astia_test::arena_base + 0x700000;
+
+    astia::arch::host_page_map_run_on_cpu(0);
+    a.activate();
+    astia::arch::host_page_map_run_on_cpu(1);
+    b.activate();
+    astia::arch::host_page_map_run_on_cpu(0);
+
+    // CPU 0 runs A but some kernel path maps into B (fork/exec staging for
+    // an address space that is not current here). The write must land in B's
+    // tables, not be routed through CPU 0's A window.
+    ASTIA_CHECK(b.map_4k(0x600000, phys, rw));
+    ASTIA_CHECK(b.translate(0x600000) == phys);
+    ASTIA_CHECK(a.translate(0x600000) == page_map::invalid);
 }

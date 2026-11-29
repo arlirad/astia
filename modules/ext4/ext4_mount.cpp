@@ -1651,7 +1651,9 @@ namespace astia::ext4 {
         return finish(do_touch_node(node, times));
     }
 
-    mm::shptr<fs::open_file> mount::open(const char* path, u32 flags) {
+    mm::shptr<fs::open_file> mount::open(const char* path, u32 flags, long* error) {
+        (void) error;
+
         if (path == nullptr || path[0] != '/')
             return {};
 

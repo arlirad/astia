@@ -6,7 +6,12 @@
 #include <astia/fs/filesystem.hpp>
 
 namespace astia::fs::filesystems {
-    inline constexpr u32 tmpfs_max_entries = 32;
+    /// Entry table a tmpfs mount starts with, matching the production node
+    /// budget.  A mount may ask for more through its "nodes=<count>" source.
+    inline constexpr u32 tmpfs_default_entries = max_nodes;
+    /// Largest entry table a mount may ask for.  The table is only heap
+    /// allocated above the default budget.
+    inline constexpr u32 tmpfs_max_entries = max_nodes_limit;
     inline constexpr usz tmpfs_max_pages   = 16;
 
     class tmpfs_file final : public file,
@@ -41,8 +46,8 @@ namespace astia::fs::filesystems {
             return *this;
         }
 
-        core::task<i64> readv(span<const buffer> buffers, u64 offset,
-                              core::cltoken token) override;
+        core::task<i64> readv(span<const buffer> buffers, u64 offset, core::cltoken token,
+                              bool nonblock) override;
         core::task<i64> writev(span<const buffer> buffers, u64 offset,
                                core::cltoken token, bool nonblock) override;
         core::task<i64> sync(core::cltoken token) override;
@@ -156,15 +161,30 @@ namespace astia::fs::filesystems {
 
     class tmpfs_mount final : public mount {
         public:
-        mm::shptr<open_file> open(const char* path, u32 flags) override;
+        tmpfs_mount();
+        explicit tmpfs_mount(u32 capacity);
+        ~tmpfs_mount() override;
+
+        mm::shptr<open_file> open(const char* path, u32 flags,
+                                  long* error = nullptr) override;
+        mm::shptr<open_file> open_verified(const char* path, u32 flags, u64 inode,
+                                           long* error = nullptr) override;
+        mm::shptr<open_file> open_creating(const char* path, u32 flags,
+                                           const creation_attributes& attributes,
+                                           long* error = nullptr) override;
+        mm::shptr<open_file> open_creating_verified(const char* path, u32 flags,
+                                                    u64                        inode,
+                                                    const creation_attributes& attributes,
+                                                    long* error = nullptr) override;
         long      open_shared(const char* path, u32 flags, file_mode mode, uid_t uid,
                               gid_t gid, uid_t euid, gid_t egid, bool privileged,
                               mm::shptr<open_file>& result);
-        long      unlink_shared(const char* path);
+        long      unlink_shared(const char* path, uid_t euid, bool privileged);
         long      read_directory(const char* path, u64 index, char* name, u32 capacity,
                                  file_type* type, u64* inode) override;
         long      mkdir(const char* path, file_mode mode) override;
         long      unlink(const char* path, bool directory) override;
+        long      unlink_verified(const char* path, bool directory, u64 inode) override;
         long      rename(const char* old_path, const char* new_path) override;
         long      link(const char* old_path, const char* new_path) override;
         file_type node_type(const char* path) const override;
@@ -176,23 +196,46 @@ namespace astia::fs::filesystems {
         file_timestamps node_timestamps(const char* path) const override;
         long            chmod(const char* path, file_permissions permissions) override;
         long            chown(const char* path, uid_t uid, gid_t gid) override;
-        long            symlink(const char* target, const char* path) override;
+        long chown_verified(const char* path, u64 inode, uid_t uid, gid_t gid) override;
+        long symlink(const char* target, const char* path) override;
         long readlink(const char* path, char* buffer, u32 capacity) const override;
 
         private:
-        file_type node_type_unlocked(const char* path) const;
+        file_type            node_type_unlocked(const char* path) const;
+        mm::shptr<open_file> open_node(const char* path, u32 flags, u64 inode,
+                                       const creation_attributes* attributes,
+                                       long*                      error);
+        long                 unlink_node(const char* path, bool directory, u64 inode);
 
         struct entry {
             bool                  used      = false;
             bool                  directory = false;
             file_mode             mode{};
-            uid_t                 uid{};
-            gid_t                 gid{};
             char                  path[path_max]{};
             mm::shptr<tmpfs_file> target;
         };
 
-        entry _entries[tmpfs_max_entries]{};
+        entry _inline_entries[tmpfs_default_entries]{};
+        // A mount that asks for more than the default budget swaps this
+        // pointer to a heap array sized to its request.  Both fields keep
+        // zero-initialised defaults: the kernel runs no global constructors,
+        // so a static mount (the shared-memory one) only ever sees the zero
+        // image and must still work.
+        entry* _entries  = nullptr;
+        u32    _capacity = 0;
+
+        entry* entry_table() {
+            return _entries != nullptr ? _entries : _inline_entries;
+        }
+
+        const entry* entry_table() const {
+            return _entries != nullptr ? _entries : _inline_entries;
+        }
+
+        u32 node_capacity() const {
+            return _capacity != 0 ? _capacity : tmpfs_default_entries;
+        }
+
         // The mount root has no entry; stamp it on first lookup once a clock
         // exists so stat("/tmp") reports a stable creation time.
         mutable file_timestamps _root_times{};

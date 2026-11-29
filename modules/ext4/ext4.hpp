@@ -45,7 +45,7 @@ namespace astia::ext4 {
         }
 
         core::task<i64> readv(span<const fs::buffer> buffers, u64 offset,
-                              core::cltoken token) override;
+                              core::cltoken token, bool nonblock) override;
         core::task<i64> writev(span<const fs::buffer> buffers, u64 offset,
                                core::cltoken token, bool nonblock) override;
         long            size() const override;
@@ -90,7 +90,8 @@ namespace astia::ext4 {
         ~mount() override;
 
         bool                     initialize();
-        mm::shptr<fs::open_file> open(const char* path, u32 flags) override;
+        mm::shptr<fs::open_file> open(const char* path, u32 flags,
+                                      long* error = nullptr) override;
         long read_directory(const char* path, u64 index, char* name, u32 capacity,
                             fs::file_type* type, u64* inode) override;
         fs::file_type node_type(const char* path) const override;
@@ -107,10 +108,6 @@ namespace astia::ext4 {
         }
 
         bool sync();
-
-        long register_file(const char*, const mm::shptr<fs::file>&) override {
-            return -EROFS;
-        }
 
         long mkdir(const char* path, fs::file_mode mode) override;
         long unlink(const char* path, bool directory) override;

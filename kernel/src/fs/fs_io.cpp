@@ -182,8 +182,9 @@ namespace astia::fs {
     } // namespace
 
     core::task<i64> file::submit_readv(span<const buffer> buffers, u64 offset,
-                                       core::cltoken token) {
-        return submit_vector(this, buffers, offset, io::direction::input, false, token);
+                                       core::cltoken token, bool nonblock) {
+        return submit_vector(this, buffers, offset, io::direction::input, nonblock,
+                             token);
     }
 
     core::task<i64> file::submit_writev(span<const buffer> buffers, u64 offset,
@@ -194,6 +195,12 @@ namespace astia::fs {
 
     core::task<i64> open_file::readv(span<const buffer> buffers, u64 offset,
                                      core::cltoken token) {
+        if (!_parent)
+            co_return error_t::ebadf;
+
+        if (!access_allows(io::direction::input))
+            co_return error_t::ebadf;
+
         u64 sized = 0;
 
         if (!buffer_bytes(buffers, sized))
@@ -202,17 +209,16 @@ namespace astia::fs {
         if (sized == 0)
             co_return i64{0};
 
-        if (!_parent)
-            co_return error_t::ebadf;
-
         auto contract = _parent->as_readable();
         if (!contract)
             co_return error_t::ebadf;
 
         const bool current = offset == offset_current;
         const u64  actual  = current ? current_position() : offset;
+        const bool nonblock =
+            (_flags & static_cast<u32>(open_file_status_flags::nonblock)) != 0;
 
-        auto result = co_await contract->readv(buffers, actual, token);
+        auto result = co_await contract->readv(buffers, actual, token, nonblock);
         if (!result)
             co_return result.error;
 
@@ -224,6 +230,12 @@ namespace astia::fs {
 
     core::task<i64> open_file::writev(span<const buffer> buffers, u64 offset,
                                       core::cltoken token) {
+        if (!_parent)
+            co_return error_t::ebadf;
+
+        if (!access_allows(io::direction::output))
+            co_return error_t::ebadf;
+
         u64 sized = 0;
 
         if (!buffer_bytes(buffers, sized))
@@ -232,13 +244,14 @@ namespace astia::fs {
         if (sized == 0)
             co_return i64{0};
 
-        if (!_parent)
-            co_return error_t::ebadf;
-
         const bool current = offset == offset_current;
         const bool append =
             (_flags & static_cast<u32>(open_file_status_flags::append)) != 0;
         u64 actual = current ? current_position() : offset;
+
+        auto contract = _parent->as_writable();
+        if (!contract)
+            co_return error_t::ebadf;
 
         if (append) {
             const long reserved = reserve_append(static_cast<u32>(sized), &actual);
@@ -246,14 +259,14 @@ namespace astia::fs {
                 co_return error_from_errno(-reserved);
         }
 
-        auto contract = _parent->as_writable();
-        if (!contract)
-            co_return error_t::ebadf;
-
         const bool nonblock =
             (_flags & static_cast<u32>(open_file_status_flags::nonblock)) != 0;
 
         auto result = co_await contract->writev(buffers, actual, token, nonblock);
+
+        if (append)
+            commit_append(actual, result ? result.value : 0);
+
         if (!result)
             co_return result.error;
 

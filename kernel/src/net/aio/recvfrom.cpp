@@ -1,3 +1,5 @@
+#include <astia/mm/heap.hpp>
+
 #include "../../io/aio/handler.hpp"
 #include "common.hpp"
 
@@ -13,8 +15,14 @@ namespace astia::io::aio::operations {
 
             const auto address = memory::user_ptr<astia_sockaddr>(sqe.offset).validate();
 
-            if (!memory::user_span_ok_for(span<u8>::bytes(sqe.address, sqe.length)) ||
-                !address)
+            auto* current = proc::current_process();
+            if (!current)
+                co_return -ESRCH;
+
+            if (!memory::user_span_writable_ok_for(
+                    current, span<u8>::bytes(sqe.address, sqe.length)) ||
+                !address ||
+                !memory::user_span_writable_ok_for(current, address.value.bytes()))
                 co_return -EFAULT;
 
             if (sqe.length > max_operation_bytes)
@@ -23,19 +31,49 @@ namespace astia::io::aio::operations {
             if (sqe.length == 0)
                 co_return 0;
 
-            const auto* socket = handle->parent()->unix_socket_capability();
+            auto* socket = dgram_for(handle);
+            if (socket == nullptr)
+                co_return -EOPNOTSUPP;
 
-            long rc = socket == nullptr ? -EOPNOTSUPP : socket->recvfrom(*handle);
-            if (rc < 0)
-                co_return static_cast<i32>(rc);
+            auto storage = mm::heap::alloc(sqe.length);
+            if (!storage)
+                co_return -ENOMEM;
 
-            span<u8> range = span<u8>::bytes(sqe.address, sqe.length);
+            span<u8> kernel(storage.value, sqe.length);
 
-            co_return submit_socket_request(slot, ring, sqe, handle, &range, 1,
-                                            ::astia::io::direction::input, false, false,
-                                            token)
-                ? aio_result::pending
-                : aio_result::retry;
+            const auto received = co_await socket->recvfrom(kernel, token);
+
+            if (!received) {
+                mm::heap::free(storage.value);
+
+                co_return static_cast<i32>(error_errno(received.error));
+            }
+
+            const fs::message message = received.value;
+
+            if (message.length < 0) {
+                mm::heap::free(storage.value);
+
+                co_return static_cast<i32>(message.length);
+            }
+
+            const usz moved = message.length < static_cast<i64>(kernel.size())
+                                  ? static_cast<usz>(message.length)
+                                  : kernel.size();
+
+            if (!memory::copy_out_for(current, span<u8>::bytes(sqe.address, moved),
+                                      storage.value)) {
+                mm::heap::free(storage.value);
+
+                co_return -EFAULT;
+            }
+
+            mm::heap::free(storage.value);
+
+            if (!memory::copy_out_for(current, address.value.bytes(), &message.source))
+                co_return -EFAULT;
+
+            co_return static_cast<i32>(message.length);
         }
     };
 

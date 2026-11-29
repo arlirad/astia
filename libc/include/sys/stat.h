@@ -10,20 +10,24 @@ extern "C" {
 #endif
 
 struct stat {
-    unsigned long st_dev;
-    unsigned long st_ino;
-    mode_t        st_mode;
-    unsigned long st_nlink;
-    uid_t         st_uid;
-    gid_t         st_gid;
-    unsigned long st_rdev;
-    off_t         st_size;
-    long          st_blksize;
-    long          st_blocks;
-    time_t        st_atime;
-    time_t        st_mtime;
-    time_t        st_ctime;
+    unsigned long   st_dev;
+    unsigned long   st_ino;
+    mode_t          st_mode;
+    unsigned long   st_nlink;
+    uid_t           st_uid;
+    gid_t           st_gid;
+    unsigned long   st_rdev;
+    off_t           st_size;
+    long            st_blksize;
+    long            st_blocks;
+    struct timespec st_atim;
+    struct timespec st_mtim;
+    struct timespec st_ctim;
 };
+
+#define st_atime st_atim.tv_sec
+#define st_mtime st_mtim.tv_sec
+#define st_ctime st_ctim.tv_sec
 
 #define S_IFMT 0170000
 #define S_IFREG 0100000

@@ -43,26 +43,43 @@ namespace astia::io::aio::test_support {
         fs::file_permissions permissions{};
     };
 
+    struct creation_record {
+        bool                    called = false;
+        char                    path[fs::path_max]{};
+        fs::creation_attributes attributes{};
+    };
+
     struct symlink_record {
         char target[fs::path_max]{};
         char path[fs::path_max]{};
         bool called = false;
     };
 
+    struct remove_record {
+        bool called = false;
+        char path[fs::path_max]{};
+        bool directory = false;
+    };
+
     void reset_environment();
     void install_current_process();
     void clear_current_process();
 
-    const chown_record&   last_chown_path();
-    const chmod_record&   last_chmod_path();
-    const symlink_record& last_symlink();
-    bool                  last_resolve_follow_final();
-    void                  set_readlink_target(const char* target);
+    const chown_record&    last_chown_path();
+    const chmod_record&    last_chmod_path();
+    const creation_record& last_creation();
+    const symlink_record&  last_symlink();
+    const remove_record&   last_remove_path();
+    bool                   last_resolve_follow_final();
+    void                   set_readlink_target(const char* target);
 
     i32  install_descriptor(const mm::shptr<fs::open_file>& file, u32 flags = 0);
     bool descriptor_present(i32 fd);
     u32  descriptor_flags(i32 fd);
+    u32  descriptor_count();
     void clear_descriptor(i32 fd);
+    void set_copy_out_fault(const void* address, usz length);
+    void clear_copy_out_fault();
 
     void set_open_file(const mm::shptr<fs::open_file>& file);
     void set_pipe_files(const mm::shptr<fs::open_file>& read_end,
@@ -76,10 +93,16 @@ namespace astia::io::aio::test_support {
     void set_node_identity(const char* path, u32 device, u64 inode);
     void set_directory_entry_inode(u64 inode);
     void set_process_credentials(uid_t uid, gid_t gid);
+    void set_process_umask(u32 mask);
+    void set_process_root(const char* root);
+    void set_process_cwd(const char* cwd);
     void set_memory_allowed(bool allowed);
+    void set_memory_writable(bool allowed);
     void set_timer(u64 hz, u64 ticks);
     void add_timer_ticks(u64 ticks);
     void release_parked(ring::ring_slot& slot);
+    void set_defer_resumes(bool defer);
+    u32  drain_deferred_resumes();
 
     bool                touch_called();
     const touch_record& last_touch();

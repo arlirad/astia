@@ -19,8 +19,8 @@ namespace astia::fs::filesystems {
             }
 
             core::task<i64> readv(span<const buffer> buffers, u64 offset,
-                                  core::cltoken token) override {
-                return submit_readv(buffers, offset, token);
+                                  core::cltoken token, bool nonblock) override {
+                return submit_readv(buffers, offset, token, nonblock);
             }
 
             core::task<i64> writev(span<const buffer> buffers, u64 offset,
@@ -193,8 +193,9 @@ namespace astia::fs::filesystems {
         return true;
     }
 
-    mm::shptr<open_file> initrd_mount::open(const char* path, u32 flags) {
+    mm::shptr<open_file> initrd_mount::open(const char* path, u32 flags, long* error) {
         (void) flags;
+        (void) error;
 
         if (path == nullptr)
             return {};

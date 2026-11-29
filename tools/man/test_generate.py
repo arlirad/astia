@@ -322,10 +322,10 @@ class GenerateTest(unittest.TestCase):
         names = {path.name for path in (REPO_ROOT / "docs/2").rglob("*.md")}
         for name in ("aarch64-virt-boot", "README", "ctest", "module-abi", "architecture-boundaries"):
             self.assertNotIn(f"{name}.md", names)
-        self.assertEqual(len(generate.libc_pages()), 51)
+        self.assertEqual(len(generate.libc_pages()), 70)
         self.assertTrue(all(section == 3 for _, _, _, section in generate.libc_pages()))
         libc_names = {name for name, _, _, _ in generate.libc_pages()}
-        self.assertEqual(len(libc_names), 51)
+        self.assertEqual(len(libc_names), 70)
         self.assertEqual(
             {page["name"] for page in docs.section2},
             {name for _, name in generate.syscall_abi(ABI_HEADER)},
@@ -2626,6 +2626,144 @@ class GenerateTest(unittest.TestCase):
             self.assertEqual((output / "custom.2.html").read_text(), "custom")
             self.assertEqual((output / "architecture-custom.html").read_text(), "custom")
             self.assertEqual((output / "pl" / "my-notes.7.html").read_text(), "notes")
+
+
+class MarkdownTableTest(unittest.TestCase):
+    def test_two_column_table_renders_table_structure(self):
+        markdown = "| Name | Value |\n| --- | --- |\n| alpha | 1 |\n"
+        _, body = generate.markdown_page(markdown, "table")
+        self.assertEqual(
+            body,
+            "<table><thead><tr><th>Name</th><th>Value</th></tr></thead>"
+            "<tbody><tr><td>alpha</td><td>1</td></tr></tbody></table>",
+        )
+
+    def test_alignment_inline_code_and_link_cells(self):
+        markdown = (
+            "| Left | Center | Right |\n"
+            "|:--|:-:|--:|\n"
+            "| `code` | [docs](https://example.test/a_b?x=1&y=2) | plain |\n"
+        )
+        _, body = generate.markdown_page(markdown, "table")
+        self.assertIn('<th style="text-align: left">Left</th>', body)
+        self.assertIn('<th style="text-align: center">Center</th>', body)
+        self.assertIn('<th style="text-align: right">Right</th>', body)
+        self.assertIn('<td style="text-align: left"><code>code</code></td>', body)
+        self.assertIn(
+            '<td style="text-align: center">'
+            "[docs](https://example.test/a_b?x=1&amp;y=2)</td>",
+            body,
+        )
+        self.assertIn('<td style="text-align: right">plain</td>', body)
+
+    def test_escaped_pipe_stays_inside_its_cell(self):
+        markdown = "| Expr | Meaning |\n| --- | --- |\n| a \\| b | either |\n"
+        _, body = generate.markdown_page(markdown, "table")
+        self.assertIn("<td>a | b</td><td>either</td>", body)
+        self.assertEqual(body.count("<td>"), 2)
+
+    def test_cell_starting_with_dot_is_rendered_as_text(self):
+        markdown = "| Token | Kind |\n| --- | --- |\n| .hidden | directive |\n"
+        _, body = generate.markdown_page(markdown, "table")
+        self.assertIn("<td>.hidden</td><td>directive</td>", body)
+        self.assertNotIn("<ul>", body)
+        self.assertNotIn("<ol>", body)
+
+    def test_surrounding_text_and_non_tables_are_unchanged(self):
+        markdown = (
+            "Intro text.\n"
+            "| A | B |\n"
+            "| --- | --- |\n"
+            "| 1 | 2 |\n"
+            "Outro text.\n"
+            "\n"
+            "a | b\n"
+        )
+        _, body = generate.markdown_page(markdown, "table")
+        self.assertTrue(body.startswith("<p>Intro text.</p><table>"))
+        self.assertIn("</table><p>Outro text.</p><p>a | b</p>", body)
+
+    def test_fenced_table_source_is_not_rendered_as_a_table(self):
+        markdown = "```\n| A | B |\n| --- | --- |\n| 1 | 2 |\n```\n"
+        _, body = generate.markdown_page(markdown, "table")
+        self.assertNotIn("<table>", body)
+        self.assertIn("| A | B |", body)
+
+
+class DocsHeadingFenceTest(unittest.TestCase):
+    def test_backtick_fenced_headings_do_not_satisfy(self):
+        markdown = (
+            "```markdown\n"
+            "# fake(2)\n"
+            "## SYNOPSIS\n"
+            "int x;\n"
+            "## DESCRIPTION\n"
+            "text\n"
+            "```\n"
+        )
+        with self.assertRaises(docs_manifest.DocsValidationError):
+            docs_manifest._h1(markdown, "fake")
+        self.assertIsNone(docs_manifest._section(markdown, "SYNOPSIS"))
+        self.assertIsNone(docs_manifest._section(markdown, "DESCRIPTION"))
+
+    def test_tilde_fenced_headings_do_not_satisfy(self):
+        markdown = "~~~markdown\n# fake(2)\n## SYNOPSIS\ntext\n~~~\n"
+        with self.assertRaises(docs_manifest.DocsValidationError):
+            docs_manifest._h1(markdown, "fake")
+        self.assertIsNone(docs_manifest._section(markdown, "SYNOPSIS"))
+
+    def test_indented_fence_headings_do_not_satisfy(self):
+        markdown = "   ```markdown\n   # fake(2)\n   ## SYNOPSIS\n   text\n   ```\n"
+        with self.assertRaises(docs_manifest.DocsValidationError):
+            docs_manifest._h1(markdown, "fake")
+        self.assertIsNone(docs_manifest._section(markdown, "SYNOPSIS"))
+
+    def test_nested_fence_headings_do_not_satisfy(self):
+        markdown = (
+            "````markdown\n"
+            "```\n"
+            "# fake(2)\n"
+            "## SYNOPSIS\n"
+            "```\n"
+            "````\n"
+        )
+        with self.assertRaises(docs_manifest.DocsValidationError):
+            docs_manifest._h1(markdown, "fake")
+        self.assertIsNone(docs_manifest._section(markdown, "SYNOPSIS"))
+
+    def test_inline_code_span_headings_do_not_satisfy(self):
+        markdown = "Prose `span\n# fake(2)\n## SYNOPSIS\n## DESCRIPTION\n` trailing\n"
+        with self.assertRaises(docs_manifest.DocsValidationError):
+            docs_manifest._h1(markdown, "fake")
+        self.assertIsNone(docs_manifest._section(markdown, "SYNOPSIS"))
+
+    def test_real_headings_before_and_after_fences_satisfy(self):
+        markdown = (
+            "# real(2)\n"
+            "\n"
+            "```c\n"
+            "# not a heading\n"
+            "```\n"
+            "\n"
+            "## SYNOPSIS\n"
+            "body\n"
+            "## DESCRIPTION\n"
+            "desc\n"
+        )
+        self.assertEqual(docs_manifest._h1(markdown, "real"), "real(2)")
+        self.assertEqual(docs_manifest._section(markdown, "SYNOPSIS"), "body")
+        self.assertEqual(docs_manifest._section(markdown, "DESCRIPTION"), "desc")
+
+    def test_unterminated_fence_is_rejected(self):
+        markdown = "# real(2)\n\n```c\nint x;\n## SYNOPSIS\n"
+        with self.assertRaises(docs_manifest.DocsValidationError):
+            docs_manifest._h1(markdown, "real")
+        with self.assertRaises(docs_manifest.DocsValidationError):
+            docs_manifest._section(markdown, "SYNOPSIS")
+
+    def test_fenced_headings_do_not_contribute_anchors(self):
+        markdown = "```\n# only\n```\n# only\n"
+        self.assertEqual(docs_manifest._heading_slugs(markdown), ["only"])
 
 
 if __name__ == "__main__":

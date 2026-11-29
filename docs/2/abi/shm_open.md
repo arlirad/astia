@@ -16,6 +16,7 @@ Returns a descriptor or a negative errno.
 
 ## ERRORS
 
+- `-EACCES`: The requested access is denied by the object's permissions.
 - `-EFAULT`: Name is not readable userspace memory.
 - `-EINVAL`: Flags or mode are invalid.
 - `-ENOENT`: The object does not exist and creation was not requested.
@@ -23,4 +24,5 @@ Returns a descriptor or a negative errno.
 
 ## NOTES
 
-The object is backed by the kernel's in-memory shared-memory namespace.
+The object is backed by the kernel's in-memory shared-memory namespace and
+carries the creator's uid/gid plus the creation mode.

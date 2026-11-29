@@ -42,10 +42,15 @@ namespace astia::io::aio::test_support {
         mm::shptr<open_file> socketpair_first;
         mm::shptr<open_file> socketpair_second;
         file_mode            node_mode{file_type::regular, fs::default_file_permissions};
-        bool                 memory_allowed = true;
+        bool                 memory_allowed         = true;
+        bool                 memory_writable        = true;
+        const void*          copy_out_fault_address = nullptr;
+        usz                  copy_out_fault_length  = 0;
         chown_record         last_chown_path_record;
         chmod_record         last_chmod_path_record;
+        creation_record      last_creation_record;
         symlink_record       last_symlink_record;
+        remove_record        last_remove_path_record;
         char                 readlink_target[fs::path_max]{};
         usz                  readlink_target_length = 0;
         constexpr usz        node_override_capacity = 8;
@@ -102,6 +107,143 @@ namespace astia::io::aio::test_support {
             destination[length] = '\0';
         }
 
+        char process_root_value[fs::path_max] = "/";
+        char process_cwd_value[fs::path_max]  = "/";
+
+        bool within_root(const char* root, const char* path) {
+            if (root == nullptr || path == nullptr || root[0] != '/' || path[0] != '/')
+                return false;
+
+            if (root[1] == '\0')
+                return true;
+
+            u32 index = 0;
+
+            for (; root[index] != '\0'; ++index) {
+                if (path[index] != root[index])
+                    return false;
+            }
+
+            return path[index] == '\0' || path[index] == '/';
+        }
+
+        long append_text(char* destination, usz capacity, usz& at, const char* source) {
+            for (usz index = 0; source[index] != '\0'; ++index) {
+                if (at + 1 >= capacity)
+                    return -ENAMETOOLONG;
+
+                destination[at++] = source[index];
+            }
+
+            destination[at] = '\0';
+
+            return 0;
+        }
+
+        /// Mirror the production root clamp closely enough to prove that the
+        /// AIO layer consumes the caller-relative canonical name: absolute
+        /// paths are rebased on the process root, relative paths start at the
+        /// working directory, and ".." never climbs above the root.
+        long resolve_in_root(const char* root, const char* cwd, const char* path,
+                             char* output, usz capacity) {
+            if (root == nullptr || path == nullptr || output == nullptr ||
+                capacity == 0 || root[0] != '/' || path[0] == '\0')
+                return -EINVAL;
+
+            char candidate[fs::path_max]{};
+
+            usz at = 0;
+
+            if (path[0] == '/') {
+                if (root[1] != '\0' &&
+                    append_text(candidate, sizeof candidate, at, root) < 0)
+                    return -ENAMETOOLONG;
+
+                if (append_text(candidate, sizeof candidate, at, path) < 0)
+                    return -ENAMETOOLONG;
+            }
+            else {
+                if (!within_root(root, cwd))
+                    return -ENOENT;
+
+                if (append_text(candidate, sizeof candidate, at, cwd) < 0 ||
+                    append_text(candidate, sizeof candidate, at, "/") < 0 ||
+                    append_text(candidate, sizeof candidate, at, path) < 0)
+                    return -ENAMETOOLONG;
+            }
+
+            usz root_length = 0;
+
+            while (root[root_length] != '\0') {
+                ++root_length;
+            }
+
+            char result[fs::path_max]{};
+
+            for (usz index = 0; index <= root_length; ++index) {
+                result[index] = root[index];
+            }
+
+            usz length = root_length;
+
+            for (usz index = root_length; candidate[index] != '\0';) {
+                while (candidate[index] == '/') {
+                    ++index;
+                }
+
+                const usz start = index;
+
+                while (candidate[index] != '\0' && candidate[index] != '/') {
+                    ++index;
+                }
+
+                const usz size = index - start;
+                if (size == 0)
+                    continue;
+
+                if (size == 1 && candidate[start] == '.')
+                    continue;
+
+                if (size == 2 && candidate[start] == '.' && candidate[start + 1] == '.') {
+                    while (length > root_length && result[length - 1] != '/') {
+                        --length;
+                    }
+
+                    if (length > root_length && result[length - 1] == '/')
+                        --length;
+
+                    result[length] = '\0';
+
+                    continue;
+                }
+
+                if (length > 1) {
+                    if (length + 1 >= sizeof result)
+                        return -ENAMETOOLONG;
+
+                    result[length++] = '/';
+                }
+
+                if (length + size >= sizeof result)
+                    return -ENAMETOOLONG;
+
+                for (usz offset = 0; offset < size; ++offset) {
+                    result[length++] = candidate[start + offset];
+                }
+
+                result[length] = '\0';
+            }
+
+            if (length + 1 > capacity)
+                return -ENAMETOOLONG;
+
+            for (usz index = 0; index <= length; ++index) {
+                output[index] = result[index];
+            }
+
+            return 0;
+        }
+
         node_override_entry* find_override(const char* path, bool create) {
             if (path == nullptr)
                 return nullptr;
@@ -128,6 +270,17 @@ namespace astia::io::aio::test_support {
             return entry;
         }
 
+        struct deferred_resume {
+            std::coroutine_handle<> handle{};
+            u64                     generation = 0;
+            bool                    used       = false;
+        };
+
+        constexpr u32 deferred_resume_capacity = 32;
+
+        deferred_resume deferred_resumes[deferred_resume_capacity];
+        bool            defer_resumes_value = false;
+
         u64 timer_hz_value        = 1000;
         u64 timer_ticks_value     = 0;
         u64 generation_value      = 0;
@@ -135,6 +288,17 @@ namespace astia::io::aio::test_support {
 
         bool inside_range(span<u8> range) {
             return memory_allowed && (!range.null() || range.empty());
+        }
+
+        bool copy_out_faults(span<u8> destination) {
+            if (copy_out_fault_address == nullptr || copy_out_fault_length == 0)
+                return false;
+
+            const auto start = reinterpret_cast<u64>(destination.data());
+            const auto fault = reinterpret_cast<u64>(copy_out_fault_address);
+
+            return start < fault + copy_out_fault_length &&
+                   fault < start + destination.length();
         }
 
         bool is_valid_fd(i32 fd) {
@@ -146,7 +310,7 @@ namespace astia::io::aio::test_support {
         }
 
         bool user_span_writable_ok(proc::process*, span<u8> range) {
-            return inside_range(range);
+            return memory_writable && inside_range(range);
         }
 
         bool kernel_span_ok(span<u8>) {
@@ -196,7 +360,8 @@ namespace astia::io::aio::test_support {
         }
 
         bool copy_out(proc::process*, span<u8> destination, const void* source) {
-            if (!inside_range(destination) || source == nullptr)
+            if (!inside_range(destination) || source == nullptr ||
+                copy_out_faults(destination))
                 return false;
 
             if (destination.empty())
@@ -275,6 +440,7 @@ namespace astia::io::aio::test_support {
         touch_value_valid          = false;
         resolve_follow_final_value = true;
         last_symlink_record        = {};
+        last_remove_path_record    = {};
         readlink_target[0]         = '\0';
         readlink_target_length     = 0;
         open_file_value            = {};
@@ -290,13 +456,33 @@ namespace astia::io::aio::test_support {
         set_node_owner("/tmp", uid_t{0}, gid_t{0});
 
         memory_allowed         = true;
+        memory_writable        = true;
+        copy_out_fault_address = nullptr;
+        copy_out_fault_length  = 0;
         last_chown_path_record = {};
         last_chmod_path_record = {};
+        last_creation_record   = {};
         timer_hz_value         = 1000;
         timer_ticks_value      = 0;
         generation_value       = 0;
         directory_entry_inode  = 0;
+        defer_resumes_value    = false;
         current                = nullptr;
+
+        for (auto& entry : deferred_resumes) {
+            entry = {};
+        }
+
+        copy_text(process_root_value, fs::path_max, "/");
+        copy_text(process_cwd_value, fs::path_max, "/");
+    }
+
+    void set_process_root(const char* root) {
+        copy_text(detail::process_root_value, fs::path_max, root == nullptr ? "/" : root);
+    }
+
+    void set_process_cwd(const char* cwd) {
+        copy_text(detail::process_cwd_value, fs::path_max, cwd == nullptr ? "/" : cwd);
     }
 
     const chown_record& last_chown_path() {
@@ -307,8 +493,16 @@ namespace astia::io::aio::test_support {
         return detail::last_chmod_path_record;
     }
 
+    const creation_record& last_creation() {
+        return detail::last_creation_record;
+    }
+
     const symlink_record& last_symlink() {
         return detail::last_symlink_record;
+    }
+
+    const remove_record& last_remove_path() {
+        return detail::last_remove_path_record;
     }
 
     bool last_resolve_follow_final() {
@@ -367,9 +561,30 @@ namespace astia::io::aio::test_support {
         return is_valid_fd(fd) ? descriptors[fd].flags : 0;
     }
 
+    u32 descriptor_count() {
+        u32 count = 0;
+
+        for (i32 fd = 0; fd < static_cast<i32>(proc::max_process_fds); ++fd) {
+            if (descriptors[fd].file)
+                ++count;
+        }
+
+        return count;
+    }
+
     void clear_descriptor(i32 fd) {
         if (is_valid_fd(fd))
             descriptors[fd] = {};
+    }
+
+    void set_copy_out_fault(const void* address, usz length) {
+        copy_out_fault_address = address;
+        copy_out_fault_length  = length;
+    }
+
+    void clear_copy_out_fault() {
+        copy_out_fault_address = nullptr;
+        copy_out_fault_length  = 0;
     }
 
     void set_open_file(const mm::shptr<open_file>& file) {
@@ -437,8 +652,17 @@ namespace astia::io::aio::test_support {
         (void) current->setegid(raw_id(gid));
     }
 
+    void set_process_umask(u32 mask) {
+        if (current != nullptr)
+            (void) current->set_umask(mask);
+    }
+
     void set_memory_allowed(bool allowed) {
         memory_allowed = allowed;
+    }
+
+    void set_memory_writable(bool allowed) {
+        memory_writable = allowed;
     }
 
     bool touch_called() {
@@ -461,6 +685,29 @@ namespace astia::io::aio::test_support {
 
     void add_timer_ticks(u64 ticks) {
         timer_ticks_value += ticks;
+    }
+
+    void set_defer_resumes(bool defer) {
+        defer_resumes_value = defer;
+    }
+
+    u32 drain_deferred_resumes() {
+        u32 drained = 0;
+
+        for (auto& entry : deferred_resumes) {
+            if (!entry.used)
+                continue;
+
+            const auto handle = entry.handle;
+
+            entry = {};
+
+            handle.resume();
+
+            ++drained;
+        }
+
+        return drained;
     }
 
     void release_parked(ring::ring_slot& slot) {
@@ -603,11 +850,36 @@ namespace astia::arch {
 } // namespace astia::arch
 
 namespace astia::core {
-    bool schedule_resume(std::coroutine_handle<>, u64) {
+    bool schedule_resume(std::coroutine_handle<> continuation, u64 generation) {
+        using namespace ::astia::io::aio::test_support::detail;
+
+        if (!defer_resumes_value)
+            return false;
+
+        for (auto& entry : deferred_resumes) {
+            if (entry.used)
+                continue;
+
+            entry = {continuation, generation, true};
+
+            return true;
+        }
+
         return false;
     }
 
-    void cancel_resume(std::coroutine_handle<>, u64) {}
+    void cancel_resume(std::coroutine_handle<> continuation, u64 generation) {
+        using namespace ::astia::io::aio::test_support::detail;
+
+        for (auto& entry : deferred_resumes) {
+            if (entry.used && entry.handle == continuation &&
+                entry.generation == generation) {
+                entry = {};
+
+                return;
+            }
+        }
+    }
 } // namespace astia::core
 
 namespace astia::mm::heap {
@@ -957,13 +1229,22 @@ namespace astia::proc {
                               bool follow_final) const {
         ::astia::io::aio::test_support::detail::resolve_follow_final_value = follow_final;
 
-        return compose_path(path, buffer);
+        if (buffer.null() || buffer.empty())
+            return -EINVAL;
+
+        return ::astia::io::aio::test_support::detail::resolve_in_root(
+            ::astia::io::aio::test_support::detail::process_root_value,
+            ::astia::io::aio::test_support::detail::process_cwd_value, path,
+            buffer.data(), buffer.size());
     }
 
     i64 process::resolve_path_at(fd_t dirfd, const char* path, span<char> buffer,
                                  bool follow_final) const {
         if (path == nullptr || buffer.null() || buffer.empty())
             return -EINVAL;
+
+        if (path[0] == '\0')
+            return -ENOENT;
 
         ::astia::io::aio::test_support::detail::resolve_follow_final_value = follow_final;
 
@@ -977,10 +1258,22 @@ namespace astia::proc {
         if (buffer.null() || buffer.empty())
             return -EINVAL;
 
-        buffer.data()[0] = '/';
-        buffer.data()[1] = '\0';
+        const char* root = ::astia::io::aio::test_support::detail::process_root_value;
 
-        return 2;
+        usz length = 0;
+
+        while (root[length] != '\0') {
+            if (length + 1 >= buffer.size())
+                return -ERANGE;
+
+            buffer[length] = root[length];
+
+            ++length;
+        }
+
+        buffer[length] = '\0';
+
+        return static_cast<i64>(length + 1);
     }
 
     bool process::in_group(gid_t group) const {
@@ -1028,6 +1321,8 @@ namespace astia::fs {
 
         return 0;
     }
+
+    void open_file::commit_append(u64, long) {}
 
     file_mode open_file::mode() const {
         return _parent ? _parent->mode() : _mode;
@@ -1106,7 +1401,7 @@ namespace astia::fs {
         return _parent ? _parent->chmod(permissions) : -EBADF;
     }
 
-    mm::shptr<open_file> open(const char*, u32) {
+    mm::shptr<open_file> open(const char*, u32, long*) {
         return ::astia::io::aio::test_support::open_file_value;
     }
 
@@ -1114,8 +1409,86 @@ namespace astia::fs {
         return ::astia::io::aio::test_support::open_file_value;
     }
 
-    mm::shptr<open_file> open_path(const char*, u32) {
+    mm::shptr<open_file> open_path(const char*, u32, long*) {
         return ::astia::io::aio::test_support::open_file_value;
+    }
+
+    mm::shptr<open_file> open_verified(const char* path, u32 flags,
+                                       const node_identity& expected, long* error) {
+        const u32 device = node_device(path);
+
+        if (expected.device != 0 && device != 0 && device != expected.device) {
+            if (error != nullptr)
+                *error = -EAGAIN;
+
+            return {};
+        }
+
+        auto result = open(path, flags, error);
+        if (!result)
+            return {};
+
+        const u64 inode = node_inode(*result);
+
+        if (expected.inode != 0 && inode != 0 && inode != expected.inode) {
+            if (error != nullptr)
+                *error = -EAGAIN;
+
+            return {};
+        }
+
+        return result;
+    }
+
+    mm::shptr<open_file> open_directory_verified(const char*          path,
+                                                 const node_identity& expected) {
+        if (node_type(path) != file_type::directory)
+            return {};
+
+        auto result = open_directory(path);
+        if (!result)
+            return {};
+
+        const node_identity current = node_identity_of(path);
+
+        if (expected.device != 0 && current.device != expected.device)
+            return {};
+
+        if (expected.inode != 0 && current.inode != expected.inode)
+            return {};
+
+        return result;
+    }
+
+    mm::shptr<open_file> open_creating(const char* path, u32 flags,
+                                       const creation_attributes& attributes,
+                                       long*                      error) {
+        auto& record = ::astia::io::aio::test_support::detail::last_creation_record;
+
+        record            = {};
+        record.called     = true;
+        record.attributes = attributes;
+
+        ::astia::io::aio::test_support::detail::copy_text(record.path, sizeof record.path,
+                                                          path != nullptr ? path : "");
+
+        return open_path(path, flags, error);
+    }
+
+    mm::shptr<open_file> open_creating_verified(const char* path, u32 flags,
+                                                const node_identity&       expected,
+                                                const creation_attributes& attributes,
+                                                long*                      error) {
+        auto& record = ::astia::io::aio::test_support::detail::last_creation_record;
+
+        record            = {};
+        record.called     = true;
+        record.attributes = attributes;
+
+        ::astia::io::aio::test_support::detail::copy_text(record.path, sizeof record.path,
+                                                          path != nullptr ? path : "");
+
+        return open_verified(path, flags, expected, error);
     }
 
     bool read_only_path(const char*) {
@@ -1190,6 +1563,16 @@ namespace astia::fs {
         return entry != nullptr && entry->identity_set ? entry->inode : 0ull;
     }
 
+    u64 node_inode(const open_file& handle) {
+        const u64 inode = handle.parent() ? handle.parent()->inode() : 0;
+
+        return inode != 0 ? inode : node_inode(handle.path());
+    }
+
+    node_identity node_identity_of(const char* path) {
+        return {node_device(path), node_inode(path)};
+    }
+
     long chmod_path(const char* path, file_permissions permissions) {
         auto& record = ::astia::io::aio::test_support::detail::last_chmod_path_record;
 
@@ -1211,6 +1594,19 @@ namespace astia::fs {
         return 0;
     }
 
+    long chown_verified(const char* path, const node_identity& expected, uid_t uid,
+                        gid_t gid) {
+        const node_identity current = node_identity_of(path);
+
+        if (expected.device != 0 && current.device != expected.device)
+            return -EAGAIN;
+
+        if (expected.inode != 0 && current.inode != expected.inode)
+            return -EAGAIN;
+
+        return chown_path(path, uid, gid, true);
+    }
+
     long touch_path(const char* path, const file_timestamps& times, bool follow_final) {
         auto& record = ::astia::io::aio::test_support::detail::touch_value;
 
@@ -1230,8 +1626,32 @@ namespace astia::fs {
         return 0;
     }
 
-    long remove_path(const char*, bool) {
+    long remove_path(const char* path, bool directory) {
+        auto& record = ::astia::io::aio::test_support::detail::last_remove_path_record;
+
+        record = {};
+
+        if (path != nullptr)
+            ::astia::io::aio::test_support::detail::copy_text(record.path, fs::path_max,
+                                                              path);
+
+        record.directory = directory;
+        record.called    = true;
+
         return 0;
+    }
+
+    long remove_path_verified(const char* path, bool directory,
+                              const node_identity& expected) {
+        const node_identity current = node_identity_of(path);
+
+        if (expected.device != 0 && current.device != expected.device)
+            return -EAGAIN;
+
+        if (expected.inode != 0 && current.inode != 0 && current.inode != expected.inode)
+            return -EAGAIN;
+
+        return remove_path(path, directory);
     }
 
     long rename_path(const char*, const char*) {

@@ -12,6 +12,7 @@
 #include <astia/mm/frame_allocator.hpp>
 #include <astia/mm/heap.hpp>
 
+#include "../src/fs/filesystem.hpp"
 #include "../src/fs/filesystems/tmpfs/tmpfs.hpp"
 
 #include <cstring>
@@ -50,6 +51,18 @@ namespace {
         initialized = true;
     }
 
+    void initialize_filesystem() {
+        initialize_runtime();
+
+        static bool initialized = false;
+        if (initialized)
+            return;
+
+        ASTIA_CHECK(astia::fs::init());
+
+        initialized = true;
+    }
+
     astia::fs::file_mode directory_mode() {
         return astia::fs::file_mode(astia::fs::directory_dir,
                                     astia::fs::default_directory_permissions);
@@ -81,6 +94,103 @@ namespace {
         }
 
         out[at] = '\0';
+    }
+
+    class fault_directory_mount final : public astia::fs::mount {
+        public:
+        static constexpr astia::u64 no_failure = ~astia::u64{0};
+
+        void configure(astia::u64 entries, astia::u64 fail_at) {
+            _entries = entries;
+            _fail_at = fail_at;
+        }
+
+        long read_directory(const char* path, astia::u64 index, char* name,
+                            astia::u32 capacity, astia::fs::file_type* type,
+                            astia::u64* inode) override {
+            if (path == nullptr || name == nullptr || type == nullptr || capacity == 0)
+                return -EINVAL;
+
+            if (index >= _fail_at)
+                return -EIO;
+
+            if (index >= _entries)
+                return 0;
+
+            const char* selected = index == 0 ? "first" : "second";
+
+            astia::u32 length = 0;
+
+            while (selected[length] != '\0') {
+                ++length;
+            }
+
+            if (length + 1 > capacity)
+                return -ENAMETOOLONG;
+
+            for (astia::u32 i = 0; i <= length; ++i) {
+                name[i] = selected[i];
+            }
+
+            *type = astia::fs::directory_reg;
+
+            if (inode != nullptr)
+                *inode = index + 1;
+
+            return 1;
+        }
+
+        private:
+        astia::u64 _entries = 0;
+        astia::u64 _fail_at = no_failure;
+    };
+
+    class fault_directory_filesystem final : public astia::fs::filesystem {
+        public:
+        const char* name() const override {
+            return "faultfs";
+        }
+
+        astia::fs::mount* mount(const char*) const override {
+            return &_mount;
+        }
+
+        fault_directory_mount& instance() const {
+            return _mount;
+        }
+
+        private:
+        mutable fault_directory_mount _mount;
+    };
+
+    fault_directory_mount& mount_fault_directory(astia::u64 entries, astia::u64 fail_at) {
+        initialize_filesystem();
+
+        static fault_directory_filesystem filesystem;
+
+        static bool registered = false;
+
+        (void) astia::fs::unmount_type("/tmp/fault");
+        (void) astia::fs::remove_path("/tmp/fault", true);
+
+        ASTIA_CHECK(astia::fs::make_directory("/tmp/fault", directory_mode()) == 0);
+
+        if (!registered) {
+            ASTIA_CHECK(astia::fs::register_type(&filesystem) == 0);
+
+            registered = true;
+        }
+
+        filesystem.instance().configure(entries, fail_at);
+
+        ASTIA_CHECK(astia::fs::mount_type(filesystem.name(), "/tmp/fault") == 0);
+
+        return filesystem.instance();
+    }
+
+    void unmount_fault_directory() {
+        ASTIA_CHECK(astia::fs::unmount_type("/tmp/fault") == 0);
+        ASTIA_CHECK(astia::fs::remove_path("/tmp/fault", true) == 0);
     }
 } // namespace
 
@@ -221,6 +331,92 @@ ASTIA_TEST(tmpfs_mkdir_rejects_symlink_entries_without_following) {
     ASTIA_CHECK(mount.node_type("/plain") == astia::fs::directory_dir);
 }
 
+ASTIA_TEST(tmpfs_node_limit_reports_enospc_for_a_new_file) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount{2};
+
+    auto first = mount.open("/first", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+
+    ASTIA_CHECK(static_cast<bool>(first));
+
+    auto second = mount.open("/second", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+
+    ASTIA_CHECK(static_cast<bool>(second));
+
+    long error = 0;
+
+    auto third = mount.open("/third", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR, &error);
+
+    ASTIA_CHECK(!static_cast<bool>(third));
+    ASTIA_CHECK(error == -ENOSPC);
+
+    long missing_error = 0;
+
+    auto missing = mount.open("/missing", 0, &missing_error);
+
+    ASTIA_CHECK(!static_cast<bool>(missing));
+    ASTIA_CHECK(missing_error == -ENOENT);
+
+    ASTIA_CHECK(mount.mkdir("/fourth", directory_mode()) == -ENOSPC);
+}
+
+ASTIA_TEST(tmpfs_mount_source_selects_the_node_budget) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs type;
+
+    astia::fs::mount* default_mount = type.mount(nullptr);
+
+    ASTIA_CHECK(default_mount != nullptr);
+    type.destroy_mount(default_mount);
+
+    astia::fs::mount* limited = type.mount("nodes=2");
+
+    ASTIA_CHECK(limited != nullptr);
+
+    if (limited == nullptr)
+        return;
+
+    auto* budget = static_cast<astia::fs::filesystems::tmpfs_mount*>(limited);
+
+    long error = 0;
+
+    ASTIA_CHECK(static_cast<bool>(budget->open("/one", ASTIA_AIO_O_CREAT, &error)));
+    ASTIA_CHECK(error == 0);
+    ASTIA_CHECK(static_cast<bool>(budget->open("/two", ASTIA_AIO_O_CREAT, &error)));
+
+    ASTIA_CHECK(!static_cast<bool>(budget->open("/three", ASTIA_AIO_O_CREAT, &error)));
+    ASTIA_CHECK(error == -ENOSPC);
+
+    type.destroy_mount(limited);
+
+    ASTIA_CHECK(type.mount("nodes=0") == nullptr);
+    ASTIA_CHECK(type.mount("capacity=2") == nullptr);
+}
+
+ASTIA_TEST(tmpfs_open_rejects_directory_create_combination) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    ASTIA_CHECK(mount.mkdir("/d", directory_mode()) == 0);
+
+    long error = 0;
+
+    ASTIA_CHECK(
+        !mount.open("/d/missing", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_DIRECTORY, &error));
+    ASTIA_CHECK(error == -EINVAL);
+
+    error = 0;
+
+    ASTIA_CHECK(!mount.open("/d", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_DIRECTORY, &error));
+    ASTIA_CHECK(error == -EINVAL);
+
+    ASTIA_CHECK(mount.open("/d", ASTIA_AIO_O_DIRECTORY));
+    ASTIA_CHECK(mount.open("/d/created", ASTIA_AIO_O_CREAT));
+}
+
 ASTIA_TEST(tmpfs_node_path_follows_a_directory_rename) {
     initialize_runtime();
 
@@ -247,4 +443,185 @@ ASTIA_TEST(tmpfs_node_path_follows_a_directory_rename) {
     char small[2];
 
     ASTIA_CHECK(mount.node_path(inode, small, sizeof small) == -ENAMETOOLONG);
+}
+
+ASTIA_TEST(fs_directory_path_follows_a_renamed_open_directory) {
+    initialize_filesystem();
+
+    (void) astia::fs::remove_path("/tmp/dirfd-before/marker", false);
+    (void) astia::fs::remove_path("/tmp/dirfd-after/child", true);
+    (void) astia::fs::remove_path("/tmp/dirfd-after", true);
+    (void) astia::fs::remove_path("/tmp/dirfd-before", true);
+
+    ASTIA_CHECK(astia::fs::make_directory("/tmp/dirfd-before", directory_mode()) == 0);
+    ASTIA_CHECK(astia::fs::make_directory("/tmp/dirfd-before/child", directory_mode()) ==
+                0);
+
+    auto directory = astia::fs::open_directory("/tmp/dirfd-before");
+
+    ASTIA_CHECK(directory);
+
+    char path[astia::fs::path_max]{};
+
+    ASTIA_CHECK(astia::fs::directory_path(*directory, path, sizeof path) == 0);
+    ASTIA_CHECK(std::strcmp(path, "/tmp/dirfd-before") == 0);
+
+    ASTIA_CHECK(astia::fs::rename_path("/tmp/dirfd-before", "/tmp/dirfd-after") == 0);
+
+    ASTIA_CHECK(astia::fs::directory_path(*directory, path, sizeof path) == 0);
+    ASTIA_CHECK(std::strcmp(path, "/tmp/dirfd-after") == 0);
+
+    ASTIA_CHECK(astia::fs::make_directory("/tmp/dirfd-before", directory_mode()) == 0);
+    ASTIA_CHECK(static_cast<bool>(astia::fs::open_creating(
+        "/tmp/dirfd-before/marker", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY, {})));
+
+    ASTIA_CHECK(astia::fs::directory_path(*directory, path, sizeof path) == 0);
+    ASTIA_CHECK(std::strcmp(path, "/tmp/dirfd-after") == 0);
+
+    char name[256]{};
+
+    astia::fs::file_type type = astia::fs::directory_unknown;
+
+    ASTIA_CHECK(
+        astia::fs::read_directory(directory, 0, name, sizeof name, &type, nullptr) == 1);
+    ASTIA_CHECK(std::strcmp(name, "child") == 0);
+
+    char small[3];
+
+    ASTIA_CHECK(astia::fs::directory_path(*directory, small, sizeof small) ==
+                -ENAMETOOLONG);
+
+    ASTIA_CHECK(astia::fs::remove_path("/tmp/dirfd-before/marker", false) == 0);
+    ASTIA_CHECK(astia::fs::remove_path("/tmp/dirfd-before", true) == 0);
+    ASTIA_CHECK(astia::fs::remove_path("/tmp/dirfd-after/child", true) == 0);
+    ASTIA_CHECK(astia::fs::remove_path("/tmp/dirfd-after", true) == 0);
+}
+
+ASTIA_TEST(fs_directory_path_rejects_an_unlinked_open_directory) {
+    initialize_filesystem();
+
+    (void) astia::fs::remove_path("/tmp/dirfd-gone", true);
+
+    ASTIA_CHECK(astia::fs::make_directory("/tmp/dirfd-gone", directory_mode()) == 0);
+
+    auto directory = astia::fs::open_directory("/tmp/dirfd-gone");
+
+    ASTIA_CHECK(directory);
+
+    ASTIA_CHECK(astia::fs::remove_path("/tmp/dirfd-gone", true) == 0);
+
+    char path[astia::fs::path_max]{};
+
+    ASTIA_CHECK(astia::fs::directory_path(*directory, path, sizeof path) == -ENOENT);
+}
+
+ASTIA_TEST(fs_readdir_reports_not_a_directory_for_a_regular_file) {
+    initialize_filesystem();
+
+    (void) astia::fs::remove_path("/tmp/readdir-plain", false);
+
+    auto file = astia::fs::open_creating("/tmp/readdir-plain",
+                                         ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY, {});
+
+    ASTIA_CHECK(file);
+
+    char name[64]{};
+
+    astia::fs::file_type type = astia::fs::directory_unknown;
+
+    ASTIA_CHECK(astia::fs::read_directory("/tmp/readdir-plain", 0, name, sizeof name,
+                                          &type, nullptr) == -ENOTDIR);
+
+    ASTIA_CHECK(astia::fs::read_directory(file, 0, name, sizeof name, &type, nullptr) ==
+                -ENOTDIR);
+
+    ASTIA_CHECK(astia::fs::remove_path("/tmp/readdir-plain", false) == 0);
+}
+
+ASTIA_TEST(fs_readdir_reports_a_first_call_backend_error) {
+    mount_fault_directory(2, 0);
+
+    char name[16]{};
+
+    astia::fs::file_type type = astia::fs::directory_unknown;
+
+    ASTIA_CHECK(astia::fs::read_directory("/tmp/fault", 0, name, sizeof name, &type,
+                                          nullptr) == -EIO);
+
+    auto directory = astia::fs::open_directory("/tmp/fault");
+
+    ASTIA_CHECK(directory);
+
+    ASTIA_CHECK(astia::fs::read_directory(directory, 0, name, sizeof name, &type,
+                                          nullptr) == -EIO);
+
+    directory = {};
+
+    unmount_fault_directory();
+}
+
+ASTIA_TEST(fs_readdir_returns_entries_then_reports_the_backend_error) {
+    mount_fault_directory(2, 2);
+
+    char name[16]{};
+
+    astia::fs::file_type type = astia::fs::directory_unknown;
+
+    astia::u64 inode = 0;
+
+    ASTIA_CHECK(astia::fs::read_directory("/tmp/fault", 0, name, sizeof name, &type,
+                                          &inode) == 1);
+    ASTIA_CHECK(std::strcmp(name, "first") == 0);
+    ASTIA_CHECK(type == astia::fs::directory_reg);
+    ASTIA_CHECK(inode == 1);
+
+    ASTIA_CHECK(astia::fs::read_directory("/tmp/fault", 1, name, sizeof name, &type,
+                                          &inode) == 1);
+    ASTIA_CHECK(std::strcmp(name, "second") == 0);
+    ASTIA_CHECK(inode == 2);
+
+    ASTIA_CHECK(astia::fs::read_directory("/tmp/fault", 2, name, sizeof name, &type,
+                                          nullptr) == -EIO);
+
+    ASTIA_CHECK(astia::fs::read_directory("/tmp/fault", 3, name, sizeof name, &type,
+                                          nullptr) == -EIO);
+
+    auto directory = astia::fs::open_directory("/tmp/fault");
+
+    ASTIA_CHECK(directory);
+
+    ASTIA_CHECK(
+        astia::fs::read_directory(directory, 0, name, sizeof name, &type, nullptr) == 1);
+    ASTIA_CHECK(std::strcmp(name, "first") == 0);
+
+    ASTIA_CHECK(astia::fs::read_directory(directory, 2, name, sizeof name, &type,
+                                          nullptr) == -EIO);
+
+    directory = {};
+
+    unmount_fault_directory();
+}
+
+ASTIA_TEST(fs_readdir_reports_end_of_directory_as_success) {
+    mount_fault_directory(2, fault_directory_mount::no_failure);
+
+    char name[16]{};
+
+    astia::fs::file_type type = astia::fs::directory_unknown;
+
+    ASTIA_CHECK(astia::fs::read_directory("/tmp/fault", 0, name, sizeof name, &type,
+                                          nullptr) == 1);
+    ASTIA_CHECK(std::strcmp(name, "first") == 0);
+
+    ASTIA_CHECK(astia::fs::read_directory("/tmp/fault", 1, name, sizeof name, &type,
+                                          nullptr) == 1);
+    ASTIA_CHECK(std::strcmp(name, "second") == 0);
+
+    ASTIA_CHECK(astia::fs::read_directory("/tmp/fault", 2, name, sizeof name, &type,
+                                          nullptr) == 0);
+
+    ASTIA_CHECK(astia::fs::read_directory("/tmp/fault", 3, name, sizeof name, &type,
+                                          nullptr) == 0);
+
+    unmount_fault_directory();
 }

@@ -9,6 +9,7 @@
 #endif
 
 #include <astia/fs.hpp>
+#include <astia/fs/device_node.hpp>
 #include <astia/fs/filesystem.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/frame_allocator.hpp>
@@ -23,6 +24,7 @@ alignas(16) unsigned char ext4_test_heap_storage[256 * 1024];
 #include <astia/dev/blk/blkdev.hpp>
 
 #include "device_file.hpp"
+#include "devfs.hpp"
 
 namespace astia::proc {
     mm::shptr<fs::open_file> controlling_terminal() {
@@ -246,21 +248,13 @@ namespace {
         u32 _reads = 0;
     };
 
-    class readonly_device_file final : public astia::dev::device_file {
-        public:
-        explicit readonly_device_file(astia::dev::device* device)
-            : device_file(device) {}
-
-        astia::fs::file_mode mode() const override {
-            return astia::fs::file_mode(astia::fs::file_type::block,
-                                        astia::fs::file_permissions(0444));
-        }
-    };
-
-    fake_blkdev        fake_device;
-    readonly_device_file fake_file(&fake_device);
-    bool                    fake_registered = false;
-    bool                    fake_mountpoint = false;
+    fake_blkdev                          fake_device;
+    astia::dev::device_file              fake_file(&fake_device);
+    astia::fs::filesystems::devfs        devfs_type;
+    astia::fs::filesystems::devfs_mount  devfs_mount;
+    astia::fs::device_node_handle        fake_handle{};
+    bool                                 fake_registered = false;
+    bool                                 fake_mountpoint = false;
 
     bool no_mapping(u64, u64) {
         return true;
@@ -283,30 +277,25 @@ namespace {
         ASTIA_CHECK(astia::mm::heap::init());
         ASTIA_CHECK(astia::fs::init());
 
-        ASTIA_CHECK(astia::fs::register_device(
-                        "/dev/fake-ext4",
-                        astia::mm::shptr<astia::fs::file>::borrowed(&fake_file)) == 0);
-        fake_registered = true;
-
-        ASTIA_CHECK(astia::fs::make_directory(
-                        "/tmp/ext4",
-                        astia::fs::file_mode(astia::fs::directory_dir,
-                                             astia::fs::file_permissions(0755))) == 0);
-        fake_mountpoint = true;
-
-        ASTIA_CHECK(astia::fs::mount_type("ext4", "/tmp/ext4", "/dev/fake-ext4") < 0);
+        devfs_type.attach(&devfs_mount);
+        ASTIA_CHECK(astia::fs::register_type(&devfs_type) == 0);
+        ASTIA_CHECK(astia::fs::mount_type("devfs", "/dev") == 0);
+        ASTIA_CHECK(astia::fs::activate_device_namespace() == 0);
         ASTIA_CHECK(astia::ext4::register_filesystem());
-        ASTIA_CHECK(astia::fs::mount_type("ext4", "/tmp/ext4", "/dev/fake-ext4") == 0);
-        ASTIA_CHECK(astia::fs::unmount_type("/tmp/ext4") == 0);
 
         initialized = true;
     }
 
     void mount_fixture(fake_blkdev& device, astia::dev::device_file& file) {
         if (!fake_registered) {
-            ASTIA_CHECK(astia::fs::register_device(
-                            "/dev/fake-ext4",
-                            astia::mm::shptr<astia::fs::file>::borrowed(&file)) == 0);
+            astia::fs::device_node_descriptor descriptor{};
+
+            descriptor.name        = "fake-ext4";
+            descriptor.node        = astia::mm::shptr<astia::fs::file>::borrowed(&file);
+            descriptor.type        = astia::fs::file_type::block;
+            descriptor.permissions = astia::fs::file_permissions(0444);
+
+            ASTIA_CHECK(astia::fs::register_device_node(descriptor, fake_handle) == 0);
 
             fake_registered = true;
         }
@@ -415,13 +404,21 @@ ASTIA_TEST(devfs_unregister_and_reprobe_replaces_node) {
     auto old        = astia::fs::open("/dev/fake-ext4");
 
     ASTIA_CHECK(old);
-    ASTIA_CHECK(astia::fs::unregister_device("/dev/fake-ext4", registered) == 0);
+    ASTIA_CHECK(astia::fs::unregister_device_node(fake_handle) == 0);
 
     fake_registered = false;
 
-    ASTIA_CHECK(astia::fs::unregister_device("/dev/fake-ext4", registered) == -ENOENT);
+    ASTIA_CHECK(astia::fs::unregister_device_node(fake_handle) == -ENOENT);
     ASTIA_CHECK(!astia::fs::node_mode("/dev/fake-ext4").exists());
-    ASTIA_CHECK(astia::fs::register_device("/dev/fake-ext4", registered) == 0);
+
+    astia::fs::device_node_descriptor descriptor{};
+
+    descriptor.name        = "fake-ext4";
+    descriptor.node        = registered;
+    descriptor.type        = astia::fs::file_type::block;
+    descriptor.permissions = astia::fs::file_permissions(0444);
+
+    ASTIA_CHECK(astia::fs::register_device_node(descriptor, fake_handle) == 0);
 
     fake_registered = true;
 
@@ -499,6 +496,14 @@ ASTIA_TEST(ext4_vfs_reads_indexed_directory) {
     ASTIA_CHECK(astia::fs::unmount_type("/tmp/ext4") == 0);
     fake_device.make_valid_image();
 }
+
+namespace astia::fs {
+    // The fixture is an unprivileged caller: device access follows the node's
+    // permission bits so the read-only source stays read-only.
+    bool caller_can_access(file_mode mode, uid_t, gid_t, permission_bits want) {
+        return mode.other_allows(want);
+    }
+} // namespace astia::fs
 
 namespace astia::log::detail {
     void prefix(record_builder&, level, const char*, astia::u32) {}

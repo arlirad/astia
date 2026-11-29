@@ -3,6 +3,7 @@
 #include <astia/common.hpp>
 #include <astia/mm/shptr.hpp>
 
+#include "device_node.hpp"
 #include "open_file.hpp"
 #include "types.hpp"
 
@@ -11,19 +12,71 @@ namespace astia::fs {
     /// any device node is registered.
     bool init();
 
-    /// Register one exact path as a device node.  Path traversal and
-    /// directories are intentionally deferred; the first useful VFS
-    /// shape is enough for /dev/tts0 and future block nodes.
-    long register_device(const char* path, const mm::shptr<file>& entry);
-    long unregister_device(const char* path, const mm::shptr<file>& entry = {});
+    /// Node budget a tmpfs mount receives when its source names none.
+    /// Production images keep fs::max_nodes.  Test images call the setter
+    /// before fs::init() mounts /tmp so fixture suites get the larger
+    /// budget they need.
+    u32  default_tmpfs_nodes();
+    void set_default_tmpfs_nodes(u32 nodes);
 
-    /// Resolve a path through the mounted filesystem namespace.
-    mm::shptr<open_file> open_path(const char* path, u32 flags = 0);
+    /// Close the boot-time window in which a filesystem module may publish a
+    /// mount before the root filesystem exists.  Later mounts resolve through
+    /// the normal namespace.
+    void seal_boot_mounts();
+
+    /// Resolve a path through the mounted filesystem namespace.  On failure
+    /// `error` (when given) receives the filesystem's reason, such as
+    /// -ENOSPC when a create exhausts the mount's node table; it stays
+    /// untouched on success.
+    mm::shptr<open_file> open_path(const char* path, u32 flags = 0,
+                                   long* error = nullptr);
+
+    /// Open a path, creating it with `attributes` when it is absent.  The
+    /// mount applies the metadata before publishing the new node, so a
+    /// concurrent lookup never sees the default permissions.
+    mm::shptr<open_file> open_creating(const char* path, u32 flags,
+                                       const creation_attributes& attributes,
+                                       long*                      error = nullptr);
 
     /// Open a registered path.  Descriptor allocation belongs to the
     /// syscall/ring layer; the VFS returns an open file description.
-    mm::shptr<open_file> open(const char* path, u32 flags = 0);
+    mm::shptr<open_file> open(const char* path, u32 flags = 0, long* error = nullptr);
     mm::shptr<open_file> open_directory(const char* path);
+
+    /// Identity of one namespace node: the backing mount and the inode the
+    /// filesystem reports for it.  Callers that must check a node before
+    /// opening it capture this once and pass it to open_verified(), so the
+    /// open binds the checked object instead of whatever the name points at
+    /// by the time the backend looks it up again.
+    struct node_identity {
+        u32 device = 0;
+        u64 inode  = 0;
+    };
+
+    node_identity node_identity_of(const char* path);
+
+    /// Inode of the node an open descriptor is bound to.  A path-only handle
+    /// reports the identity of the path it captured.
+    u64 node_inode(const open_file& handle);
+
+    /// Open an already resolved canonical path, requiring the backend to bind
+    /// the node in `expected`.  A zero identity skips the requirement, which
+    /// is what create-new callers need.  A name that now resolves to another
+    /// node fails with -EAGAIN and binds no descriptor.
+    mm::shptr<open_file> open_verified(const char* path, u32 flags,
+                                       const node_identity& expected,
+                                       long*                error = nullptr);
+
+    /// Verified create: bind `expected` when the node exists, or publish a new
+    /// node with `attributes` already applied when the name is absent.
+    mm::shptr<open_file> open_creating_verified(const char* path, u32 flags,
+                                                const node_identity&       expected,
+                                                const creation_attributes& attributes,
+                                                long* error = nullptr);
+
+    /// open_directory() counterpart of open_verified().
+    mm::shptr<open_file> open_directory_verified(const char*          path,
+                                                 const node_identity& expected);
 
     /// True when the path resolves to a read-only mount.
     bool read_only_path(const char* path);
@@ -36,12 +89,19 @@ namespace astia::fs {
                         file_type* type, u64* inode);
     /* Enumerate the directory an open descriptor was bound to.  The entry
        index is a property of the stream, not the directory, so it is the
-       caller's to keep; the pathname resolved here is the one the handle
-       captured at open time, never a caller-supplied path. */
+       caller's to keep; the directory is resolved through the handle's
+       retained mount/inode identity, never a caller-supplied path. */
     long read_directory(const mm::shptr<open_file>& directory, u64 index, char* name,
                         u32 capacity, file_type* type, u64* inode);
     long make_directory(const char* path, file_mode mode);
     long remove_path(const char* path, bool directory);
+    /// remove_path() counterpart that removes only the node the caller
+    /// checked.  `expected` is the identity captured from the resolution the
+    /// permission checks used; a pathname that now names another node, or
+    /// another mount, fails with -EAGAIN and removes nothing.  A zero
+    /// identity skips the requirement.
+    long remove_path_verified(const char* path, bool directory,
+                              const node_identity& expected);
     /// Atomically rename within one mounted filesystem.  Different mounts
     /// are rejected with -EXDEV; the filesystem owns replacement rules.
     long      rename_path(const char* old_path, const char* new_path);
@@ -71,14 +131,31 @@ namespace astia::fs {
     bool directory_identity(const char* path, mm::shptr<mount>& owner, u64& inode);
     /// Current pathname of the directory identified by `owner`/`inode`.
     /// Returns -ENOENT when the filesystem no longer has a live name.
-    long  directory_path(mount* owner, u64 inode, char* buffer, u32 capacity);
+    long directory_path(mount* owner, u64 inode, char* buffer, u32 capacity);
+    /// Current pathname of the directory an open descriptor is bound to.
+    /// The lookup follows the retained mount/inode identity, so a rename
+    /// moves the result and a recycled name is never adopted.  A handle
+    /// without identity falls back to the path it captured at open time.
+    long  directory_path(const open_file& directory, char* buffer, u32 capacity);
     uid_t node_uid(const char* path);
     gid_t node_gid(const char* path);
+    /// Whether the calling task may perform `want` on a node carrying this
+    /// metadata.  The kernel installs a process-backed implementation; the
+    /// VFS default treats callers without task context as privileged, which
+    /// is how bootstrap and kernel-internal opens enter their devices.
+    bool caller_can_access(file_mode mode, uid_t owner, gid_t group,
+                           permission_bits want);
     /// Timestamps the mount records for this node, all zero when it records
     /// none.
     file_timestamps node_timestamps(const char* path);
     long            chmod_path(const char* path, file_permissions permissions);
     long chown_path(const char* path, uid_t uid, gid_t gid, bool follow_final = true);
+    /// Apply an ownership change to the node in `expected`, which the caller
+    /// captured from the resolution it checked.  `path` must already be the
+    /// canonical name of that resolution.  A name that now resolves to another
+    /// node fails with -EAGAIN and changes nothing.
+    long chown_verified(const char* path, const node_identity& expected, uid_t uid,
+                        gid_t gid);
     long touch_path(const char* path, const file_timestamps& times, bool follow_final);
     long make_symlink(const char* target, const char* path);
     long read_symlink(const char* path, char* buffer, u32 capacity);
@@ -102,5 +179,5 @@ namespace astia::fs {
     long open_shared_memory(const char* path, u32 flags, file_mode mode, uid_t uid,
                             gid_t gid, uid_t euid, gid_t egid, bool privileged,
                             mm::shptr<open_file>& result);
-    long unlink_shared_memory(const char* path);
+    long unlink_shared_memory(const char* path, uid_t euid, bool privileged);
 } // namespace astia::fs

@@ -1,12 +1,13 @@
 #include <astia/api/errno.h>
 #include <astia/api/termios.h>
+#include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/fs.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/rcu/vector.hpp>
 #include <astia/strings.hpp>
 
-#include "filesystems/devfs/devfs.hpp"
+#include "device_registry.hpp"
 #include "filesystems/initrd/initrd.hpp"
 #include "filesystems/tmpfs/tmpfs.hpp"
 #include "path_service.hpp"
@@ -57,6 +58,10 @@ namespace astia::fs {
         mount_entry                       mounts[max_mounts];
         rcu::vector<mount_snapshot_entry> mount_snapshot;
         core::spinlock                    mount_registry_lock;
+        // Production keeps the fixed budget; test images raise it before the
+        // filesystem init step mounts /tmp, so guest fixture suites do not
+        // collide with each other's leftover trees.
+        u32 tmpfs_default_nodes = max_nodes;
 
         // Lookup callers still take mount_registry_lock.  This is only a
         // hint: the generation makes the entry safe to reuse after an
@@ -71,6 +76,7 @@ namespace astia::fs {
         u64         mount_registry_generation;
         bool        ready;
         bool        bootstrapping;
+        bool        early_mounts;
 
         u32 length_of(const char* value) {
             u32 n = 0;
@@ -98,6 +104,24 @@ namespace astia::fs {
             dst[i] = '\0';
 
             return true;
+        }
+
+        long copy_path_bounded(char* dst, const char* src, u32 capacity) {
+            if (dst == nullptr || src == nullptr || capacity == 0)
+                return -EINVAL;
+
+            u32 i = 0;
+
+            for (; src[i] != '\0'; ++i) {
+                if (i + 1 >= capacity)
+                    return -ENAMETOOLONG;
+
+                dst[i] = src[i];
+            }
+
+            dst[i] = '\0';
+
+            return 0;
         }
 
         type_entry* find_type_locked(const char* name) {
@@ -367,32 +391,58 @@ namespace astia::fs {
             return hash | (u64{1} << 63);
         }
 
-        filesystems::devfs devfs_type;
         filesystems::tmpfs tmpfs_type_instance;
-        alignas(filesystems::devfs_mount) u8
-            devfs_storage[sizeof(filesystems::devfs_mount)];
-        filesystems::devfs_mount* devfs_instance;
     } // namespace
 
-    mm::shptr<open_file> mount::open(const char* path, u32 flags) {
+    u32 detail::allocate_mount_device() {
+        static u32 next = 1;
+
+        return astia::atomic_ref<u32>(next).fetch_add(1u, astia::memory_order::relaxed);
+    }
+
+    mm::shptr<open_file> mount::open(const char* path, u32 flags, long* error) {
         (void) path;
         (void) flags;
+        (void) error;
 
         return {};
     }
 
-    long mount::register_file(const char* path, const mm::shptr<file>& entry) {
-        (void) path;
-        (void) entry;
+    mm::shptr<open_file> mount::open_verified(const char* path, u32 flags, u64 inode,
+                                              long* error) {
+        auto result = open(path, flags, error);
+        if (!result)
+            return {};
 
-        return -ENOSYS;
+        // Backends whose file objects carry no inode (initrd, devfs) cannot
+        // prove the binding; they are either immutable or re-check access
+        // themselves, so an unavailable identity is not a mismatch.
+        const u64 actual = result->parent() ? result->parent()->inode() : 0;
+
+        if (inode != 0 && actual != 0 && actual != inode) {
+            if (error != nullptr)
+                *error = -EAGAIN;
+
+            return {};
+        }
+
+        return result;
     }
 
-    long mount::unregister_file(const char* path, const mm::shptr<file>& entry) {
-        (void) path;
-        (void) entry;
+    mm::shptr<open_file> mount::open_creating(const char* path, u32 flags,
+                                              const creation_attributes& attributes,
+                                              long*                      error) {
+        (void) attributes;
 
-        return -ENOSYS;
+        return open(path, flags, error);
+    }
+
+    mm::shptr<open_file>
+    mount::open_creating_verified(const char* path, u32 flags, u64 inode,
+                                  const creation_attributes& attributes, long* error) {
+        (void) attributes;
+
+        return open_verified(path, flags, inode, error);
     }
 
     long mount::read_directory(const char*, u64, char*, u32, file_type*, u64*) {
@@ -405,6 +455,17 @@ namespace astia::fs {
 
     long mount::unlink(const char*, bool) {
         return -ENOSYS;
+    }
+
+    long mount::unlink_verified(const char* path, bool directory, u64 inode) {
+        if (inode != 0) {
+            const u64 actual = node_inode(path);
+
+            if (actual != 0 && actual != inode)
+                return -EAGAIN;
+        }
+
+        return unlink(path, directory);
     }
 
     long mount::rename(const char*, const char*) {
@@ -487,12 +548,28 @@ namespace astia::fs {
         return -ENOSYS;
     }
 
+    long mount::chown_verified(const char* path, u64 inode, uid_t uid, gid_t gid) {
+        (void) inode;
+
+        return chown(path, uid, gid);
+    }
+
     long mount::symlink(const char*, const char*) {
         return -ENOSYS;
     }
 
     long mount::readlink(const char*, char*, u32) const {
         return -ENOSYS;
+    }
+
+    u32 default_tmpfs_nodes() {
+        return tmpfs_default_nodes;
+    }
+
+    void set_default_tmpfs_nodes(u32 nodes) {
+        tmpfs_default_nodes = nodes == 0                ? max_nodes
+                              : nodes > max_nodes_limit ? max_nodes_limit
+                                                        : nodes;
     }
 
     bool init() {
@@ -510,20 +587,21 @@ namespace astia::fs {
         mount_registry_generation = 0;
         ready                     = true;
         bootstrapping             = true;
+        early_mounts              = true;
 
-        devfs_instance = ::new (devfs_storage) filesystems::devfs_mount{};
+        reset_device_registry();
 
-        devfs_type.attach(devfs_instance);
-
-        const bool ok = register_type(&devfs_type) == 0 &&
-                        register_type(&filesystems::initrd_type()) == 0 &&
+        const bool ok = register_type(&filesystems::initrd_type()) == 0 &&
                         register_type(&tmpfs_type_instance) == 0 &&
-                        mount_type("devfs", "/dev") == 0 &&
                         mount_type("tmpfs", "/tmp") == 0;
 
         bootstrapping = false;
 
         return ok;
+    }
+
+    void seal_boot_mounts() {
+        astia::atomic_ref<bool>(early_mounts).store(false, astia::memory_order::release);
     }
 
     long register_type(const filesystem* type) {
@@ -618,7 +696,8 @@ namespace astia::fs {
 
         char checked_target[path_max]{};
 
-        if (bootstrapping) {
+        if (bootstrapping ||
+            astia::atomic_ref<bool>(early_mounts).load(astia::memory_order::acquire)) {
             if (!copy_path(checked_target, target))
                 return -ENAMETOOLONG;
         }
@@ -856,41 +935,38 @@ namespace astia::fs {
             owner->release_open();
     }
 
-    long register_device(const char* path, const mm::shptr<file>& entry) {
-        mount_operation operation(path);
+    namespace {
+        mm::shptr<open_file> open_resolved(const char* path, u32 flags,
+                                           const creation_attributes* attributes,
+                                           long*                      error) {
+            char resolved[path_max]{};
 
-        if (!operation)
-            return -ENOENT;
+            if (resolve_path(path, resolved, sizeof resolved, true) < 0)
+                return {};
 
-        return operation.instance()->register_file(
-            relative_path(*operation.entry(), path), entry);
-    }
+            mount_operation operation(resolved);
 
-    long unregister_device(const char* path, const mm::shptr<file>& entry) {
-        mount_operation operation(path);
+            if (!operation)
+                return {};
 
-        if (!operation)
-            return -ENOENT;
+            mm::shptr<file> unix_endpoint;
 
-        return operation.instance()->unregister_file(
-            relative_path(*operation.entry(), path), entry);
-    }
+            if (lookup_unix_path(resolved, unix_endpoint) == 0) {
+                auto result = mm::share<open_file>(unix_endpoint, flags);
+                if (result) {
+                    result->set_path(resolved);
+                    result->attach_mount(operation.instance());
+                }
 
-    mm::shptr<open_file> open_path(const char* path, u32 flags) {
-        char resolved[path_max]{};
+                return result;
+            }
 
-        if (resolve_path(path, resolved, sizeof resolved, true) < 0)
-            return {};
+            const char* relative = relative_path(*operation.entry(), resolved);
 
-        mount_operation operation(resolved);
-
-        if (!operation)
-            return {};
-
-        mm::shptr<file> unix_endpoint;
-
-        if (lookup_unix_path(resolved, unix_endpoint) == 0) {
-            auto result = mm::share<open_file>(unix_endpoint, flags);
+            auto result = attributes != nullptr
+                              ? operation.instance()->open_creating(relative, flags,
+                                                                    *attributes, error)
+                              : operation.instance()->open(relative, flags, error);
             if (result) {
                 result->set_path(resolved);
                 result->attach_mount(operation.instance());
@@ -898,19 +974,140 @@ namespace astia::fs {
 
             return result;
         }
+    } // namespace
 
-        auto result = operation.instance()->open(
-            relative_path(*operation.entry(), resolved), flags);
+    mm::shptr<open_file> open_path(const char* path, u32 flags, long* error) {
+        return open_resolved(path, flags, nullptr, error);
+    }
+
+    mm::shptr<open_file> open_creating(const char* path, u32 flags,
+                                       const creation_attributes& attributes,
+                                       long*                      error) {
+        return open_resolved(path, flags, &attributes, error);
+    }
+
+    mm::shptr<open_file> open(const char* path, u32 flags, long* error) {
+        return open_path(path, flags, error);
+    }
+
+    mm::shptr<open_file> open_verified(const char* path, u32 flags,
+                                       const node_identity& expected, long* error) {
+        if (path == nullptr || path[0] != '/')
+            return {};
+
+        mount_operation operation(path);
+
+        if (!operation)
+            return {};
+
+        if (expected.device != 0 && operation.instance()->device() != expected.device) {
+            if (error != nullptr)
+                *error = -EAGAIN;
+
+            return {};
+        }
+
+        mm::shptr<file> unix_endpoint;
+
+        if (lookup_unix_path(path, unix_endpoint) == 0) {
+            auto result = mm::share<open_file>(unix_endpoint, flags);
+            if (result) {
+                result->set_path(path);
+                result->attach_mount(operation.instance());
+            }
+
+            return result;
+        }
+
+        auto result = operation.instance()->open_verified(
+            relative_path(*operation.entry(), path), flags, expected.inode, error);
         if (result) {
-            result->set_path(resolved);
+            result->set_path(path);
             result->attach_mount(operation.instance());
         }
 
         return result;
     }
 
-    mm::shptr<open_file> open(const char* path, u32 flags) {
-        return open_path(path, flags);
+    mm::shptr<open_file> open_creating_verified(const char* path, u32 flags,
+                                                const node_identity&       expected,
+                                                const creation_attributes& attributes,
+                                                long*                      error) {
+        if (path == nullptr || path[0] != '/')
+            return {};
+
+        mount_operation operation(path);
+
+        if (!operation)
+            return {};
+
+        if (expected.device != 0 && operation.instance()->device() != expected.device) {
+            if (error != nullptr)
+                *error = -EAGAIN;
+
+            return {};
+        }
+
+        mm::shptr<file> unix_endpoint;
+
+        if (lookup_unix_path(path, unix_endpoint) == 0) {
+            auto result = mm::share<open_file>(unix_endpoint, flags);
+            if (result) {
+                result->set_path(path);
+                result->attach_mount(operation.instance());
+            }
+
+            return result;
+        }
+
+        auto result = operation.instance()->open_creating_verified(
+            relative_path(*operation.entry(), path), flags, expected.inode, attributes,
+            error);
+        if (result) {
+            result->set_path(path);
+            result->attach_mount(operation.instance());
+        }
+
+        return result;
+    }
+
+    mm::shptr<open_file> open_directory_verified(const char*          path,
+                                                 const node_identity& expected) {
+        if (path == nullptr || path[0] != '/' || node_type(path) != directory_dir)
+            return {};
+
+        mount_operation operation(path);
+
+        if (!operation)
+            return {};
+
+        if (expected.device != 0 && operation.instance()->device() != expected.device)
+            return {};
+
+        auto result = operation.instance()->open_verified(
+            relative_path(*operation.entry(), path), ASTIA_AIO_O_DIRECTORY,
+            expected.inode, nullptr);
+        if (!result) {
+            const node_identity current = node_identity_of(path);
+
+            if (expected.device != 0 && current.device != expected.device)
+                return {};
+
+            if (expected.inode != 0 && current.inode != expected.inode)
+                return {};
+
+            if (node_type(path) != directory_dir)
+                return {};
+
+            result = mm::share<open_file>(path, node_mode(path));
+        }
+
+        if (result) {
+            result->set_path(path);
+            result->attach_mount(operation.instance());
+        }
+
+        return result;
     }
 
     bool read_only_path(const char* path) {
@@ -971,6 +1168,9 @@ namespace astia::fs {
         if (rc > 0 || rc == -ENAMETOOLONG)
             return rc;
 
+        if (rc < 0)
+            return rc;
+
         u64 base = 0;
 
         while (true) {
@@ -982,6 +1182,9 @@ namespace astia::fs {
             }
 
             if (rc == -ENAMETOOLONG)
+                return rc;
+
+            if (rc < 0)
                 return rc;
 
             break;
@@ -996,13 +1199,11 @@ namespace astia::fs {
         if (!directory)
             return -EBADF;
 
-        const char* path = directory->path();
+        char path[path_max]{};
 
-        if (path == nullptr || path[0] != '/')
-            return -EBADF;
-
-        if (!directory->mode().is_directory())
-            return -ENOTDIR;
+        const long path_rc = directory_path(*directory, path, sizeof path);
+        if (path_rc < 0)
+            return path_rc;
 
         return read_directory(path, index, name, capacity, type, inode);
     }
@@ -1028,29 +1229,50 @@ namespace astia::fs {
                                            mode);
     }
 
+    namespace {
+        long remove_resolved(const char* path, bool directory,
+                             const node_identity* expected) {
+            if (path == nullptr || path[0] != '/')
+                return -EINVAL;
+
+            char resolved[path_max]{};
+            long rc = resolve_path(path, resolved, sizeof resolved, false);
+            if (rc < 0)
+                return rc;
+
+            mount_operation operation(resolved);
+
+            if (!operation)
+                return -ENOENT;
+
+            if (operation.instance()->read_only())
+                return -EROFS;
+
+            if (expected != nullptr && expected->device != 0 &&
+                operation.instance()->device() != expected->device)
+                return -EAGAIN;
+
+            long unix_rc = remove_unix_path(resolved, operation.instance(), directory);
+            if (unix_rc != 0)
+                return unix_rc > 0 ? 0 : unix_rc;
+
+            const char* relative = relative_path(*operation.entry(), resolved);
+
+            if (expected == nullptr)
+                return operation.instance()->unlink(relative, directory);
+
+            return operation.instance()->unlink_verified(relative, directory,
+                                                         expected->inode);
+        }
+    } // namespace
+
     long remove_path(const char* path, bool directory) {
-        if (path == nullptr || path[0] != '/')
-            return -EINVAL;
+        return remove_resolved(path, directory, nullptr);
+    }
 
-        char resolved[path_max]{};
-        long rc = resolve_path(path, resolved, sizeof resolved, false);
-        if (rc < 0)
-            return rc;
-
-        mount_operation operation(resolved);
-
-        if (!operation)
-            return -ENOENT;
-
-        if (operation.instance()->read_only())
-            return -EROFS;
-
-        long unix_rc = remove_unix_path(resolved, operation.instance(), directory);
-        if (unix_rc != 0)
-            return unix_rc > 0 ? 0 : unix_rc;
-
-        return operation.instance()->unlink(relative_path(*operation.entry(), resolved),
-                                            directory);
+    long remove_path_verified(const char* path, bool directory,
+                              const node_identity& expected) {
+        return remove_resolved(path, directory, &expected);
     }
 
     long rename_path(const char* old_path, const char* new_path) {
@@ -1254,6 +1476,16 @@ namespace astia::fs {
         return inode != 0 ? inode : synthetic_inode(operation.instance()->device(), path);
     }
 
+    u64 node_inode(const open_file& handle) {
+        const u64 inode = handle.parent() ? handle.parent()->inode() : 0;
+
+        return inode != 0 ? inode : node_inode(handle.path());
+    }
+
+    node_identity node_identity_of(const char* path) {
+        return {node_device(path), node_inode(path)};
+    }
+
     bool directory_matches(const char* path, mount* owner, u64 inode) {
         if (path == nullptr || path[0] != '/' || owner == nullptr)
             return false;
@@ -1363,6 +1595,32 @@ namespace astia::fs {
         return 0;
     }
 
+    long directory_path(const open_file& directory, char* buffer, u32 capacity) {
+        if (buffer == nullptr || capacity == 0)
+            return -EINVAL;
+
+        if (!directory.mode().is_directory())
+            return -ENOTDIR;
+
+        const char* saved  = directory.path();
+        mount*      owner  = directory.mount_owner();
+        const auto  parent = directory.parent();
+
+        const u64 inode = parent ? parent->inode() : 0;
+
+        if (owner != nullptr && inode != 0) {
+            if (directory_matches(saved, owner, inode))
+                return copy_path_bounded(buffer, saved, capacity);
+
+            return directory_path(owner, inode, buffer, capacity);
+        }
+
+        if (saved == nullptr)
+            return -EBADF;
+
+        return copy_path_bounded(buffer, saved, capacity);
+    }
+
     uid_t node_uid(const char* path) {
         mount_operation operation(path);
 
@@ -1389,6 +1647,14 @@ namespace astia::fs {
                    ? unix_node_gid(path, operation.instance())
                    : operation.instance()->node_gid(
                          relative_path(*operation.entry(), path));
+    }
+
+    __attribute__((weak)) bool caller_can_access(file_mode mode, uid_t owner, gid_t group,
+                                                 permission_bits want) {
+        (void) owner;
+        (void) group;
+
+        return privileged_access(mode, want);
     }
 
     file_timestamps node_timestamps(const char* path) {
@@ -1422,6 +1688,31 @@ namespace astia::fs {
                                            permissions);
     }
 
+    long chown_verified(const char* path, const node_identity& expected, uid_t uid,
+                        gid_t gid) {
+        if (path == nullptr || path[0] != '/')
+            return -EINVAL;
+
+        mount_operation operation(path);
+
+        if (!operation)
+            return -ENOENT;
+
+        if (expected.device != 0 && operation.instance()->device() != expected.device)
+            return -EAGAIN;
+
+        if (operation.instance()->read_only())
+            return -EROFS;
+
+        long unix_rc = unix_chown_path(path, operation.instance(), uid, gid);
+
+        if (unix_rc != -ENOENT)
+            return unix_rc;
+
+        return operation.instance()->chown_verified(
+            relative_path(*operation.entry(), path), expected.inode, uid, gid);
+    }
+
     long chown_path(const char* path, uid_t uid, gid_t gid, bool follow_final) {
         if (path == nullptr || path[0] != '/')
             return -EINVAL;
@@ -1431,21 +1722,7 @@ namespace astia::fs {
         if (rc < 0)
             return rc;
 
-        mount_operation operation(resolved);
-
-        if (!operation)
-            return -ENOENT;
-
-        if (operation.instance()->read_only())
-            return -EROFS;
-
-        long unix_rc = unix_chown_path(resolved, operation.instance(), uid, gid);
-
-        if (unix_rc != -ENOENT)
-            return unix_rc;
-
-        return operation.instance()->chown(relative_path(*operation.entry(), resolved),
-                                           uid, gid);
+        return chown_verified(resolved, node_identity_of(resolved), uid, gid);
     }
 
     long touch_path(const char* path, const file_timestamps& times, bool follow_final) {
@@ -1522,10 +1799,6 @@ namespace astia::fs {
     void file::duplicate(u32) {}
 
     void file::close(u32) {}
-
-    const unix_socket_operations* file::unix_socket_capability() const {
-        return nullptr;
-    }
 
     open_file::~open_file() {
         if (_parent)
@@ -1655,9 +1928,34 @@ namespace astia::fs {
 
         state->append_position    = end;
         state->append_initialized = true;
-        *offset                   = base;
+
+        ++state->append_inflight;
+
+        *offset = base;
 
         return 0;
+    }
+
+    void open_file::commit_append(u64 base, long written) {
+        auto state = position_state();
+        if (!state)
+            return;
+
+        core::spinlock_guard guard(state->append_lock);
+
+        if (state->append_inflight != 0)
+            --state->append_inflight;
+
+        // Only the last outstanding reservation can still be the tail of
+        // the append cursor.  Anything released earlier would overlap a
+        // reservation made after it, so the cursor stays put and the next
+        // reserve starts from the file size instead.
+        if (state->append_inflight != 0)
+            return;
+
+        const u64 moved = written > 0 ? static_cast<u64>(written) : 0;
+
+        state->append_position = base + moved;
     }
 
     long open_file::write(const void* buf, u32 len, u64 offset) {
@@ -1666,8 +1964,10 @@ namespace astia::fs {
 
         const bool current = offset == offset_current;
         u64        actual  = current ? current_position() : offset;
+        const bool append =
+            (_flags & static_cast<u32>(open_file_status_flags::append)) != 0;
 
-        if ((_flags & static_cast<u32>(open_file_status_flags::append)) != 0) {
+        if (append) {
             const long reserved = reserve_append(len, &actual);
             if (reserved < 0)
                 return reserved;
@@ -1678,18 +1978,31 @@ namespace astia::fs {
 
         io::request& request = operation.request();
 
-        if (!request.park_device())
+        if (append) {
+            // The reservation above is the operation's one and only; stop
+            // submit() from taking a second one and leaving a hole.
+            request.append_reserved(true);
+            request.append_base(actual);
+        }
+
+        if (!request.park_device()) {
+            if (append)
+                commit_append(actual, 0);
+
             return -EAGAIN;
+        }
 
         long result = submit(request);
+
+        if (append)
+            commit_append(actual, result);
 
         if (result == 0 && !request.complete())
             return -EAGAIN;
 
         request.acknowledge();
 
-        if (result > 0 &&
-            (current || (_flags & static_cast<u32>(open_file_status_flags::append)) != 0))
+        if (result > 0 && (current || append))
             set_position(actual + static_cast<u64>(result));
 
         return result;
@@ -1697,6 +2010,9 @@ namespace astia::fs {
 
     long open_file::submit(io::request& request) {
         if (!_parent)
+            return -EBADF;
+
+        if (!access_allows(request.direction()))
             return -EBADF;
 
         request.nonblock((_flags & static_cast<u32>(open_file_status_flags::nonblock)) !=
@@ -1716,6 +2032,7 @@ namespace astia::fs {
             if (reserved < 0)
                 return reserved;
 
+            request.append_base(actual);
             request.append_reserved(true);
         }
 

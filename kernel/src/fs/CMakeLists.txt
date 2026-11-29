@@ -7,8 +7,8 @@ add_library(fs STATIC
         ${ASTIA_FS_SYSCALL_SOURCES}
         fs_io.cpp
         fs.cpp
+        device_registry.cpp
         path_service.cpp
-        filesystems/devfs/devfs.cpp
         filesystems/initrd/initrd.cpp
         initrd_init.cpp
         filesystems/tmpfs/tmpfs_file.cpp
@@ -16,6 +16,7 @@ add_library(fs STATIC
         filesystems/tmpfs/tmpfs_metadata.cpp
         filesystems/tmpfs/tmpfs_shared_memory.cpp
         unix_pathname.cpp
+        socketer.cpp
         init.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../ipc/pipe.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../ipc/unix_socket.cpp

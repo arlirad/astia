@@ -15,7 +15,7 @@ namespace astia::fs {
     };
 
     /// A registered filesystem type is a factory for mount instances.
-    /// Type objects are kernel-owned and static; mount() returns the
+    /// Type objects are module-owned and static; mount() returns the
     /// mounted instance, not a second filesystem type.
     class filesystem {
         public:

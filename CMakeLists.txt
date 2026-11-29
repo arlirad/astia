@@ -24,6 +24,11 @@ add_test(NAME astia_banner_assets
         ${CMAKE_CURRENT_SOURCE_DIR}/tools/images/test_banner_assets.py)
 set_tests_properties(astia_banner_assets PROPERTIES
         LABELS "repository;deterministic" TIMEOUT 30)
+add_test(NAME astia_png_decode_limits
+        COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/images/test_png_asset_limits.py)
+set_tests_properties(astia_png_decode_limits PROPERTIES
+        LABELS "repository;deterministic" TIMEOUT 30)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/AstiaCTest.cmake)
 
@@ -261,8 +266,8 @@ file(GLOB_RECURSE _astia_dev_initrd_sources CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/user/zsh/*"
     "${CMAKE_SOURCE_DIR}/user/nano/*"
     "${CMAKE_SOURCE_DIR}/user/gnulib/*"
-    "${CMAKE_SOURCE_DIR}/coreutils/src/*"
-    "${CMAKE_SOURCE_DIR}/sysutils/src/*"
+    "${CMAKE_SOURCE_DIR}/utils/coreutils/src/*"
+    "${CMAKE_SOURCE_DIR}/utils/sysutils/src/*"
     "${CMAKE_SOURCE_DIR}/libc/*"
     "${CMAKE_SOURCE_DIR}/toolchain/nano-astia/*")
 list(FILTER _astia_dev_initrd_sources EXCLUDE REGEX "/\\.git(/|$)")
@@ -282,6 +287,10 @@ add_custom_command(
     COMMAND ${CMAKE_COMMAND} -E env
         "ASTIA_ZSH_BUILD_ONLY=1"
         "ASTIA_NANO=1"
+        "ASTIA_CURL=1"
+        "ASTIA_WGET=1"
+        "ASTIA_CURL_BUILD=${CMAKE_BINARY_DIR}/curl"
+        "ASTIA_WGET_BUILD=${CMAKE_BINARY_DIR}/wget"
         "ASTIA_DEV_INITRD_BUILD_ROOT=${CMAKE_BINARY_DIR}"
         "ASTIA_DEV_INITRD_RUN=${_astia_dev_initrd_run}"
         "ASTIA_ZSH_RUN=${_astia_dev_initrd_run}"
@@ -306,8 +315,11 @@ add_custom_command(
         "${CMAKE_SOURCE_DIR}/kernel/tests/init_libc.c"
         "${CMAKE_BINARY_DIR}/kernel/tests/fixtures/boot_initrd.cpio"
         ${_astia_dev_initrd_modules}
-        "${CMAKE_SOURCE_DIR}/coreutils/build.sh"
-        "${CMAKE_SOURCE_DIR}/sysutils/build.sh"
+        "${CMAKE_SOURCE_DIR}/utils/coreutils/build.sh"
+        "${CMAKE_SOURCE_DIR}/utils/sysutils/build.sh"
+        "${CMAKE_SOURCE_DIR}/toolchain/build-curl.sh"
+        "${CMAKE_SOURCE_DIR}/toolchain/build-wget.sh"
+        "${CMAKE_SOURCE_DIR}/toolchain/astia-ports/errno-macros.h"
         ${_astia_dev_initrd_sources}
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     USES_TERMINAL
@@ -395,6 +407,8 @@ if(ASTIA_BUILD_TESTS)
             astiakrn_acpi
             astiakrn_acpi_reject
             astia_acpi_grub_iso
+            astia_power_reboot_iso
+            astia_power_shutdown_iso
             astia_boot_initrd
             astia_production_exit_initrd
             astia_cross_libc
@@ -443,6 +457,7 @@ if(ASTIA_BUILD_TESTS)
             nvme_async_target
             usb_unit_target
             usb_enumeration_unit_target
+            usb_dma_unit_target
             rtl8139_unit_target
             ps2_controller_unit_target
             ps2_scancode_unit_target
@@ -453,7 +468,8 @@ if(ASTIA_BUILD_TESTS)
             ext4_disk_unit_target
             ext4_extent_unit_target
             ext4_dir_unit_target
-            ext4_journal_unit_target)
+            ext4_journal_unit_target
+            tcp_unit_target)
         if(NOT TARGET ${_astia_module_test_target})
             message(FATAL_ERROR
                     "ASTIA_BUILD_TESTS requires module target ${_astia_module_test_target}")
@@ -475,6 +491,7 @@ if(ASTIA_BUILD_TESTS)
             nvme_async_target
             usb_unit_target
             usb_enumeration_unit_target
+            usb_dma_unit_target
             rtl8139_unit_target
             ps2_controller_unit_target
             ps2_scancode_unit_target
@@ -485,7 +502,8 @@ if(ASTIA_BUILD_TESTS)
             ext4_disk_unit_target
             ext4_extent_unit_target
             ext4_dir_unit_target
-            ext4_journal_unit_target)
+            ext4_journal_unit_target
+            tcp_unit_target)
 
     add_test(NAME astia_module_host_prepare
             COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
@@ -596,7 +614,7 @@ if(ASTIA_BUILD_TESTS)
 
     astia_register_script_test(astia_coreutils_qemu
             "coreutils;qemu;deterministic"
-            ${CMAKE_CURRENT_SOURCE_DIR}/coreutils/tests/run.sh
+            ${CMAKE_CURRENT_SOURCE_DIR}/utils/coreutils/tests/run.sh
             TIMEOUT 720
             ENV
                 QEMU=${_astia_qemu}
@@ -619,7 +637,7 @@ if(ASTIA_BUILD_TESTS)
 
     astia_register_script_test(astia_sysutils_qemu
             "sysutils;qemu;deterministic"
-            ${CMAKE_CURRENT_SOURCE_DIR}/sysutils/tests/run.sh
+            ${CMAKE_CURRENT_SOURCE_DIR}/utils/sysutils/tests/run.sh
             TIMEOUT 180
             ENV
                 QEMU=${_astia_qemu}
@@ -780,6 +798,11 @@ if(ASTIA_BUILD_TESTS)
                 OPENSSH_QEMU_RUN=${CMAKE_BINARY_DIR}/external/openssh-loopback)
     set_tests_properties(openssh_ssh_loopback_qemu
             PROPERTIES SKIP_RETURN_CODE 77)
+
+    astia_register_script_test(astia_userspace_wget_fallback
+            "toolchain;wget;repository;deterministic"
+            ${CMAKE_CURRENT_SOURCE_DIR}/toolchain/tests/run-init-userspace-wget-fallback.sh
+            TIMEOUT 120)
 
     set(_astia_vga_env)
     list(APPEND _astia_vga_env ZSH_SOURCE=${ASTIA_ZSH_SOURCE})

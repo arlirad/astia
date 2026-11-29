@@ -1,9 +1,12 @@
 #include <errno.h>
 #include <float.h>
 #include <limits.h>
+#include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static int fails;
 
@@ -14,6 +17,14 @@ static int fails;
             fails++;                                               \
         }                                                          \
     } while (0)
+
+static double double_from_bits(uint64_t bits) {
+    double value;
+
+    memcpy(&value, &bits, sizeof value);
+
+    return value;
+}
 
 /* ---------------------------------------------------------------- parsing */
 
@@ -116,10 +127,70 @@ static void test_strtod(void) {
     errno = 0;
 
     {
-        double value = strtod("1e309", NULL);
+        double value = strtod("1e400", NULL);
 
-        CHECK(value == DBL_MAX);
+        CHECK(value == HUGE_VAL);
+        CHECK(isinf(value));
         CHECK(errno == ERANGE);
+    }
+
+    errno = 0;
+
+    {
+        double value = strtod("-1e400", NULL);
+
+        CHECK(value == -HUGE_VAL);
+        CHECK(isinf(value));
+        CHECK(errno == ERANGE);
+    }
+
+    errno = 0;
+
+    {
+        double value = strtod("0x1p99999", NULL);
+
+        CHECK(value == HUGE_VAL);
+        CHECK(isinf(value));
+        CHECK(errno == ERANGE);
+    }
+
+    errno = 0;
+
+    {
+        double value = strtod("1.7976931348623157e308", NULL);
+
+        CHECK(value > 0.0 && value <= DBL_MAX);
+        CHECK(!isinf(value));
+        CHECK(errno == 0);
+    }
+
+    errno = 0;
+
+    {
+        double value = strtod("1.7976931348623159e308", NULL);
+
+        CHECK(value == HUGE_VAL);
+        CHECK(isinf(value));
+        CHECK(errno == ERANGE);
+    }
+
+    errno = 0;
+
+    {
+        double value = strtod("inf", &end);
+
+        CHECK(value == HUGE_VAL);
+        CHECK(*end == '\0');
+        CHECK(errno == 0);
+    }
+
+    errno = 0;
+
+    {
+        double value = strtod("-inf", NULL);
+
+        CHECK(value == -HUGE_VAL);
+        CHECK(errno == 0);
     }
 
     errno = 0;
@@ -140,7 +211,57 @@ static void test_strtod(void) {
         CHECK(errno == ERANGE);
     }
 
-    /* strtof/strtold share the corrected helper */
+    /* representable subnormals survive instead of collapsing to zero */
+    errno = 0;
+
+    {
+        double value = strtod("1e-320", NULL);
+
+        CHECK(value == double_from_bits(UINT64_C(0x7e8)));
+        CHECK(errno == 0);
+    }
+
+    errno = 0;
+
+    {
+        double value = strtod("1e-310", NULL);
+
+        CHECK(value == double_from_bits(UINT64_C(0x12688b70e62b)));
+        CHECK(errno == 0);
+    }
+
+    errno = 0;
+
+    {
+        double value = strtod("4.9406564584124654e-324", NULL);
+
+        CHECK(value == DBL_TRUE_MIN);
+        CHECK(errno == 0);
+    }
+
+    errno = 0;
+
+    CHECK(strtod("0x1p-1074", NULL) == DBL_TRUE_MIN);
+    CHECK(errno == 0);
+
+    CHECK(strtod("-0x1p-1074", NULL) == -DBL_TRUE_MIN);
+    CHECK(strtod("0x1.8p-1074", NULL) == double_from_bits(UINT64_C(0x2)));
+    CHECK(strtod("0x1.1p-1074", NULL) == DBL_TRUE_MIN);
+    CHECK(strtod("0x0.fffffffffffffp-1022", NULL) ==
+          double_from_bits(UINT64_C(0x000fffffffffffff)));
+    CHECK(strtod("0x1p-1022", NULL) == DBL_MIN);
+    CHECK(strtod("0x1.fffffffffffffp-1023", NULL) == DBL_MIN);
+
+    errno = 0;
+
+    {
+        double value = strtod("0x1p-1075", NULL);
+
+        CHECK(value == 0.0);
+        CHECK(errno == ERANGE);
+    }
+
+    /* strtof/strtold share the corrected conversion */
     CHECK(strtof("0x1.8", &end) == 1.5f && *end == '\0');
     CHECK(strtold("0x1.8", &end) == 1.5L && *end == '\0');
 }
@@ -435,7 +556,71 @@ static void test_environment(void) {
     CHECK(putenv(assignment) == 0);
     CHECK(strcmp(getenv("ASTIA_TEST_PUTENV"), "three") == 0);
     CHECK(unsetenv("ASTIA_TEST_ENV") == 0 && getenv("ASTIA_TEST_ENV") == NULL);
+    CHECK(unsetenv("ASTIA_TEST_PUTENV") == 0);
     CHECK(setenv("bad=name", "x", 1) == -1);
+}
+
+/* The allocator arena is 1 MiB: without releasing the previous vector these
+ * rounds fail with ENOMEM long before the count is reached. */
+static void test_environment_repeated_updates(void) {
+    enum { ROUNDS = 20000 };
+
+    char name[32];
+
+    size_t round;
+
+    for (round = 0; round < ROUNDS; ++round) {
+        (void) snprintf(name, sizeof name, "ASTIA_TEST_GROWTH_%zu", round);
+
+        if (setenv(name, "grow", 1) != 0 || unsetenv(name) != 0)
+            break;
+    }
+
+    CHECK(round == ROUNDS);
+
+    for (round = 0; round < ROUNDS; ++round) {
+        if (unsetenv("ASTIA_TEST_ABSENT") != 0)
+            break;
+    }
+
+    CHECK(round == ROUNDS);
+}
+
+static void test_environment_putenv_ownership(void) {
+    static char assignment[] = "ASTIA_TEST_PUTENV_OWNER=caller";
+
+    char* value = strchr(assignment, '=') + 1;
+
+    CHECK(putenv(assignment) == 0);
+    CHECK(getenv("ASTIA_TEST_PUTENV_OWNER") == value);
+
+    CHECK(setenv("ASTIA_TEST_PUTENV_OWNER", "library", 1) == 0);
+    CHECK(strcmp(getenv("ASTIA_TEST_PUTENV_OWNER"), "library") == 0);
+    CHECK(strcmp(assignment, "ASTIA_TEST_PUTENV_OWNER=caller") == 0);
+
+    CHECK(putenv(assignment) == 0);
+    CHECK(getenv("ASTIA_TEST_PUTENV_OWNER") == value);
+    CHECK(unsetenv("ASTIA_TEST_PUTENV_OWNER") == 0);
+    CHECK(getenv("ASTIA_TEST_PUTENV_OWNER") == NULL);
+    CHECK(strcmp(assignment, "ASTIA_TEST_PUTENV_OWNER=caller") == 0);
+}
+
+static void test_environment_environ_valid(void) {
+    char** item;
+
+    CHECK(setenv("ASTIA_TEST_VALID_A", "1", 1) == 0);
+    CHECK(setenv("ASTIA_TEST_VALID_B", "2", 1) == 0);
+    CHECK(unsetenv("ASTIA_TEST_VALID_A") == 0);
+    CHECK(getenv("ASTIA_TEST_VALID_A") == NULL);
+    CHECK(strcmp(getenv("ASTIA_TEST_VALID_B"), "2") == 0);
+
+    CHECK(environ != NULL);
+
+    for (item = environ; *item != NULL; ++item) {
+        CHECK(strchr(*item, '=') != NULL);
+    }
+
+    CHECK(unsetenv("ASTIA_TEST_VALID_B") == 0);
 }
 
 int main(void) {
@@ -448,6 +633,9 @@ int main(void) {
     test_qsort_bsearch();
     test_rand();
     test_environment();
+    test_environment_repeated_updates();
+    test_environment_putenv_ownership();
+    test_environment_environ_valid();
 
     if (fails)
         printf("stdlib_test: %d failure(s)\n", fails);

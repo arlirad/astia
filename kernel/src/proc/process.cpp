@@ -16,6 +16,7 @@
 #include "events.hpp"
 #include "exec_hooks.hpp"
 #include "proc.hpp"
+#include "rlimit_policy.hpp"
 #include "scheduler.hpp"
 #include "search_permission.hpp"
 
@@ -77,10 +78,13 @@ namespace astia::proc {
         if (!directory)
             return -EBADF;
 
-        if (!directory->path() || !directory->mode().is_directory())
-            return -ENOTDIR;
+        char base[fs::path_max]{};
 
-        return _cwd.compose_path_at(directory->path(), path, buffer);
+        const long base_rc = fs::directory_path(*directory, base, sizeof base);
+        if (base_rc < 0)
+            return base_rc;
+
+        return _cwd.compose_path_at(base, path, buffer);
     }
 
     i64 process::resolve_path(const char* path, span<char> buffer,
@@ -93,6 +97,9 @@ namespace astia::proc {
         if (path == nullptr || buffer.null() || buffer.empty())
             return -EINVAL;
 
+        if (path[0] == '\0')
+            return -ENOENT;
+
         if (path[0] == '/' || dirfd.value == AT_FDCWD)
             return _cwd.resolve_path(path, buffer, follow_final);
 
@@ -100,13 +107,16 @@ namespace astia::proc {
         if (!directory)
             return -EBADF;
 
-        if (!directory->path() || !directory->mode().is_directory())
-            return -ENOTDIR;
+        char base[fs::path_max]{};
 
-        if (!_cwd.within_root(directory->path()))
+        const long base_rc = fs::directory_path(*directory, base, sizeof base);
+        if (base_rc < 0)
+            return base_rc;
+
+        if (!_cwd.within_root(base))
             return -ENOENT;
 
-        return _cwd.resolve_path_at(directory->path(), path, buffer, follow_final);
+        return _cwd.resolve_path_at(base, path, buffer, follow_final);
     }
 
     i64 process::chroot(const char* path) {
@@ -523,13 +533,21 @@ namespace astia::proc {
         }
     }
 
+    namespace {
+        constexpr u32 id_unchanged = static_cast<u32>(-1);
+
+        bool id_is_permitted(u32 value, u32 real, u32 effective, u32 saved) {
+            return value == real || value == effective || value == saved;
+        }
+    } // namespace
+
     i64 process::setuid(u32 v) {
         arch::interrupt_spinlock_guard guard(_metadata_lock);
 
-        if (_euid != 0 && v != _uid && v != _euid)
+        if (_euid != 0 && v != _uid && v != _suid)
             return -EPERM;
 
-        _uid = _euid = v;
+        _uid = _euid = _suid = v;
 
         return 0;
     }
@@ -537,7 +555,7 @@ namespace astia::proc {
     i64 process::seteuid(u32 v) {
         arch::interrupt_spinlock_guard guard(_metadata_lock);
 
-        if (_euid != 0 && v != _uid && v != _euid)
+        if (_euid != 0 && !id_is_permitted(v, _uid, _euid, _suid))
             return -EPERM;
 
         _euid = v;
@@ -548,10 +566,10 @@ namespace astia::proc {
     i64 process::setgid(u32 v) {
         arch::interrupt_spinlock_guard guard(_metadata_lock);
 
-        if (_egid != 0 && v != _gid && v != _egid)
+        if (_egid != 0 && v != _gid && v != _sgid)
             return -EPERM;
 
-        _gid = _egid = v;
+        _gid = _egid = _sgid = v;
 
         return 0;
     }
@@ -559,7 +577,7 @@ namespace astia::proc {
     i64 process::setegid(u32 v) {
         arch::interrupt_spinlock_guard guard(_metadata_lock);
 
-        if (_egid != 0 && v != _gid && v != _egid)
+        if (_egid != 0 && !id_is_permitted(v, _gid, _egid, _sgid))
             return -EPERM;
 
         _egid = v;
@@ -570,14 +588,24 @@ namespace astia::proc {
     i64 process::setreuid(u32 r, u32 e) {
         arch::interrupt_spinlock_guard guard(_metadata_lock);
 
-        if (_euid != 0 && r != _uid && r != _euid && e != _uid && e != _euid)
-            return -EPERM;
+        if (_euid != 0) {
+            if (r != id_unchanged && !id_is_permitted(r, _uid, _euid, _suid))
+                return -EPERM;
 
-        if (r != static_cast<u32>(-1))
+            if (e != id_unchanged && !id_is_permitted(e, _uid, _euid, _suid))
+                return -EPERM;
+        }
+
+        const u32 previous_uid = _uid;
+
+        if (r != id_unchanged)
             _uid = r;
 
-        if (e != static_cast<u32>(-1))
+        if (e != id_unchanged)
             _euid = e;
+
+        if (r != id_unchanged || _euid != previous_uid)
+            _suid = _euid;
 
         return 0;
     }
@@ -585,14 +613,24 @@ namespace astia::proc {
     i64 process::setregid(u32 r, u32 e) {
         arch::interrupt_spinlock_guard guard(_metadata_lock);
 
-        if (_egid != 0 && r != _gid && r != _egid && e != _gid && e != _egid)
-            return -EPERM;
+        if (_egid != 0) {
+            if (r != id_unchanged && !id_is_permitted(r, _gid, _egid, _sgid))
+                return -EPERM;
 
-        if (r != static_cast<u32>(-1))
+            if (e != id_unchanged && !id_is_permitted(e, _gid, _egid, _sgid))
+                return -EPERM;
+        }
+
+        const u32 previous_gid = _gid;
+
+        if (r != id_unchanged)
             _gid = r;
 
-        if (e != static_cast<u32>(-1))
+        if (e != id_unchanged)
             _egid = e;
+
+        if (r != id_unchanged || _egid != previous_gid)
+            _sgid = _egid;
 
         return 0;
     }
@@ -1170,60 +1208,68 @@ namespace astia::proc {
         if (value == nullptr)
             return false;
 
+        mm::shptr<thread> retained = retain_thread(value);
+        if (!retained)
+            return false;
+
         arch::interrupt_spinlock_guard guard(process_wait_lock);
 
-        for (u32 i = 0; i < max_waiters_per_process; ++i) {
-            if (_waiters[i] == nullptr) {
-                _waiters[i] = value;
-
-                return true;
-            }
-        }
-
-        return false;
+        return _waiters.add(retained);
     }
 
     void process::remove_waiter(thread* value) {
-        arch::interrupt_spinlock_guard guard(process_wait_lock);
+        mm::shptr<thread> removed[max_waiters_per_process];
 
-        for (u32 i = 0; i < max_waiters_per_process; ++i) {
-            if (_waiters[i] == value)
-                _waiters[i] = nullptr;
+        {
+            arch::interrupt_spinlock_guard guard(process_wait_lock);
+
+            (void) _waiters.remove(value, removed, max_waiters_per_process);
         }
     }
 
     void process::wake_waiters() {
-        thread* wake_list[max_waiters_per_process];
+        mm::shptr<thread> wake_list[max_waiters_per_process];
 
         u32 count = 0;
 
         {
             arch::interrupt_spinlock_guard guard(process_wait_lock);
 
-            for (u32 i = 0; i < max_waiters_per_process; ++i) {
-                if (_waiters[i] != nullptr) {
-                    wake_list[count++] = _waiters[i];
-                    _waiters[i]        = nullptr;
-                }
-            }
+            count = _waiters.drain(wake_list, max_waiters_per_process);
         }
 
         for (u32 i = 0; i < count; ++i) {
             if (wake_list[i]->wake_wait())
-                (void) scheduler::wake(wake_list[i]);
+                (void) scheduler::wake(wake_list[i].get());
         }
     }
 
     bool process::add_signal_waiter(thread* value) {
+        if (value == nullptr)
+            return false;
+
+        const auto retained = retain_thread(value);
+
+        if (!retained)
+            return false;
+
         arch::interrupt_spinlock_guard guard(process_wait_lock);
 
-        return _signal_waiters.add(value);
+        return _signal_waiters.add(retained);
     }
 
     bool process::add_signal_waiter(thread* value, bool timed, u64 deadline) {
+        if (value == nullptr)
+            return false;
+
+        const auto retained = retain_thread(value);
+
+        if (!retained)
+            return false;
+
         arch::interrupt_spinlock_guard guard(process_wait_lock);
 
-        return _signal_waiters.add(value, timed, deadline);
+        return _signal_waiters.add(retained, timed, deadline);
     }
 
     bool process::arm_signal_waiter(thread* value, std::coroutine_handle<> continuation) {
@@ -1239,9 +1285,13 @@ namespace astia::proc {
     }
 
     void process::remove_signal_waiter(thread* value) {
-        arch::interrupt_spinlock_guard guard(process_wait_lock);
+        mm::shptr<thread> removed[max_signal_waiters_per_process];
 
-        _signal_waiters.remove(value);
+        {
+            arch::interrupt_spinlock_guard guard(process_wait_lock);
+
+            (void) _signal_waiters.remove(value, removed, max_signal_waiters_per_process);
+        }
     }
 
     bool process::signal_waiter_timed_out(thread* value) {
@@ -1250,8 +1300,30 @@ namespace astia::proc {
         return _signal_waiters.timed_out(value);
     }
 
+    void process::deliver_signal_wake(const signal_wake& entry) {
+        bool current;
+
+        {
+            arch::interrupt_spinlock_guard guard(process_wait_lock);
+
+            current = _signal_waiters.registration_current(entry.registration,
+                                                           entry.value.get());
+        }
+
+        if (!current)
+            return;
+
+        thread* waiter = entry.value.get();
+
+        if (waiter->state() != thread_state::blocked)
+            return;
+
+        if (waiter->wake_wait())
+            (void) scheduler::wake(waiter);
+    }
+
     void process::expire_signal_waiters(u64 now) {
-        thread* wake_list[max_signal_waiters_per_process];
+        signal_wake wake_list[max_signal_waiters_per_process];
 
         u32 count;
 
@@ -1263,16 +1335,12 @@ namespace astia::proc {
         }
 
         for (u32 i = 0; i < count; ++i) {
-            if (wake_list[i]->state() != thread_state::blocked)
-                continue;
-
-            if (wake_list[i]->wake_wait())
-                (void) scheduler::wake(wake_list[i]);
+            deliver_signal_wake(wake_list[i]);
         }
     }
 
     void process::wake_signal_waiters() {
-        thread* wake_list[max_signal_waiters_per_process];
+        signal_wake wake_list[max_signal_waiters_per_process];
 
         u32 count;
 
@@ -1283,11 +1351,7 @@ namespace astia::proc {
         }
 
         for (u32 i = 0; i < count; ++i) {
-            if (wake_list[i]->state() != thread_state::blocked)
-                continue;
-
-            if (wake_list[i]->wake_wait())
-                (void) scheduler::wake(wake_list[i]);
+            deliver_signal_wake(wake_list[i]);
         }
     }
 
@@ -1412,31 +1476,19 @@ namespace astia::proc {
     i64 process::set_rlimit(i32 resource, const astia_rlimit& value) {
         arch::interrupt_spinlock_guard guard(_metadata_lock);
 
-        if (value.current > value.maximum)
-            return -EINVAL;
+        const rlimit_policy_state state{_rlimit_nofile, _rlimit_as, _mapped_bytes,
+                                        max_process_fds};
+        const auto result = evaluate_rlimit(resource, value, state, _euid == 0);
 
-        if (resource == RLIMIT_NOFILE) {
-            if (value.maximum > max_process_fds)
-                return -EINVAL;
+        if (!result)
+            return result.error;
 
-            if (value.maximum > _rlimit_nofile.maximum)
-                return -EPERM;
+        if (resource == RLIMIT_NOFILE)
+            _rlimit_nofile = result.value;
+        else
+            _rlimit_as = result.value;
 
-            _rlimit_nofile = value;
-
-            return 0;
-        }
-
-        if (resource == RLIMIT_AS) {
-            if (value.maximum > _rlimit_as.maximum || value.current < _mapped_bytes)
-                return value.maximum > _rlimit_as.maximum ? -EPERM : -EINVAL;
-
-            _rlimit_as = value;
-
-            return 0;
-        }
-
-        return -EINVAL;
+        return 0;
     }
 
     bool process::build_user_stack(char* const argv[], char* const envp[], u64* rsp_out) {
@@ -1870,3 +1922,14 @@ namespace astia::proc {
         return value;
     }
 } // namespace astia::proc
+
+namespace astia::fs {
+    bool caller_can_access(file_mode mode, uid_t owner, gid_t group,
+                           permission_bits want) {
+        proc::process* current = proc::current_process();
+        if (current == nullptr)
+            return privileged_access(mode, want);
+
+        return current->can_access(mode, owner, group, want);
+    }
+} // namespace astia::fs
