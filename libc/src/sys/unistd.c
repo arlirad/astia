@@ -891,13 +891,7 @@ int link(const char* old_path, const char* new_path) {
 
 int linkat(int olddirfd, const char* old_path, int newdirfd, const char* new_path,
            int flags) {
-    if (flags != 0) {
-        errno = EINVAL;
-
-        return -1;
-    }
-
-    long rc = __astia_fio_linkat(olddirfd, old_path, newdirfd, new_path);
+    long rc = __astia_fio_linkat(olddirfd, old_path, newdirfd, new_path, flags);
     if (rc < 0) {
         errno = (int) -rc;
 
