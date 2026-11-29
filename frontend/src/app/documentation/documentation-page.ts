@@ -14,15 +14,8 @@ import { DocsBrowser } from '../docs/docs-browser';
 import { DOCS_MARKDOWN_RENDERER } from '../docs/docs-markdown';
 import type { DocPage, DocsLoadStatus } from '../docs/docs.model';
 import { shortDocsRef } from '../docs/docs-build.model';
+import { docPageBySlug } from '../docs/docs-title';
 import { DOCS_REPOSITORY_CONFIG, DOCS_SOURCE, DocsNotFoundError } from '../docs/docs.repository';
-
-const pagesBySlug = new Map<string, DocPage>();
-for (const page of DOC_PAGES) {
-  pagesBySlug.set(page.slug, page);
-  for (const alias of page.aliases ?? []) {
-    pagesBySlug.set(alias, page);
-  }
-}
 
 @Component({
   selector: 'app-documentation-page',
@@ -50,10 +43,7 @@ export class DocumentationPage {
   );
   private requestToken = 0;
 
-  protected readonly selectedPage = computed(() => {
-    const slug = this.routeSlug();
-    return slug ? (pagesBySlug.get(slug) ?? null) : null;
-  });
+  protected readonly selectedPage = computed(() => docPageBySlug(this.routeSlug()));
   protected readonly selectedSlug = computed(() => this.selectedPage()?.slug ?? null);
   protected readonly sourceUrl = computed(() => {
     const page = this.selectedPage();
@@ -71,7 +61,7 @@ export class DocumentationPage {
 
     effect(() => {
       const slug = this.routeSlug();
-      if (slug && !pagesBySlug.has(slug)) {
+      if (slug && !docPageBySlug(slug)) {
         void this.router.navigate(['/documentation'], { replaceUrl: true });
       }
     });

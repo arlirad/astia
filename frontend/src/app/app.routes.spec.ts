@@ -82,6 +82,37 @@ describe('Application routes', () => {
     expect(element.querySelector('app-docs-browser')).toBeNull();
   });
 
+  it('sets document.title from the selected documentation page', async () => {
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/documentation/docs-aio-7', DocumentationPage);
+
+    expect(document.title).toBe('Asynchronous I/O - Documentation: Astia');
+  });
+
+  it('updates document.title when another documentation page is selected', async () => {
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/documentation/docs-aio-7', DocumentationPage);
+    await harness.navigateByUrl('/documentation/docs-cat-1', DocumentationPage);
+
+    expect(document.title).toBe('cat(1) - Documentation: Astia');
+  });
+
+  it('restores the documentation index title when navigating back to the index', async () => {
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/documentation/docs-aio-7', DocumentationPage);
+    await harness.navigateByUrl('/documentation', DocumentationPage);
+
+    expect(document.title).toBe('Documentation: Astia');
+  });
+
+  it('restores the site title when leaving documentation', async () => {
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/documentation/docs-aio-7', DocumentationPage);
+    await harness.navigateByUrl('/', HomePage);
+
+    expect(document.title).toBe('Astia: a freestanding x86_64 operating system');
+  });
+
   it('renders the documentation index at /documentation', async () => {
     const harness = await RouterTestingHarness.create();
     const component = await harness.navigateByUrl('/documentation', DocumentationPage);
