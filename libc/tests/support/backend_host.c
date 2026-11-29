@@ -302,7 +302,7 @@ __attribute__((weak)) long __astia_fio_statat(int dirfd, const char* path, void*
     return __astia_host_fio_statat(dirfd, path, out, length, flags);
 }
 
-long __astia_fio_lstat(const char* path, void* out, uint32_t length) {
+long __astia_host_fio_lstat(const char* path, void* out, uint32_t length) {
     struct host_stat hs;
     astia_stat*      st = (astia_stat*) out;
 
@@ -330,6 +330,11 @@ long __astia_fio_lstat(const char* path, void* out, uint32_t length) {
                        {0, 0, 0}};
 
     return 0;
+}
+
+__attribute__((weak)) long __astia_fio_lstat(const char* path, void* out,
+                                             uint32_t length) {
+    return __astia_host_fio_lstat(path, out, length);
 }
 
 long __astia_fio_fstat(int fd, void* out, uint32_t length) {

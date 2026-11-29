@@ -52,6 +52,11 @@ static int create_file(const char* path) {
     return close(fd);
 }
 
+extern void __astia_test_lstat_fail(int error, int attempts);
+extern void __astia_test_lstat_occupied(int attempts);
+extern void __astia_test_lstat_clear(void);
+extern int  __astia_test_lstat_remaining(void);
+
 static void test_invalid_templates(void) {
     char short_name[] = "abc";
     char five[]       = "abcXXXXX";
@@ -143,15 +148,16 @@ static void test_collision_skip(void) {
 }
 
 static void test_exhaustion(void) {
-    static const char prefix[] = "/tmp/astia-mktemp-exhaust-";
-    unsigned long     seed     = (unsigned long) getpid() ^ 3;
-    char              template_name[64];
+    static const char prefix[]          = "/tmp/astia-mktemp-exhaust-";
+    unsigned long     seed              = (unsigned long) getpid() ^ 3;
+    char              template_name[64] = {0};
+    char              original[64];
     char              candidate[64];
-    char              last[64];
 
     char* result;
 
     snprintf(template_name, sizeof template_name, "%sXXXXXX", prefix);
+    memcpy(original, template_name, sizeof original);
 
     for (int i = 0; i < ATTEMPTS; ++i) {
         make_name(candidate, sizeof candidate, prefix, seed + (unsigned long) i);
@@ -163,8 +169,7 @@ static void test_exhaustion(void) {
 
     CHECK(result == NULL);
     CHECK(errno == EEXIST);
-    make_name(last, sizeof last, prefix, seed + ATTEMPTS - 1);
-    CHECK(strcmp(template_name, last) == 0);
+    CHECK(memcmp(template_name, original, sizeof template_name) == 0);
 
     for (int i = 0; i < ATTEMPTS; ++i) {
         make_name(candidate, sizeof candidate, prefix, seed + (unsigned long) i);
@@ -194,12 +199,153 @@ static void test_minimum_template(void) {
     CHECK(errno == ENOENT);
 }
 
+static void test_probe_enoent_succeeds(void) {
+    static const char prefix[]          = "/tmp/astia-mktemp-enoent-";
+    char              template_name[64] = {0};
+    int               remaining;
+
+    char* result;
+
+    snprintf(template_name, sizeof template_name, "%sXXXXXX", prefix);
+
+    __astia_test_lstat_fail(ENOENT, ATTEMPTS);
+
+    errno  = 0;
+    result = mktemp(template_name);
+
+    remaining = __astia_test_lstat_remaining();
+
+    __astia_test_lstat_clear();
+
+    CHECK(result == template_name);
+    CHECK(errno == 0);
+    CHECK(remaining == ATTEMPTS - 1);
+    CHECK(!file_exists(template_name));
+}
+
+static void test_retry_after_collisions(void) {
+    static const char prefix[]          = "/tmp/astia-mktemp-retry-";
+    char              template_name[64] = {0};
+    int               remaining;
+
+    char* result;
+
+    snprintf(template_name, sizeof template_name, "%sXXXXXX", prefix);
+
+    __astia_test_lstat_occupied(2);
+
+    errno  = 0;
+    result = mktemp(template_name);
+
+    remaining = __astia_test_lstat_remaining();
+
+    __astia_test_lstat_clear();
+
+    CHECK(result == template_name);
+    CHECK(remaining == 0);
+    CHECK(!file_exists(template_name));
+}
+
+static void test_probe_eacces(void) {
+    static const char prefix[]          = "/tmp/astia-mktemp-eacces-";
+    char              template_name[64] = {0};
+    char              original[64];
+    int               remaining;
+
+    char* result;
+
+    snprintf(template_name, sizeof template_name, "%sXXXXXX", prefix);
+    memcpy(original, template_name, sizeof original);
+
+    __astia_test_lstat_fail(EACCES, ATTEMPTS);
+
+    errno  = 0;
+    result = mktemp(template_name);
+
+    remaining = __astia_test_lstat_remaining();
+
+    __astia_test_lstat_clear();
+
+    CHECK(result == NULL);
+    CHECK(errno == EACCES);
+    CHECK(remaining == ATTEMPTS - 1);
+    CHECK(memcmp(template_name, original, sizeof template_name) == 0);
+}
+
+static void test_all_probes_occupied(void) {
+    static const char prefix[]          = "/tmp/astia-mktemp-occupied-";
+    char              template_name[64] = {0};
+    char              original[64];
+    int               remaining;
+
+    char* result;
+
+    snprintf(template_name, sizeof template_name, "%sXXXXXX", prefix);
+    memcpy(original, template_name, sizeof original);
+
+    __astia_test_lstat_occupied(ATTEMPTS);
+
+    errno  = 0;
+    result = mktemp(template_name);
+
+    remaining = __astia_test_lstat_remaining();
+
+    __astia_test_lstat_clear();
+
+    CHECK(result == NULL);
+    CHECK(errno == EEXIST);
+    CHECK(remaining == 0);
+    CHECK(memcmp(template_name, original, sizeof template_name) == 0);
+}
+
+static void test_mkstemp_probe_error(void) {
+    static const char base_prefix[] = "/tmp/astia-mkstemp-notdir-";
+    char              base[64];
+    char              template_name[80];
+
+    snprintf(base, sizeof base, "%s%ld", base_prefix, (long) getpid());
+    unlink(base);
+    CHECK(create_file(base) == 0);
+    snprintf(template_name, sizeof template_name, "%s/XXXXXX", base);
+
+    errno = 0;
+
+    CHECK(mkstemp(template_name) == -1);
+    CHECK(errno == ENOTDIR);
+
+    unlink(base);
+}
+
+static void test_mkdtemp_probe_error(void) {
+    static const char base_prefix[] = "/tmp/astia-mkdtemp-notdir-";
+    char              base[64];
+    char              template_name[80];
+
+    snprintf(base, sizeof base, "%s%ld", base_prefix, (long) getpid());
+    unlink(base);
+    CHECK(create_file(base) == 0);
+    snprintf(template_name, sizeof template_name, "%s/XXXXXX", base);
+
+    errno = 0;
+
+    CHECK(mkdtemp(template_name) == NULL);
+    CHECK(errno == ENOTDIR);
+
+    unlink(base);
+}
+
 int main(void) {
     test_invalid_templates();
     test_success_and_no_reservation();
     test_collision_skip();
     test_exhaustion();
     test_minimum_template();
+    test_probe_enoent_succeeds();
+    test_retry_after_collisions();
+    test_probe_eacces();
+    test_all_probes_occupied();
+    test_mkstemp_probe_error();
+    test_mkdtemp_probe_error();
 
     return fails == 0 ? 0 : 1;
 }

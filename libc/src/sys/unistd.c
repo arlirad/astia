@@ -620,9 +620,14 @@ char* mktemp(char* template_name) {
     size_t        length;
     unsigned long seed;
     int           saved_errno = errno;
+    int           failure     = EEXIST;
+    char          suffix[ASTIA_TEMP_SUFFIX_LENGTH];
 
     if (__astia_temp_length(template_name, &length) != 0)
         return NULL;
+
+    memcpy(suffix, template_name + length - ASTIA_TEMP_SUFFIX_LENGTH,
+           ASTIA_TEMP_SUFFIX_LENGTH);
 
     seed = __astia_temp_seed();
 
@@ -631,14 +636,24 @@ char* mktemp(char* template_name) {
 
         __astia_temp_suffix(template_name, length, seed + (unsigned long) attempt);
 
-        if (lstat(template_name, &status) != 0 && errno == ENOENT) {
+        if (lstat(template_name, &status) == 0)
+            continue;
+
+        if (errno == ENOENT) {
             errno = saved_errno;
 
             return template_name;
         }
+
+        failure = errno;
+
+        break;
     }
 
-    errno = EEXIST;
+    memcpy(template_name + length - ASTIA_TEMP_SUFFIX_LENGTH, suffix,
+           ASTIA_TEMP_SUFFIX_LENGTH);
+
+    errno = failure;
 
     return NULL;
 }
