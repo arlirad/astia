@@ -91,22 +91,22 @@ int clock_getcpuclockid(pid_t process_id, clockid_t* clock_id) {
     return ENOSYS;
 }
 
+/* A null timeval is legal: the caller only wants the clock to be sampled, so
+ * the call succeeds without storing anything.  The kernel exports no wall
+ * clock setter, so the timezone output is accepted and ignored (POSIX leaves
+ * it implementation-defined; glibc ignores it as well). */
 int gettimeofday(struct timeval* value, struct timezone* timezone) {
     struct timespec now;
 
     (void) timezone;
 
-    if (value == NULL) {
-        errno = EINVAL;
-
-        return -1;
-    }
-
     if (clock_gettime(CLOCK_REALTIME, &now) < 0)
         return -1;
 
-    value->tv_sec  = (long) now.tv_sec;
-    value->tv_usec = now.tv_nsec / 1000;
+    if (value != NULL) {
+        value->tv_sec  = (long) now.tv_sec;
+        value->tv_usec = now.tv_nsec / 1000;
+    }
 
     return 0;
 }

@@ -237,7 +237,8 @@ static void test_utc_time(void) {
     CHECK(clock_getres(CLOCK_REALTIME, NULL) == 0);
     CHECK(timespec_get(&now, TIME_UTC) == TIME_UTC);
 
-    struct timeval timeval;
+    struct timeval  timeval;
+    struct timezone zone = {0, 0};
 
     __astia_time_host_clock_id = -1;
 
@@ -247,7 +248,10 @@ static void test_utc_time(void) {
 
     errno = 0;
 
-    CHECK(gettimeofday(NULL, NULL) == -1 && errno == EINVAL);
+    /* A null timeval asks only for the clock to be sampled; the timezone is
+     * accepted and ignored.  Both forms succeed. */
+    CHECK(gettimeofday(NULL, NULL) == 0);
+    CHECK(gettimeofday(NULL, &zone) == 0);
 }
 
 static void test_signal_surface(void) {
