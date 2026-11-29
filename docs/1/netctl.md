@@ -14,8 +14,9 @@ netctl addr set IF IP[/PREFIX]
 netctl addr del IF IP[/PREFIX]
 ```
 
-`show` prints the interface table followed by the address table.  `link`
-prints interfaces only; `addr` prints protocol addresses only.
+`show` prints one line per interface with its addresses nested underneath
+(`inet:` lines), the shape `ip addr` users expect.  `link` prints the
+interface lines only; `addr` prints the same nested tree.
 
 Mutation requests require effective UID 0.  The kernel answers every request
 with either an acknowledgement (`error == 0`) or an error message carrying the
