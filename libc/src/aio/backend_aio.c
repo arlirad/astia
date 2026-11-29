@@ -905,9 +905,9 @@ long __astia_fio_link(const char* old_path, const char* new_path) {
 }
 
 long __astia_fio_linkat(int olddirfd, const char* old_path, int newdirfd,
-                        const char* new_path) {
+                        const char* new_path, int flags) {
     return transact(OP_LINKAT, olddirfd, (uint64_t) (uintptr_t) new_path, old_path,
-                    (uint32_t) newdirfd, 0, 0);
+                    (uint32_t) newdirfd, (uint32_t) flags, 0);
 }
 
 long __astia_fio_mkdirat(int dirfd, const char* path, int mode) {
