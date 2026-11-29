@@ -491,13 +491,16 @@ namespace astia::ext4 {
         u32  checksum_seed() const;
         bool metadata_csum() const;
 
-        bool      has_journal() const;
-        bool      has_bigalloc() const;
-        bool      has_inline_data() const;
-        bool      has_meta_bg() const;
-        u32       first_meta_bg() const;
-        bool      has_backup_super(u32 group) const;
-        u32       cluster_ratio() const;
+        bool has_journal() const;
+        bool has_bigalloc() const;
+        bool has_inline_data() const;
+        bool has_meta_bg() const;
+        u32  first_meta_bg() const;
+        bool has_backup_super(u32 group) const;
+        u32  cluster_ratio() const;
+        /// Blocks covered by one allocation unit: one cluster on a bigalloc
+        /// volume, otherwise one block.
+        u32       allocation_unit() const;
         u32       journal_inum() const;
         const u8* journal_uuid() const;
         bool      journal_clean() const;

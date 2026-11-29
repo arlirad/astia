@@ -20,11 +20,13 @@ kernel filesystem registry from `module_main.cpp`.
   `filetype` feature mount read-write, including legacy ext2/ext3 layouts
   without the extents feature: ext3 (`has_journal`) replays and attaches its
   journal exactly like ext4, while ext2 without a journal writes through the
-  direct block path. Bigalloc images are accepted read-only: a dirty journal is
-  replayed first, then the mount is declared read-only without journal attach
-  or orphan processing. Inline-data images (`INCOMPAT_INLINE_DATA`) mount
-  read-write when the `filetype` and `extents` features are present: reads use
-  the inode-body layout (`i_block` plus the `system.data` attribute) directly,
+  direct block path. Bigalloc images (`RO_COMPAT_BIGALLOC`) mount read-write
+  when `filetype` and `extents` are present: the block bitmap, allocator and
+  group free counts work in clusters, the superblock free count stays in
+  blocks (clusters × ratio), and the extent tree stays in block units.
+  Inline-data images (`INCOMPAT_INLINE_DATA`) mount read-write when the
+  `filetype` and `extents` features are present: reads use the inode-body
+  layout (`i_block` plus the `system.data` attribute) directly,
   and the first mutation of an inline inode de-inlines it before the normal
   extent paths run. A filesystem without `filetype` remains read-only, and so
   does inline data without `extents`. MMP images
@@ -185,16 +187,24 @@ table of 64 open inodes; opening another inode when it is full fails.
   allocated for `e2fsck`. Truncate clears and writes the parent pointer (or
   the inode) before freeing children, so a failed parent write can never
   leave a reachable pointer to a freed block.
-- Bigalloc images mount read-only. `RO_COMPAT_BIGALLOC` is accepted and the
+- Bigalloc images mount read-write. `RO_COMPAT_BIGALLOC` is accepted and the
   cluster geometry is validated: `s_log_cluster_size` is at least
   `s_log_block_size` with a ratio of at most 2^16,
   `s_blocks_per_group` is an exact multiple of that ratio, and
   `s_clusters_per_group == s_blocks_per_group / ratio`. `cluster_ratio()`
-  exposes that ratio. The on-disk extent tree remains in block units (the
-  cluster-unit extent proposal never landed in ext4 or e2fsprogs), so reads
-  reuse the existing block mapper, including directory and journal inodes;
-  cluster allocation, truncate and free are refused and writes return
-  `-EROFS`.
+  exposes that ratio and `allocation_unit()` the number of blocks one
+  allocation owns. Space is cluster-granular: one block-bitmap bit covers a
+  cluster, the bitmap checksum covers `s_clusters_per_group / 8` bytes, group
+  descriptors count free clusters and the superblock keeps its free count in
+  blocks (clusters × ratio). `free_block` rejects an unaligned block and
+  refuses a cluster that contains reserved metadata; a lazy `BLOCK_UNINIT`
+  group is rebuilt in cluster units. The on-disk extent tree remains in block
+  units (the cluster-unit extent proposal never landed in ext4 or e2fsprogs)
+  and stores exact, contiguously merged block lengths. `i_blocks` charges one
+  whole cluster per cluster the inode touches, extent-tree nodes included, and
+  a truncate frees whole clusters while keeping the partial tail cluster
+  allocated and charged. Writes and frees through an indirect-pointer inode
+  are refused, because only extents can describe cluster ownership.
 - Stock `mke2fs` layouts mount read-write: `flex_bg` allocation, 64-byte group
   descriptors with the `64bit` feature, and `metadata_csum_seed` are supported.
   `RO_COMPAT_ORPHAN_PRESENT` is accepted and its pending orphans are cleaned up
@@ -283,10 +293,15 @@ table of 64 open inodes; opening another inode when it is full fails.
   200 KiB indirect-block file and compares it byte for byte, then unmounts
   with `e2fsck -fn` over both the fixture and the written image. A
   filetype-less phase reads `plain.txt` read-only. A bigalloc phase
-  (`-b 4096 -O bigalloc -C 16384`)
-  mounts read-only, reads the same 200 KiB patterned file and `plain.txt`,
-  asserts the image is byte-identical after the mount, and runs `e2fsck -fn`
-  on both images. An `inline_data` phase (`-O inline_data`) creates a 30-byte
+  (`-b 4096 -O bigalloc -C 16384`) mounts read-write and reads the same
+  200 KiB patterned file and `plain.txt`; a second run creates a 200 KiB
+  patterned file (spanning clusters), appends 50 KiB, rereads the 250 KiB,
+  truncates to 100 KiB and verifies the prefix, then exercises
+  `mkdir`/create/read/unlink in a new directory. `e2fsck -fn` accepts every
+  written image, `debugfs stat` shows a cluster-aligned extent and an
+  `i_blocks` count of seven 16 KiB clusters, and the dumped 100 KiB file
+  compares equal to the expected pattern.
+  An `inline_data` phase (`-O inline_data`) creates a 30-byte
   inline file, a 100-byte inline file whose tail lives in `system.data`, a
   200-byte file that spills to normal blocks, and the inline directories
   `/inl` and `/dir`; `debugfs` checks the inline flag and value size, the tool

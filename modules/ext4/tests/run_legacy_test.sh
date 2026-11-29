@@ -114,9 +114,10 @@ if [ "$plain" != 'filetype-less ext2 payload' ]; then
     exit 1
 fi
 
-echo "== ext4: bigalloc cluster read =="
+echo "== ext4: bigalloc cluster read and write =="
 bigalloc=${work}/legacy-bigalloc.img
 bigalloc_out=${work}/legacy-bigalloc-out.img
+bigalloc_rw=${work}/legacy-bigalloc-rw.img
 
 if E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 4096 \
     -O bigalloc -C 16384 -I 256 -d "$root" "$bigalloc" 64M; then
@@ -128,14 +129,63 @@ if E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 4096 \
         exit 1
     fi
 
-    run_tool legacy-read "$bigalloc" "$bigalloc_out" \
+    run_tool legacy-rw-read "$bigalloc" "$bigalloc_out" \
         "${work}/legacy-bigalloc.log"
 
-    e2fsck -fn "$bigalloc"
     e2fsck -fn "$bigalloc_out"
 
-    if ! cmp -s "$bigalloc" "$bigalloc_out"; then
-        echo "bigalloc image changed during a read-only mount" >&2
+    run_tool bigalloc-rw "$bigalloc_out" "$bigalloc_rw" \
+        "${work}/legacy-bigalloc-rw.log"
+
+    e2fsck -fn "$bigalloc_rw"
+
+    cluster_stat=$(debugfs -R 'stat /cluster.bin' "$bigalloc_rw" 2>/dev/null)
+    printf '%s\n' "$cluster_stat"
+
+    if ! printf '%s\n' "$cluster_stat" | grep -q 'Size: 102400'; then
+        echo "/cluster.bin was not truncated to 100 KiB" >&2
+        exit 1
+    fi
+
+    if ! printf '%s\n' "$cluster_stat" | grep -q 'Blockcount: 224'; then
+        echo "/cluster.bin i_blocks does not charge seven 16 KiB clusters" >&2
+        exit 1
+    fi
+
+    if ! printf '%s\n' "$cluster_stat" | grep -q '(0-24):'; then
+        echo "/cluster.bin extents do not cover its 25 blocks" >&2
+        exit 1
+    fi
+
+    cluster_start=$(printf '%s\n' "$cluster_stat" |
+        sed -n 's/.*(0-24):\([0-9]*\)-[0-9]*.*/\1/p')
+
+    case "$cluster_start" in
+    '' | *[!0-9]*)
+        echo "could not read /cluster.bin's first physical block" >&2
+        exit 1
+        ;;
+    esac
+
+    if [ $((cluster_start % 4)) -ne 0 ]; then
+        echo "/cluster.bin extent is not cluster aligned: ${cluster_start}" >&2
+        exit 1
+    fi
+
+    write_pattern "${work}/bigalloc-truncated.expected" $((100 * 1024))
+
+    debugfs -R "dump /cluster.bin ${work}/bigalloc-truncated.actual" "$bigalloc_rw" \
+        >/dev/null 2>&1
+
+    if ! cmp -s "${work}/bigalloc-truncated.expected" \
+        "${work}/bigalloc-truncated.actual"; then
+        echo "/cluster.bin content mismatch after cluster truncate" >&2
+        exit 1
+    fi
+
+    if ! debugfs -R 'ls -l /' "$bigalloc_rw" 2>/dev/null | grep -Eq \
+        '(^|[[:space:]])clusterdir([[:space:]]|$)'; then
+        echo "/clusterdir is missing after the bigalloc write phase" >&2
         exit 1
     fi
 else

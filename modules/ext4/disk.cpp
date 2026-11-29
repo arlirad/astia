@@ -1705,6 +1705,10 @@ namespace astia::ext4 {
         return 1u << (log_cluster_size_value - log_block_size_value);
     }
 
+    u32 volume::allocation_unit() const {
+        return has_bigalloc() ? cluster_ratio() : 1;
+    }
+
     bool volume::has_extents_feature() const {
         return (_sb.feature_incompat() & incompat_extents) != 0;
     }

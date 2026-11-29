@@ -79,14 +79,22 @@ while reads continue. A journaled transaction is then aborted or replayed on
 the next mount; an ext2 image has no rollback path, so an interrupted update is
 left for `e2fsck`, exactly as ext2 itself leaves it, and the mount stops
 writing immediately to bound the damage. Bigalloc filesystems accept
-`RO_COMPAT_BIGALLOC` and mount read-only after the journal is replayed when the
-device is writable; `s_log_cluster_size` must not be smaller than
+`RO_COMPAT_BIGALLOC` and mount read-write after the journal is replayed when
+the device is writable; `s_log_cluster_size` must not be smaller than
 `s_log_block_size`, the cluster ratio must not exceed 2^16,
 `s_blocks_per_group` must be an exact multiple of that ratio, and
-`s_clusters_per_group` must equal `s_blocks_per_group / ratio`. The extent tree
-is still block-unit on disk (cluster-unit extents never landed in ext4), so the
-block mapper serves file, directory and journal reads unchanged; allocation,
-truncate and free refuse a bigalloc volume and every write returns `-EROFS`.
+`s_clusters_per_group` must equal `s_blocks_per_group / ratio`. Space is
+cluster-granular: one block-bitmap bit and its `s_clusters_per_group / 8`-byte
+checksum cover a cluster, group descriptors count free clusters while the
+superblock keeps its free count in blocks (clusters × ratio), and a lazy
+`BLOCK_UNINIT` group is rebuilt in cluster units. The extent tree is still
+block-unit on disk (cluster-unit extents never landed in ext4), so reads reuse
+the existing block mapper unchanged and writes store exact, contiguously
+merged block lengths. `i_blocks` charges one whole cluster per cluster the
+inode touches, extent-tree nodes included; a truncate frees only whole
+clusters and keeps the partial tail cluster allocated and charged. An indirect
+inode cannot describe cluster ownership, so a write or free through one is
+refused on a bigalloc volume. Inline and no-filetype images stay read-only.
 
 Inline-data filesystems (`INCOMPAT_INLINE_DATA`) are read-write when
 `filetype` and `extents` are present (without `extents` the mount stays

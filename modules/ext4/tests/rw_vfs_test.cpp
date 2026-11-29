@@ -44,6 +44,9 @@ namespace {
     constexpr u32 inline_tiny_size           = 10;
     constexpr u32 inline_block_size          = 200;
     constexpr u32 inline_append_size         = 50;
+    constexpr u32 bigalloc_initial_size      = 200 * 1024;
+    constexpr u32 bigalloc_appended_size     = 250 * 1024;
+    constexpr u32 bigalloc_truncated_size    = 100 * 1024;
 
     u8 payload[payload_size];
     u8 readback[payload_size];
@@ -1101,6 +1104,127 @@ int main(int argc, char** argv) {
         if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
                    "unmount truncate-zero inline image") ||
             !check(fake_device.store(output), "store truncate-zero inline image"))
+            return 1;
+
+        std::printf("OK\n");
+
+        return 0;
+    }
+
+    if (std::strcmp(mode, "bigalloc-rw") == 0) {
+        if (!initialize_runtime())
+            return 1;
+
+        if (!check(!astia::fs::read_only_path("/tmp/ext4"),
+                   "bigalloc mount is writable") ||
+            !verify_legacy_files(true))
+            return 1;
+
+        auto cluster = astia::fs::open("/tmp/ext4/cluster.bin",
+                                       ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+
+        if (!check_handle(cluster, "create cluster.bin") ||
+            !check(cluster.get() != nullptr &&
+                       write_pattern(*cluster, ext3_buffer, bigalloc_initial_size, 0),
+                   "write cluster.bin") ||
+            !check(cluster->size() == static_cast<long>(bigalloc_initial_size),
+                   "cluster.bin size") ||
+            !check(write_pattern(*cluster, ext3_buffer,
+                                 bigalloc_appended_size - bigalloc_initial_size,
+                                 bigalloc_initial_size),
+                   "append cluster.bin") ||
+            !check(cluster->size() == static_cast<long>(bigalloc_appended_size),
+                   "appended cluster.bin size"))
+            return 1;
+
+        cluster = {};
+
+        auto reread = astia::fs::open("/tmp/ext4/cluster.bin", ASTIA_AIO_O_RDONLY);
+
+        if (!check_handle(reread, "reopen cluster.bin") ||
+            !check(reread.get() != nullptr &&
+                       reread->read(ext3_readback, bigalloc_appended_size) ==
+                           static_cast<long>(bigalloc_appended_size),
+                   "read cluster.bin") ||
+            !check(verify_payload_prefix(ext3_readback, bigalloc_appended_size),
+                   "cluster.bin matches pattern"))
+            return 1;
+
+        reread = {};
+
+        auto truncated = astia::fs::open("/tmp/ext4/cluster.bin", ASTIA_AIO_O_RDWR);
+
+        if (!check_handle(truncated, "reopen cluster.bin for truncate") ||
+            !check(truncated.get() != nullptr &&
+                       truncated->truncate(bigalloc_truncated_size) == 0,
+                   "truncate cluster.bin") ||
+            !check(truncated.get() != nullptr &&
+                       truncated->size() == static_cast<long>(bigalloc_truncated_size),
+                   "truncated cluster.bin size"))
+            return 1;
+
+        truncated = {};
+
+        auto prefix = astia::fs::open("/tmp/ext4/cluster.bin", ASTIA_AIO_O_RDONLY);
+
+        if (!check_handle(prefix, "reopen truncated cluster.bin") ||
+            !check(prefix.get() != nullptr &&
+                       prefix->read(ext3_readback, bigalloc_truncated_size) ==
+                           static_cast<long>(bigalloc_truncated_size),
+                   "read truncated cluster.bin") ||
+            !check(verify_payload_prefix(ext3_readback, bigalloc_truncated_size),
+                   "truncated cluster.bin matches prefix"))
+            return 1;
+
+        prefix = {};
+
+        if (!check(astia::fs::make_directory(
+                       "/tmp/ext4/clusterdir",
+                       astia::fs::file_mode(astia::fs::directory_dir,
+                                            astia::fs::file_permissions(0755))) == 0,
+                   "mkdir clusterdir"))
+            return 1;
+
+        const char* child_text = "bigalloc cluster child\n";
+
+        const u32 child_length = static_cast<u32>(std::strlen(child_text));
+
+        auto child = astia::fs::open("/tmp/ext4/clusterdir/child.txt",
+                                     ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY);
+
+        if (!check_handle(child, "create clusterdir/child.txt") ||
+            !check(child.get() != nullptr && child->write(child_text, child_length) ==
+                                                 static_cast<long>(child_length),
+                   "write clusterdir/child.txt"))
+            return 1;
+
+        child = {};
+
+        auto child_read =
+            astia::fs::open("/tmp/ext4/clusterdir/child.txt", ASTIA_AIO_O_RDONLY);
+
+        char child_back[64]{};
+
+        if (!check_handle(child_read, "reopen clusterdir/child.txt") ||
+            !check(child_read.get() != nullptr &&
+                       child_read->read(child_back, sizeof child_back) ==
+                           static_cast<long>(child_length),
+                   "read clusterdir/child.txt") ||
+            !check(std::strcmp(child_back, child_text) == 0,
+                   "clusterdir/child.txt content"))
+            return 1;
+
+        child_read = {};
+
+        if (!check(astia::fs::remove_path("/tmp/ext4/clusterdir/child.txt", false) == 0,
+                   "unlink clusterdir/child.txt") ||
+            !check(astia::fs::node_type("/tmp/ext4/clusterdir/child.txt") ==
+                       astia::fs::directory_unknown,
+                   "clusterdir/child.txt is gone"))
+            return 1;
+
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0, "unmount bigalloc image") ||
+            !check(fake_device.store(output), "store bigalloc image"))
             return 1;
 
         std::printf("OK\n");
