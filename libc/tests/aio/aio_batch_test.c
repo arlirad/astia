@@ -137,6 +137,12 @@ long fio_test_ring_submit(astia_rings* ring, uint32_t entries) {
     return (long) count;
 }
 
+long fio_test_ring_destroy(astia_rings* ring) {
+    (void) ring;
+
+    return 0;
+}
+
 long fio_test_ring_yield(void) {
     return 0;
 }

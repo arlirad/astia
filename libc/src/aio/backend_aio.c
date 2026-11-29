@@ -187,11 +187,11 @@ static long settle(void) {
 
         fio_cq_unlock(state);
 
-        rc = astia_io_submit(g_ring, 1);
+        rc = FIO_RING_SUBMIT(g_ring, 1);
         if (rc < 0)
             return rc;
 
-        (void) astia_yield();
+        (void) FIO_RING_YIELD();
     }
 }
 
@@ -257,7 +257,7 @@ static long transact(uint32_t op, int32_t fd, uint64_t off, const void* addr,
     if (s == NULL) {
         /* Full SQ means the kernel has not drained earlier entries —
            kick it and retry once.  Unreachable while operations are 1:1. */
-        (void) astia_io_submit(r, 1);
+        (void) FIO_RING_SUBMIT(r, 1);
 
         s = astia_sqe_slot(r);
         if (s == NULL)
@@ -277,7 +277,7 @@ static long transact(uint32_t op, int32_t fd, uint64_t off, const void* addr,
 
     astia_sq_publish(r, 1);
 
-    rc = astia_io_submit(r, 1);
+    rc = FIO_RING_SUBMIT(r, 1);
     if (rc < 0) {
         /* The kick failed after publish: the SQE may or may not be in
            flight.  One retry — resubmitting an already-consumed entry
@@ -285,7 +285,7 @@ static long transact(uint32_t op, int32_t fd, uint64_t off, const void* addr,
            the next transaction settles it before touching the queue,
            so no operation is ever applied twice and no waiter can hang
            on a completion that will never come. */
-        rc = astia_io_submit(r, 1);
+        rc = FIO_RING_SUBMIT(r, 1);
         if (rc < 0) {
             g_inflight = tag;
 
@@ -306,11 +306,11 @@ static long transact(uint32_t op, int32_t fd, uint64_t off, const void* addr,
         if (c == NULL) {
             fio_cq_unlock(state);
 
-            rc = astia_io_submit(r, 0);
+            rc = FIO_RING_SUBMIT(r, 0);
             if (rc < 0)
                 return rc;
 
-            (void) astia_yield();
+            (void) FIO_RING_YIELD();
             continue;
         }
 
@@ -362,7 +362,7 @@ static long aio_submit_op(uint32_t op, int fd, uint32_t op_flags, uint64_t off,
     r = g_ring;
     s = astia_sqe_slot(r);
     if (s == NULL) {
-        rc = astia_io_submit(r, 0);
+        rc = FIO_RING_SUBMIT(r, 0);
         if (rc < 0)
             return rc;
 
@@ -385,9 +385,9 @@ static long aio_submit_op(uint32_t op, int fd, uint32_t op_flags, uint64_t off,
 
     astia_sq_publish(r, 1);
 
-    rc = astia_io_submit(r, 1);
+    rc = FIO_RING_SUBMIT(r, 1);
     if (rc < 0) {
-        rc = astia_io_submit(r, 1);
+        rc = FIO_RING_SUBMIT(r, 1);
         if (rc < 0) {
             g_inflight = tag;
 
@@ -475,40 +475,59 @@ long __astia_fio_aio_result(void* ring, uint64_t tag, long* result) {
         fio_cq_unlock(state);
     }
 
-    rc = astia_io_submit(r, 0);
+    rc = FIO_RING_SUBMIT(r, 0);
 
     return rc < 0 ? rc : 0;
 }
 
-void __astia_fio_prepare_exec(void) {
-    if (g_ring != NULL)
-        (void) astia_io_destroy(g_ring);
+/* Destroy one lazily acquired ring and forget its handle.  Every acquired
+   ring slot is process-owned and must be balanced with an explicit destroy:
+   dropping the handle alone leaves the kernel slot and its mapping behind. */
+static void fio_release_ring(astia_rings** ring) {
+    if (*ring != NULL)
+        (void) FIO_RING_DESTROY(*ring);
 
-    g_ring            = NULL;
-    g_inflight        = 0;
-    g_tag             = 0;
-    g_signal_ring     = NULL;
-    g_signal_tag      = 0;
-    g_signal_inflight = 0;
+    *ring = NULL;
+}
+
+/* Tear down every ring this thread may hold — the normal ring and the
+   separate signal-handler transaction ring — exactly once.  The two can
+   never be the same slot, but guard the aliasing case so a future change
+   cannot double-destroy. */
+static void fio_release_rings(void) {
+    if (g_signal_ring == g_ring)
+        g_signal_ring = NULL;
+
+    fio_release_ring(&g_ring);
+    fio_release_ring(&g_signal_ring);
+
+    g_inflight           = 0;
+    g_tag                = 0;
+    g_signal_tag         = 0;
+    g_signal_inflight    = 0;
+    g_signal_transaction = 0;
 
     fio_cq_reset(&g_signal_cq_state);
+}
+
+void __astia_fio_prepare_exec(void) {
+    /* Exec replaces the image and the process keeps its identity.  Drop both
+       handles before the kernel builds the new address space; the new image
+       starts with clean counters and acquires its own ring lazily.  Exec is
+       single-threaded by kernel contract, so the process-wide deferred table
+       can be reset here too. */
+    fio_release_rings();
+
+    fio_cq_reset(&g_cq_state);
 }
 
 void __astia_fio_prepare_fork(void) {
     /* The ring mapping and its kernel slot are process-owned.  Do not carry
        either side of that ownership across fork: both continuations lazily
-       acquire a private ring before their next file operation. */
-    if (g_ring != NULL)
-        (void) astia_io_destroy(g_ring);
-
-    g_ring            = NULL;
-    g_inflight        = 0;
-    g_tag             = 0;
-    g_signal_ring     = NULL;
-    g_signal_tag      = 0;
-    g_signal_inflight = 0;
-
-    fio_cq_reset(&g_signal_cq_state);
+       acquire a private ring before their next file operation.  The global
+       deferred table belongs to the forking process and is left for
+       __astia_fio_after_fork() to reset in the child. */
+    fio_release_rings();
 }
 
 long __astia_fio_open(const char* path, int flags, int mode) {
@@ -1163,7 +1182,7 @@ long __astia_fio_poll(struct pollfd* fds, size_t count, int timeout_ms) {
         ++submitted;
     }
 
-    rc = astia_io_submit(r, (uint32_t) submitted);
+    rc = FIO_RING_SUBMIT(r, (uint32_t) submitted);
     if (rc < 0)
         goto cancel;
 
@@ -1241,11 +1260,11 @@ long __astia_fio_poll(struct pollfd* fds, size_t count, int timeout_ms) {
         }
 
         if (blocked || !stop) {
-            rc = astia_io_submit(r, 0);
+            rc = FIO_RING_SUBMIT(r, 0);
             if (rc < 0)
                 goto cancel;
 
-            (void) astia_yield();
+            (void) FIO_RING_YIELD();
         }
     }
 
@@ -1269,11 +1288,11 @@ cancel:
                 break;
             }
 
-            rc = astia_io_submit(r, 0);
+            rc = FIO_RING_SUBMIT(r, 0);
             if (rc < 0)
                 goto cancel_wait;
 
-            (void) astia_yield();
+            (void) FIO_RING_YIELD();
         }
     }
 
@@ -1292,11 +1311,11 @@ cancel:
                 break;
             }
 
-            rc = astia_io_submit(r, 0);
+            rc = FIO_RING_SUBMIT(r, 0);
             if (rc < 0)
                 goto cancel_wait;
 
-            (void) astia_yield();
+            (void) FIO_RING_YIELD();
         }
     }
 
@@ -1305,7 +1324,7 @@ cancel_wait:
     while (cancel_submitted < cancel_count || pending_count != 0 ||
            cancel_acks < cancel_count) {
         if (cancel_submitted < cancel_count) {
-            rc = astia_io_submit(r, (uint32_t) (cancel_count - cancel_submitted));
+            rc = FIO_RING_SUBMIT(r, (uint32_t) (cancel_count - cancel_submitted));
             if (rc < 0)
                 break;
 
@@ -1381,8 +1400,8 @@ cancel_wait:
             cancel_acks == cancel_count)
             break;
 
-        (void) astia_io_submit(r, 0);
-        (void) astia_yield();
+        (void) FIO_RING_SUBMIT(r, 0);
+        (void) FIO_RING_YIELD();
     }
 
     if (rc < 0 && ready_count == 0)
