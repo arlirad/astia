@@ -1,3 +1,5 @@
+#include "internal/strerror_table.h"
+
 #include <ctype.h>
 #include <errno.h>
 #include <stdlib.h>
@@ -434,92 +436,13 @@ char* rindex(const char* string, int character) {
 
 static const char* strerror_message(int errnum) {
     switch (errnum) {
+#define ASTIA_STRERROR_CASE(name, message) \
+    case name:                             \
+        return message;
+        ASTIA_STRERROR_TABLE(ASTIA_STRERROR_CASE)
+#undef ASTIA_STRERROR_CASE
     case 0:
         return "Success";
-    case EPERM:
-        return "Operation not permitted";
-    case ENOENT:
-        return "No such file or directory";
-    case ESRCH:
-        return "No such process";
-    case EINTR:
-        return "Interrupted function call";
-    case EIO:
-        return "Input/output error";
-    case EBADF:
-        return "Bad file descriptor";
-    case ECHILD:
-        return "No child processes";
-    case EAGAIN:
-        return "Resource temporarily unavailable";
-    case ENOMEM:
-        return "Cannot allocate memory";
-    case EACCES:
-        return "Permission denied";
-    case EEXIST:
-        return "File exists";
-    case ENOTDIR:
-        return "Not a directory";
-    case EISDIR:
-        return "Is a directory";
-    case ENOTTY:
-        return "Inappropriate ioctl for device";
-    case ENXIO:
-        return "No such device or address";
-    case ENODEV:
-        return "No such device";
-    case EINVAL:
-        return "Invalid argument";
-    case EAFNOSUPPORT:
-        return "Address family not supported";
-    case ENETUNREACH:
-        return "Network is unreachable";
-    case ENOTSUP:
-        return "Operation not supported";
-    case EMFILE:
-        return "Too many open files";
-    case ENOSPC:
-        return "No space left on device";
-    case EPIPE:
-        return "Broken pipe";
-    case EDOM:
-        return "Numerical argument out of domain";
-    case ERANGE:
-        return "Numerical result out of range";
-    case ENOSYS:
-        return "Function not implemented";
-    case ETIMEDOUT:
-        return "Connection timed out";
-    case ECANCELED:
-        return "Operation canceled";
-    case EILSEQ:
-        return "Illegal byte sequence";
-    case ENOTSOCK:
-        return "Socket operation on non-socket";
-    case EPROTOTYPE:
-        return "Protocol wrong type for socket";
-    case ENOPROTOOPT:
-        return "Protocol not available";
-    case EPROTONOSUPPORT:
-        return "Protocol not supported";
-    case EPFNOSUPPORT:
-        return "Protocol family not supported";
-    case EADDRINUSE:
-        return "Address already in use";
-    case ENOTCONN:
-        return "Transport endpoint is not connected";
-    case EISCONN:
-        return "Transport endpoint is already connected";
-    case ECONNABORTED:
-        return "Software caused connection abort";
-    case ECONNRESET:
-        return "Connection reset by peer";
-    case ECONNREFUSED:
-        return "Connection refused";
-    case EINPROGRESS:
-        return "Operation now in progress";
-    case EALREADY:
-        return "Operation already in progress";
     default:
         return "Unknown error";
     }

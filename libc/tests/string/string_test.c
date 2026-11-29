@@ -1,5 +1,8 @@
+#include "internal/strerror_table.h"
+
 #include <assert.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -160,7 +163,58 @@ static void test_strerror(void) {
     CHECK(strcmp(strerror(ERANGE), "Numerical result out of range") == 0);
     CHECK(strcmp(strerror(EDOM), "Numerical argument out of domain") == 0);
     CHECK(strcmp(strerror(ENOTTY), "Inappropriate ioctl for device") == 0);
+    CHECK(strcmp(strerror(0), "Success") == 0);
     CHECK(strcmp(strerror(123456), "Unknown error") == 0);
+    CHECK(strerror(123456) == strerror(123456));
+    CHECK(strcmp(strerror(INT_MAX), "Unknown error") == 0);
+    CHECK(strerror(INT_MAX) != NULL);
+
+    CHECK(strcmp(strerror(E2BIG), "Argument list too long") == 0);
+    CHECK(strcmp(strerror(ENOEXEC), "Exec format error") == 0);
+    CHECK(strcmp(strerror(EFAULT), "Bad address") == 0);
+    CHECK(strcmp(strerror(EBUSY), "Device or resource busy") == 0);
+    CHECK(strcmp(strerror(EXDEV), "Invalid cross-device link") == 0);
+    CHECK(strcmp(strerror(ENFILE), "Too many open files in system") == 0);
+    CHECK(strcmp(strerror(EFBIG), "File too large") == 0);
+    CHECK(strcmp(strerror(ESPIPE), "Illegal seek") == 0);
+    CHECK(strcmp(strerror(EROFS), "Read-only file system") == 0);
+    CHECK(strcmp(strerror(EMLINK), "Too many links") == 0);
+    CHECK(strcmp(strerror(EDEADLK), "Resource deadlock avoided") == 0);
+    CHECK(strcmp(strerror(ENAMETOOLONG), "File name too long") == 0);
+    CHECK(strcmp(strerror(ENOTEMPTY), "Directory not empty") == 0);
+    CHECK(strcmp(strerror(ELOOP), "Too many levels of symbolic links") == 0);
+    CHECK(strcmp(strerror(EOVERFLOW), "Value too large for defined data type") == 0);
+    CHECK(strcmp(strerror(ECONNREFUSED), "Connection refused") == 0);
+    CHECK(strcmp(strerror(EADDRINUSE), "Address already in use") == 0);
+    CHECK(strcmp(strerror(ENETUNREACH), "Network is unreachable") == 0);
+    CHECK(strcmp(strerror(EPROTONOSUPPORT), "Protocol not supported") == 0);
+    CHECK(strcmp(strerror(ENOTSUP), "Operation not supported") == 0);
+    CHECK(strcmp(strerror(EWOULDBLOCK), strerror(EAGAIN)) == 0);
+    CHECK(strcmp(strerror(EOPNOTSUPP), strerror(ENOTSUP)) == 0);
+}
+
+static void test_strerror_all_errnos(void) {
+    static const struct {
+        int         code;
+        const char* message;
+    } expected[] = {
+#define ASTIA_STRERROR_EXPECT(name, message) {name, message},
+        ASTIA_STRERROR_TABLE(ASTIA_STRERROR_EXPECT)
+#undef ASTIA_STRERROR_EXPECT
+    };
+
+    char buffer[64];
+
+    for (size_t i = 0; i < sizeof expected / sizeof expected[0]; i++) {
+        const char* message = strerror(expected[i].code);
+
+        CHECK(message != NULL);
+        CHECK(strcmp(message, "Unknown error") != 0);
+        CHECK(expected[i].message != NULL && expected[i].message[0] != '\0');
+        CHECK(strcmp(message, expected[i].message) == 0);
+        CHECK(strerror_r(expected[i].code, buffer, sizeof buffer) == 0);
+        CHECK(strcmp(buffer, expected[i].message) == 0);
+    }
 }
 
 static void test_strerror_r(void) {
@@ -224,6 +278,7 @@ int main(void) {
     test_strtok();
     test_strings_aliases();
     test_strerror();
+    test_strerror_all_errnos();
     test_strerror_r();
 
     if (fails)
