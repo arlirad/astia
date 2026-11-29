@@ -1,4 +1,392 @@
 {
+  "section1": {
+    "pages": [
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "basename",
+        "slug": "docs-basename-1",
+        "aliases": [
+          "docs-1-basename"
+        ],
+        "title": "basename(1)",
+        "sourcePath": "docs/1/basename.md",
+        "source": "utils/coreutils/src/basename.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "cat",
+        "slug": "docs-cat-1",
+        "aliases": [
+          "docs-1-cat"
+        ],
+        "title": "cat(1)",
+        "sourcePath": "docs/1/cat.md",
+        "source": "utils/coreutils/src/cat.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "chmod",
+        "slug": "docs-chmod-1",
+        "aliases": [
+          "docs-1-chmod"
+        ],
+        "title": "chmod(1)",
+        "sourcePath": "docs/1/chmod.md",
+        "source": "utils/coreutils/src/chmod.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "cp",
+        "slug": "docs-cp-1",
+        "aliases": [
+          "docs-1-cp"
+        ],
+        "title": "cp(1)",
+        "sourcePath": "docs/1/cp.md",
+        "source": "utils/coreutils/src/cp.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "cut",
+        "slug": "docs-cut-1",
+        "aliases": [
+          "docs-1-cut"
+        ],
+        "title": "cut(1)",
+        "sourcePath": "docs/1/cut.md",
+        "source": "utils/coreutils/src/cut.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "daemonctl",
+        "slug": "docs-daemonctl-1",
+        "aliases": [
+          "docs-1-daemonctl"
+        ],
+        "title": "daemonctl(1)",
+        "sourcePath": "docs/1/daemonctl.md",
+        "source": "utils/coreutils/src/daemonctl.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "dirname",
+        "slug": "docs-dirname-1",
+        "aliases": [
+          "docs-1-dirname"
+        ],
+        "title": "dirname(1)",
+        "sourcePath": "docs/1/dirname.md",
+        "source": "utils/coreutils/src/dirname.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "echo",
+        "slug": "docs-echo-1",
+        "aliases": [
+          "docs-1-echo"
+        ],
+        "title": "echo(1)",
+        "sourcePath": "docs/1/echo.md",
+        "source": "utils/coreutils/src/echo.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "env",
+        "slug": "docs-env-1",
+        "aliases": [
+          "docs-1-env"
+        ],
+        "title": "env(1)",
+        "sourcePath": "docs/1/env.md",
+        "source": "utils/coreutils/src/env.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "false",
+        "slug": "docs-false-1",
+        "aliases": [
+          "docs-1-false"
+        ],
+        "title": "false(1)",
+        "sourcePath": "docs/1/false.md",
+        "source": "utils/coreutils/src/false.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "find",
+        "slug": "docs-find-1",
+        "aliases": [
+          "docs-1-find"
+        ],
+        "title": "find(1)",
+        "sourcePath": "docs/1/find.md",
+        "source": "utils/coreutils/src/find.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "grep",
+        "slug": "docs-grep-1",
+        "aliases": [
+          "docs-1-grep"
+        ],
+        "title": "grep(1)",
+        "sourcePath": "docs/1/grep.md",
+        "source": "utils/coreutils/src/grep.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "head",
+        "slug": "docs-head-1",
+        "aliases": [
+          "docs-1-head"
+        ],
+        "title": "head(1)",
+        "sourcePath": "docs/1/head.md",
+        "source": "utils/coreutils/src/head.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "id",
+        "slug": "docs-id-1",
+        "aliases": [
+          "docs-1-id"
+        ],
+        "title": "id(1)",
+        "sourcePath": "docs/1/id.md",
+        "source": "utils/coreutils/src/id.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "ln",
+        "slug": "docs-ln-1",
+        "aliases": [
+          "docs-1-ln"
+        ],
+        "title": "ln(1)",
+        "sourcePath": "docs/1/ln.md",
+        "source": "utils/coreutils/src/ln.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "login",
+        "slug": "docs-login-1",
+        "aliases": [
+          "docs-1-login"
+        ],
+        "title": "login(1)",
+        "sourcePath": "docs/1/login.md",
+        "source": "utils/coreutils/src/login.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "ls",
+        "slug": "docs-ls-1",
+        "aliases": [
+          "docs-1-ls"
+        ],
+        "title": "ls(1)",
+        "sourcePath": "docs/1/ls.md",
+        "source": "utils/coreutils/src/ls.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "mkdir",
+        "slug": "docs-mkdir-1",
+        "aliases": [
+          "docs-1-mkdir"
+        ],
+        "title": "mkdir(1)",
+        "sourcePath": "docs/1/mkdir.md",
+        "source": "utils/coreutils/src/mkdir.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "mv",
+        "slug": "docs-mv-1",
+        "aliases": [
+          "docs-1-mv"
+        ],
+        "title": "mv(1)",
+        "sourcePath": "docs/1/mv.md",
+        "source": "utils/coreutils/src/mv.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "poweroff",
+        "slug": "docs-poweroff-1",
+        "aliases": [
+          "docs-1-poweroff"
+        ],
+        "title": "poweroff(1)",
+        "sourcePath": "docs/1/poweroff.md",
+        "source": "utils/coreutils/src/poweroff.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "ps",
+        "slug": "docs-ps-1",
+        "aliases": [
+          "docs-1-ps"
+        ],
+        "title": "ps(1)",
+        "sourcePath": "docs/1/ps.md",
+        "source": "utils/coreutils/src/ps.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "pwd",
+        "slug": "docs-pwd-1",
+        "aliases": [
+          "docs-1-pwd"
+        ],
+        "title": "pwd(1)",
+        "sourcePath": "docs/1/pwd.md",
+        "source": "utils/coreutils/src/pwd.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "readlink",
+        "slug": "docs-readlink-1",
+        "aliases": [
+          "docs-1-readlink"
+        ],
+        "title": "readlink(1)",
+        "sourcePath": "docs/1/readlink.md",
+        "source": "utils/coreutils/src/readlink.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "reboot",
+        "slug": "docs-reboot-1",
+        "aliases": [
+          "docs-1-reboot"
+        ],
+        "title": "reboot(1)",
+        "sourcePath": "docs/1/reboot.md",
+        "source": "utils/coreutils/src/reboot.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "rm",
+        "slug": "docs-rm-1",
+        "aliases": [
+          "docs-1-rm"
+        ],
+        "title": "rm(1)",
+        "sourcePath": "docs/1/rm.md",
+        "source": "utils/coreutils/src/rm.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "sort",
+        "slug": "docs-sort-1",
+        "aliases": [
+          "docs-1-sort"
+        ],
+        "title": "sort(1)",
+        "sourcePath": "docs/1/sort.md",
+        "source": "utils/coreutils/src/sort.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "tee",
+        "slug": "docs-tee-1",
+        "aliases": [
+          "docs-1-tee"
+        ],
+        "title": "tee(1)",
+        "sourcePath": "docs/1/tee.md",
+        "source": "utils/coreutils/src/tee.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "touch",
+        "slug": "docs-touch-1",
+        "aliases": [
+          "docs-1-touch"
+        ],
+        "title": "touch(1)",
+        "sourcePath": "docs/1/touch.md",
+        "source": "utils/coreutils/src/touch.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "true",
+        "slug": "docs-true-1",
+        "aliases": [
+          "docs-1-true"
+        ],
+        "title": "true(1)",
+        "sourcePath": "docs/1/true.md",
+        "source": "utils/coreutils/src/true.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "uname",
+        "slug": "docs-uname-1",
+        "aliases": [
+          "docs-1-uname"
+        ],
+        "title": "uname(1)",
+        "sourcePath": "docs/1/uname.md",
+        "source": "utils/coreutils/src/uname.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "whoami",
+        "slug": "docs-whoami-1",
+        "aliases": [
+          "docs-1-whoami"
+        ],
+        "title": "whoami(1)",
+        "sourcePath": "docs/1/whoami.md",
+        "source": "utils/coreutils/src/whoami.c"
+      },
+      {
+        "section": 1,
+        "kind": "command",
+        "name": "wc",
+        "slug": "docs-wc-1",
+        "aliases": [
+          "docs-1-wc"
+        ],
+        "title": "wc(1)",
+        "sourcePath": "docs/1/wc.md",
+        "source": "utils/coreutils/src/wc.c"
+      }
+    ]
+  },
   "section2": {
     "pages": [
       {

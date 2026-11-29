@@ -76,16 +76,28 @@ namespace astia::io::aio::operations {
                     co_return -EFAULT;
             }
 
+            const u64 source = msghdr_destination(header);
+
+            optional<memory::validated_user_ptr<astia_sockaddr>> source_ptr;
+
+            if (source != 0) {
+                source_ptr = memory::user_ptr<astia_sockaddr>(source).validate();
+
+                if (!source_ptr ||
+                    !memory::user_span_writable_ok_for(current, source_ptr.value.bytes()))
+                    co_return -EFAULT;
+            }
+
             auto* dgram  = dgram_for(handle);
             auto* stream = stream_for(handle);
 
             if (dgram == nullptr && stream == nullptr)
                 co_return -EOPNOTSUPP;
 
-            if (sqe.length == 0)
+            if (sqe.length == 0 && dgram == nullptr)
                 co_return header.controllen != 0 ? -EOPNOTSUPP : 0;
 
-            auto storage = mm::heap::alloc(sqe.length);
+            auto storage = mm::heap::alloc(sqe.length == 0 ? 1 : sqe.length);
             if (!storage)
                 co_return -ENOMEM;
 
@@ -112,11 +124,10 @@ namespace astia::io::aio::operations {
                 co_return static_cast<i32>(message.length);
             }
 
-            const usz moved = message.length < static_cast<i64>(kernel.size())
-                                  ? static_cast<usz>(message.length)
-                                  : kernel.size();
+            const datagram_receive resolved =
+                resolve_datagram_receive(message, kernel.size(), header.flags);
 
-            if (!memory::copy_out_for(current, span<u8>(data.data(), moved),
+            if (!memory::copy_out_for(current, span<u8>(data.data(), resolved.copied),
                                       storage.value)) {
                 mm::heap::free(storage.value);
 
@@ -148,15 +159,19 @@ namespace astia::io::aio::operations {
                     co_return -EFAULT;
             }
 
+            if (source_ptr &&
+                !memory::copy_out_for(current, source_ptr.value.bytes(), &message.source))
+                co_return -EFAULT;
+
             header.controllen = control_used;
-            header.msg_flags  = message_flags;
+            header.msg_flags  = message_flags | resolved.msg_flags;
 
             if (!memory::copy_out_for(current, header_ptr.value.bytes(), &header))
                 co_return -EFAULT;
 
             rollback.commit();
 
-            co_return static_cast<i32>(message.length);
+            co_return resolved.reported;
         }
     };
 

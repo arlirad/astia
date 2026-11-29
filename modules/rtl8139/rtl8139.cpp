@@ -25,21 +25,27 @@ namespace {
     using astia::rtl8139::pci_match;
     using astia::rtl8139::register_file;
     using astia::rtl8139::register_offset;
-    using astia::rtl8139::rx_inspect_result;
     using astia::rtl8139::rx_packet;
     using astia::rtl8139::rx_ring;
     using astia::rtl8139::tx_request;
     using astia::rtl8139::tx_ring;
     using astia::rtl8139::tx_slot_state;
 
-    constexpr uint32_t max_irq_rx_packets = 32;
-
     register_offset offset_for(uint16_t offset) {
         return static_cast<register_offset>(offset);
     }
 
+#ifdef ASTIA_RTL8139_TEARDOWN_TEST
+    struct rtl8139_test_access;
+#endif
+
     class rtl8139_controller final {
-        astia::hw::pci_device*    _pci = nullptr;
+#ifdef ASTIA_RTL8139_TEARDOWN_TEST
+        friend struct rtl8139_test_access;
+#endif
+
+        astia::hw::pci_device*    _pci        = nullptr;
+        bool                      _bus_master = false;
         register_file             _registers;
         dma_buffer                _rx_ring_dma;
         rx_ring                   _rx_ring;
@@ -57,6 +63,7 @@ namespace {
         astia::core::spinlock             _process{};
         unsigned                          _tx_selftest_reclaimed = 0;
         uint32_t                          _tx_next               = 0;
+        uint32_t                          _rx_dropped            = 0;
 
         static void tx_selftest_reclaim(void* context, const tx_request*, int status) {
             auto* controller = static_cast<rtl8139_controller*>(context);
@@ -275,43 +282,7 @@ namespace {
             return true;
         }
 
-        void recycle_rx(uint16_t next) {
-            if (_rx_ring.recycle_to(next))
-                _registers.write16(register_offset::current_address,
-                                   astia::rtl8139::capr_for_cursor(_rx_ring.cursor()));
-        }
-
-        void recycle_rx(const rx_packet& packet) {
-            if (_rx_ring.recycle(packet))
-                _registers.write16(register_offset::current_address,
-                                   astia::rtl8139::capr_for_cursor(_rx_ring.cursor()));
-        }
-
-        bool inspect_and_dispatch(rx_packet& packet) {
-            const rx_inspect_result result = _rx_ring.acquire(packet);
-
-            if (result == rx_inspect_result::empty)
-                return false;
-
-            if (result == rx_inspect_result::malformed) {
-                const uint16_t wire_length = static_cast<uint16_t>(
-                    astia::rtl8139::ring_byte(rx_buffer(), _rx_ring.cursor() + 2) |
-                    static_cast<uint16_t>(
-                        astia::rtl8139::ring_byte(rx_buffer(), _rx_ring.cursor() + 3)
-                        << 8));
-
-                if (wire_length >= astia::rtl8139::rx_crc_size &&
-                    wire_length <= astia::rtl8139::rx_max_frame_with_crc) {
-                    recycle_rx(astia::rtl8139::ring_offset(
-                        static_cast<uint32_t>(_rx_ring.cursor()) +
-                        astia::rtl8139::rx_header_size + wire_length + 3u));
-
-                    return true;
-                }
-
-                return false;
-            }
-
+        void dispatch_rx(const rx_packet& packet) {
             astia::net::packet_view view{};
 
             view.first       = {packet.view.first.data, packet.view.first.length};
@@ -320,24 +291,27 @@ namespace {
             view.wire_length = packet.view.wire_length;
 
             _net_device.dispatch_rx(view);
+        }
 
-            recycle_rx(packet);
+        void publish_cursor(uint16_t cursor, bool dropped) {
+            if (dropped)
+                ++_rx_dropped;
 
-            return true;
+            _registers.write16(register_offset::current_address,
+                               astia::rtl8139::capr_for_cursor(cursor));
         }
 
         void drain_rx_irq() {
             const uint16_t hardware_cursor =
                 static_cast<uint16_t>(_registers.read16(register_offset::current_buffer) &
                                       (astia::rtl8139::rx_ring_size - 1u));
-            rx_packet packet{};
 
-            for (uint32_t count = 0;
-                 count < max_irq_rx_packets && _rx_ring.pending(hardware_cursor);
-                 ++count) {
-                if (!inspect_and_dispatch(packet))
-                    break;
-            }
+            (void) astia::rtl8139::drain_rx(
+                _rx_ring, hardware_cursor, astia::rtl8139::rx_drain_limit,
+                [this](const rx_packet& packet) { dispatch_rx(packet); },
+                [this](uint16_t cursor, bool dropped) {
+                    publish_cursor(cursor, dropped);
+                });
         }
 
         void drain_tx_irq() {
@@ -399,6 +373,37 @@ namespace {
             self->quiesce_tx_locked();
         }
 
+        bool enable_dma(astia::hw::pci_device* device) {
+            if (device == nullptr || !astia::module::pci_enable_bus_master(device))
+                return false;
+
+            _pci        = device;
+            _bus_master = true;
+
+            return true;
+        }
+
+        bool disable_dma() {
+            if (!_bus_master || _pci == nullptr)
+                return true;
+
+            if (!astia::module::pci_disable_bus_master(_pci))
+                return false;
+
+            _bus_master = false;
+
+            return true;
+        }
+
+        void stop_device() {
+            if (!_registers.valid())
+                return;
+
+            _registers.write16(register_offset::interrupt_mask, 0);
+            _registers.write8(register_offset::command, 0);
+            (void) _registers.read8(register_offset::command);
+        }
+
         int attach(astia::hw::pci_device* device) {
             if (!pci_match(device) || _state != device_state::detached)
                 return -19;
@@ -413,21 +418,34 @@ namespace {
                 }
             }
 
-            if (bar == 0xff || !astia::module::pci_enable_bus_master(device) ||
-                !astia::module::pci_map_bar(device, bar))
+            if (bar == 0xff)
                 return -19;
+
+            if (!enable_dma(device) || !astia::module::pci_map_bar(device, bar)) {
+                (void) disable_dma();
+
+                _pci = nullptr;
+
+                return -19;
+            }
 
             const uint64_t mapped = astia::module::pci_bar_mapped(device, bar);
             const uint64_t size   = astia::module::pci_bar_size(device, bar);
 
-            if (mapped == 0 || size < 0x100)
-                return -19;
+            if (mapped == 0 || size < 0x100) {
+                (void) disable_dma();
 
-            _pci       = device;
+                _pci = nullptr;
+
+                return -19;
+            }
+
             _registers = register_file(reinterpret_cast<volatile uint8_t*>(mapped), size);
 
             if (!_rx_ring_dma.allocate(astia::rtl8139::rx_ring_pages, true) ||
                 !reset_hardware() || !configure_hardware()) {
+                stop_device();
+                (void) disable_dma();
                 _rx_ring_dma.release();
 
                 _pci       = nullptr;
@@ -606,6 +624,17 @@ namespace {
             if (_state == device_state::detached)
                 return 0;
 
+            {
+                astia::arch::interrupt_spinlock_guard guard(_process);
+
+                stop_device();
+
+                if (!disable_dma())
+                    return -16;
+
+                _state = device_state::stopping;
+            }
+
             if (!release_irq())
                 return -16;
 
@@ -615,8 +644,6 @@ namespace {
             {
                 astia::arch::interrupt_spinlock_guard guard(_process);
 
-                _registers.write16(register_offset::interrupt_mask, 0);
-                _registers.write8(register_offset::command, 0);
                 _rx_ring_dma.release();
 
                 _pci       = nullptr;
@@ -763,6 +790,7 @@ class rtl8139_driver final : public astia::hw::driver {
     }
 };
 
+#ifndef ASTIA_RTL8139_TEARDOWN_TEST
 rtl8139_driver driver;
 
 astia::core::task<void> module_main() {
@@ -775,3 +803,4 @@ astia::core::task<void> module_main() {
         ? astia::error_t::enone
         : astia::error_t::eio;
 }
+#endif

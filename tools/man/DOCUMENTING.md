@@ -1,8 +1,8 @@
-# Astia syscall, libc, and overview documentation
+# Astia command, syscall, libc, and overview documentation
 
-This file is the documentation contract for Astia syscall (section 2), native
-libc filesystem/descriptor (section 3), and subsystem overview (section 7)
-man pages.
+This file is the documentation contract for native userspace command
+(section 1), syscall (section 2), native libc filesystem/descriptor
+(section 3), and subsystem overview (section 7) man pages.
 
 ## Ownership and layout
 
@@ -20,12 +20,16 @@ Handler comments are no longer documentation sources. Do not add `///`
 man-page blocks to syscall handlers. The authored documentation is:
 
 ```text
+docs/1/<name>.md             32 coreutils command pages
+docs/1/mod{open,ls,close,stat}.md
+                             four module-management pages, outside the section-1 manifest
+docs/1/netctl.md             network-control page, outside the section-1 manifest
 docs/2/<subsystem>/<category>/<canonical>.md
                              81 public syscall pages, IDs 0..80
 docs/2/fs/<canonical>.md     fs pages
 docs/2/abi/<canonical>.md    public ABI pages
 docs/7/<name>.md             seven subsystem overviews
-docs/manifest.json           IDs, names, slugs, sources, taxonomy, synopsis metadata
+docs/manifest.json           section 1 command metadata and section 2/7 documentation metadata
 ```
 
 The manifest preserves canonical names, numeric IDs, subsystems, categories,
@@ -34,8 +38,18 @@ kind. Every page records an explicit authored `sourcePath`; the canonical
 handler or public wrapper remains in `source`. Source paths intentionally
 repeat where several syscalls share an ABI header or process implementation;
 the manifest records those expected duplicates.
-Section 3 remains a separate, generator-owned `LIBC_PAGES` inventory and must
-not be copied into `docs/2` or `docs/7`.
+
+The section 1 entries preserve the canonical command order, `command` kind,
+`docs-<name>-1` slugs, `docs-1-<name>` aliases, `<name>(1)` titles, authored
+`docs/1/<name>.md` paths, and `utils/coreutils/src/<name>.c` implementation
+sources. The four `mod*` module-management pages and `docs/1/netctl.md` stay
+in `docs/1` without section-1 manifest entries.
+
+Section 1 is authored manifest data and must not be synthesized from the
+coreutils sources. The aggregate `docs/1/coreutils.md` reference is removed;
+the per-command pages replace it. Section 3 remains a separate,
+generator-owned `LIBC_PAGES` inventory and must not be copied into `docs/1`,
+`docs/2`, or `docs/7`.
 
 Section 7 keeps its existing route slugs (`docs-aio-7`, `docs-alarm-7`,
 `docs-exec-7`, `docs-rcu-7`, `docs-sigtimedwait-7`, `docs-spawnve-7`,
@@ -47,6 +61,52 @@ are outside this migration. The existing AArch64 manifest drift is a separate
 known issue and must not be folded into this change.
 
 ## Required man-page sections
+
+Every authored section 1 page provides these Markdown sections:
+
+````markdown
+# name(1)
+
+## NAME
+
+name - short description
+
+## SYNOPSIS
+
+```text
+name [OPTIONS] [OPERAND]...
+```
+
+## DESCRIPTION
+
+Explain the implemented behavior, including operand forms and exit statuses.
+
+## OPTIONS
+
+- `-h`, `--help`: Print command help.
+
+## OUTPUT
+
+Describe standard output and any terminal-dependent layout.
+
+## EXIT STATUS
+
+- `0`: Success.
+- `1`: Operational or I/O failure.
+- `2`: Usage error.
+
+## ERRORS
+
+List the diagnostics the command prints and the conditions that produce them.
+
+## NOTES
+
+Known limits and behavior that differs from a full POSIX implementation.
+````
+
+`daemonctl` uses a `COMMANDS` section in place of `OPTIONS` because it
+documents subcommands. Every section 1 page must start with `<name>(1)` and
+provide at least `NAME`, `SYNOPSIS`, and `DESCRIPTION`.
 
 Every authored section 2 page provides these Markdown sections:
 
@@ -85,6 +145,10 @@ the code block in the authored page.
 
 `docs/manifest.json` contains no Markdown bodies. It is the authority for:
 
+- exact section 1 command names in canonical order, `command` kind,
+  `docs-<name>-1` slugs, `docs-1-<name>` aliases, and `<name>(1)` titles;
+- authored `docs/1/<name>.md` paths and `utils/coreutils/src/<name>.c`
+  sources;
 - exact public IDs `0..80` and canonical names;
 - stable slugs of the form `syscall-<id>-<name-with-dashes>`;
 - source handler paths, including expected shared paths;
@@ -93,10 +157,12 @@ the code block in the authored page.
 
 The generator validates every authored page against the manifest and the
 public ABI header. It also checks the H1, `SYNOPSIS`, and `DESCRIPTION`
-sections, section 7 names and aliases, relative links, and heading-anchor
+sections, section 1 command names, order, slugs, aliases, titles, sources, and
+page sections, section 7 names and aliases, relative links, and heading-anchor
 uniqueness. The exported section-2 Markdown must be byte-for-byte identical to
 the authored `docs/2` page. Frontend metadata must never contain `content` or
-Markdown bodies.
+Markdown bodies; section 1 pages carry only their authored Markdown path and
+implementation source.
 
 Descriptions are sentences:
 
@@ -117,20 +183,21 @@ node frontend/scripts/generate-docs.mjs
 
 The generator:
 
-- reads authored `docs/2`, `docs/7`, and `docs/manifest.json`;
-- validates section 2 and section 7 metadata before writing anything;
-- groups the index by `MAN 2 - SYSTEM CALLS`, `MAN 3 - LIBC APIs`, and
-  `MAN 7 - OVERVIEWS`;
-- renders section 2 pages from authored Markdown and section 3 pages from the
-  separate `LIBC_PAGES` inventory;
+- reads authored `docs/1`, `docs/2`, `docs/7`, and `docs/manifest.json`;
+- validates section 1, section 2, and section 7 metadata before writing
+  anything;
+- groups the index by `MAN 1 - COMMANDS`, `MAN 2 - SYSTEM CALLS`,
+  `MAN 3 - LIBC APIs`, and `MAN 7 - OVERVIEWS`;
+- renders section 1 and section 2 pages from authored Markdown and section 3
+  pages from the separate `LIBC_PAGES` inventory;
 - copies the Nodivia-derived theme CSS;
-- writes one HTML page per section 2 and section 7 entry;
+- writes one HTML page per section 1, section 2, and section 7 entry;
 - exports section-2 metadata plus verbatim authored Markdown for the frontend.
 
-Overview and section 2 Markdown use a dependency-free subset: ATX headings,
-paragraphs, fenced code blocks, and flat ordered or unordered lists. The first
-level-one heading is the page title. Use `--docs PATH` only for a directory
-laid out like `docs` with `2/`, `7/`, and `manifest.json`.
+Section 1, section 2, and overview Markdown use a dependency-free subset: ATX
+headings, paragraphs, fenced code blocks, and flat ordered or unordered lists.
+The first level-one heading is the page title. Use `--docs PATH` only for a
+directory laid out like `docs` with `1/`, `2/`, `7/`, and `manifest.json`.
 
 ## Publication safety
 
@@ -190,12 +257,13 @@ or tmpfs. The output directory, including its staging sibling, must remain
 inside the repository root.
 
 
-The index must never mix section 2 and section 3 links in a top-level manual
-section or subsystem group. Every section 2 page links as `<name>.2.html` and
-is titled `<name>(2)`; every section 3 page links as `<name>.3.html` and is
-titled `<name>(3)`. Every section 7 overview links as `<name>.7.html` and is
-titled `<name>(7)`. Pages with the same name in different sections are
-distinct pages and must both remain present.
+The index must never mix section 1, section 2, and section 3 links in a
+top-level manual section or subsystem group. Every section 1 command page
+links as `<name>.1.html` and is titled `<name>(1)`. Every section 2 page links
+as `<name>.2.html` and is titled `<name>(2)`; every section 3 page links as
+`<name>.3.html` and is titled `<name>(3)`. Every section 7 overview links as
+`<name>.7.html` and is titled `<name>(7)`. Pages with the same name in
+different sections are distinct pages and must both remain present.
 
 New syscall-specific documentation takes precedence over fallback metadata.
 The section 3 API metadata is intentionally maintained against
@@ -244,6 +312,14 @@ curl -fsS https://arlia.nodivia.pl/kill.html
 ```
 
 ## Coverage contract
+
+The authored section 1 set covers all 32 coreutils indexed by
+`docs/1/README.md`, and every page has a matching
+`utils/coreutils/src/<name>.c` source. The aggregate `docs/1/coreutils.md`
+reference is not restored; new command documentation goes to
+`docs/1/<name>.md` and a `section1.pages` manifest entry. The four
+module-management pages (`modopen`, `modls`, `modclose`, `modstat`) and
+`netctl` remain in `docs/1` with their existing content.
 
 The authored section 2 set includes every direct syscall exported by
 `kernel/include/astia/api/syscalls.h`. A syscall must have specific synopsis,

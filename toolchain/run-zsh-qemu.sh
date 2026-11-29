@@ -361,6 +361,12 @@ fi
 cat > "$work/root/etc/zshenv" <<'EOF'
 PS1='ASTIA_READY> '
 EOF
+
+if [ -n "$dev_initrd_build_root" ]; then
+    ASTIA_USERSPACE_CACHE=${ASTIA_USERSPACE_CACHE:-$dev_initrd_build_root/userspace/cache} \
+        "$root/toolchain/fetch-ca-bundle.sh" \
+        "$work/root/etc/ssl/certs/ca-certificates.crt"
+fi
 test -x "$work/root/sbin/init"
 test -x "$work/root/bin/zsh"
 test -f "$work/root/etc/zshenv"

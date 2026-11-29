@@ -451,6 +451,10 @@ long recvmsg(int f, struct msghdr* m, int flags) {
 
     size_t total = 0;
 
+    astia_sockaddr source;
+
+    unsigned int source_capacity = 0;
+
     if (m == NULL) {
         errno = EFAULT;
 
@@ -472,11 +476,19 @@ long recvmsg(int f, struct msghdr* m, int flags) {
     if (msg_data(m, &data, &total) < 0)
         return -1;
 
+    if (m->msg_name != NULL) {
+        memset(&source, 0, sizeof source);
+
+        source_capacity = m->msg_namelen;
+    }
+
     struct __astia_socket_msghdr wire = {m->msg_control, (uint32_t) m->msg_controllen,
                                          (uint32_t) flags, 0, 0};
 
-    long rc = __astia_fio_recvmsg(f, data, total, &wire);
+    if (m->msg_name != NULL)
+        __astia_socket_msghdr_set_name(&wire, &source);
 
+    long rc = __astia_fio_recvmsg(f, data, total, &wire);
     if (rc < 0) {
         free(data);
 
@@ -486,7 +498,7 @@ long recvmsg(int f, struct msghdr* m, int flags) {
     }
 
     size_t moved = 0;
-    size_t left  = (size_t) rc;
+    size_t left  = (size_t) rc < total ? (size_t) rc : total;
 
     for (size_t i = 0; i < m->msg_iovlen && left != 0; ++i) {
         const size_t take = m->msg_iov[i].iov_len < left ? m->msg_iov[i].iov_len : left;
@@ -501,7 +513,9 @@ long recvmsg(int f, struct msghdr* m, int flags) {
 
     m->msg_flags      = (int) wire.msg_flags;
     m->msg_controllen = wire.controllen;
-    m->msg_namelen    = 0;
+
+    if (m->msg_name != NULL)
+        m->msg_namelen = fill_address(&source, m->msg_name, source_capacity);
 
     return rc;
 }

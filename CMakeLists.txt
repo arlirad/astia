@@ -306,6 +306,7 @@ add_custom_command(
         "${CMAKE_SOURCE_DIR}/toolchain/build-zsh.sh"
         "${CMAKE_SOURCE_DIR}/toolchain/build-nano.sh"
         "${CMAKE_SOURCE_DIR}/toolchain/build-init-libc.sh"
+        "${CMAKE_SOURCE_DIR}/toolchain/fetch-ca-bundle.sh"
         "${CMAKE_SOURCE_DIR}/toolchain/astia-x86_64-clang.cmake"
         "${CMAKE_SOURCE_DIR}/toolchain/zsh-runner.c"
         "${CMAKE_SOURCE_DIR}/toolchain/line-reader.c"
@@ -459,6 +460,7 @@ if(ASTIA_BUILD_TESTS)
             usb_enumeration_unit_target
             usb_dma_unit_target
             rtl8139_unit_target
+            rtl8139_teardown_target
             ps2_controller_unit_target
             ps2_scancode_unit_target
             ps2_keyboard_unit_target
@@ -493,6 +495,7 @@ if(ASTIA_BUILD_TESTS)
             usb_enumeration_unit_target
             usb_dma_unit_target
             rtl8139_unit_target
+            rtl8139_teardown_target
             ps2_controller_unit_target
             ps2_scancode_unit_target
             ps2_keyboard_unit_target

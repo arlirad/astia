@@ -114,11 +114,39 @@ namespace astia::io::aio::operations {
     }
 
     inline u64 msghdr_destination(const astia_msghdr& header) {
-        u64 value = 0;
+        return reinterpret_cast<u64>(header.name);
+    }
 
-        __builtin_memcpy(&value, &header.msg_flags, sizeof value);
+    /// One datagram receive resolved to the ABI contract: copy no more than
+    /// the caller's buffer, report the real datagram length when the caller
+    /// asked for it with MSG_TRUNC, and surface MSG_TRUNC whenever the
+    /// trailing bytes were discarded.
+    struct datagram_receive final {
+        i32 reported  = 0;
+        usz copied    = 0;
+        u32 msg_flags = 0;
+    };
 
-        return value;
+    inline datagram_receive resolve_datagram_receive(const fs::message& message,
+                                                     usz capacity, u32 flags) {
+        datagram_receive result{};
+
+        const usz length = static_cast<usz>(message.length);
+
+        result.copied = length < capacity ? length : capacity;
+
+        if (static_cast<i64>(message.datagram_length) > message.length) {
+            result.msg_flags |= ASTIA_MSG_TRUNC;
+
+            result.reported = (flags & ASTIA_MSG_TRUNC) != 0
+                                  ? static_cast<i32>(message.datagram_length)
+                                  : static_cast<i32>(message.length);
+        }
+        else {
+            result.reported = static_cast<i32>(message.length);
+        }
+
+        return result;
     }
 
     /// Decode the caller's sockaddr and resolve it once against the caller's

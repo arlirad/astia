@@ -1772,6 +1772,26 @@ namespace astia::ext4 {
         if (!lookup(path, node))
             return -ENOENT;
 
+        return read_directory_at(node, index, name, capacity, type, inode);
+    }
+
+    long mount::read_directory_node(u64 inode, u64 index, char* name, u32 capacity,
+                                    fs::file_type* type, u64* out_inode) {
+        if (name == nullptr || type == nullptr || capacity == 0)
+            return -EINVAL;
+
+        core::spinlock_guard guard(_lock);
+
+        inode_record node;
+
+        if (inode == 0 || !_volume.read_inode(inode, node))
+            return -ENOENT;
+
+        return read_directory_at(node, index, name, capacity, type, out_inode);
+    }
+
+    long mount::read_directory_at(const inode_record& node, u64 index, char* name,
+                                  u32 capacity, fs::file_type* type, u64* inode) {
         if (!node.is_directory())
             return -ENOTDIR;
 

@@ -1,6 +1,12 @@
-export type DocGroup = 'Guide' | 'Manual page' | 'Design note' | 'Syscall (2)';
+export type DocGroup =
+  | 'Guide'
+  | 'Command (1)'
+  | 'Manual page'
+  | 'Design note'
+  | 'Syscall (2)';
 export const DOC_GROUP_LABELS: Readonly<Record<DocGroup, string>> = {
   Guide: 'Guide',
+  'Command (1)': 'Commands (1)',
   'Manual page': 'Design (7)',
   'Design note': 'Design note',
   'Syscall (2)': 'Syscall (2)',

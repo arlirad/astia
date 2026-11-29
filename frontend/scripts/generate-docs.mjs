@@ -24,6 +24,40 @@ const AUTHORED_SYSCALL_IDS = [...Array.from({ length: 71 }, (_, index) => index)
 const DL_SYSCALL_IDS = [71, 72];
 const MOD_SYSCALL_IDS = [73, 74, 75, 76];
 const CANONICAL_SYSCALL_IDS = Array.from({ length: 81 }, (_, index) => index);
+const COMMAND_NAMES = [
+  'basename',
+  'cat',
+  'chmod',
+  'cp',
+  'cut',
+  'daemonctl',
+  'dirname',
+  'echo',
+  'env',
+  'false',
+  'find',
+  'grep',
+  'head',
+  'id',
+  'ln',
+  'login',
+  'ls',
+  'mkdir',
+  'mv',
+  'poweroff',
+  'ps',
+  'pwd',
+  'readlink',
+  'reboot',
+  'rm',
+  'sort',
+  'tee',
+  'touch',
+  'true',
+  'uname',
+  'whoami',
+  'wc',
+];
 
 if (!existsSync(docsDir)) {
   console.log('Documentation sources are unavailable; keeping the existing docs manifest.');
@@ -120,6 +154,23 @@ const readAuthoredManifest = () => {
     requireValue(page.subsystem === 'mod' && page.category === 'mod', `${page.name}: mod pages must declare the mod taxonomy`);
     requireValue(page.sourcePath === `docs/2/mod/${page.name}.md`, `${page.name}: mod pages must use docs/2/mod`);
   }
+  requireValue(manifest?.section1?.pages?.length === COMMAND_NAMES.length, 'authored manifest must contain 32 section-1 command pages');
+  requireValue(
+    manifest.section1.pages.map((page) => page.name).join(',') === COMMAND_NAMES.join(','),
+    'authored section-1 commands must follow the canonical order',
+  );
+  for (const page of manifest.section1.pages) {
+    requireValue(page.section === 1, `${page.name}: section-1 metadata must declare section 1`);
+    requireValue(page.kind === 'command', `${page.name}: section-1 metadata must declare the command kind`);
+    requireValue(page.slug === `docs-${page.name}-1`, `${page.name}: section-1 slug must be stable`);
+    requireValue(page.title === `${page.name}(1)`, `${page.name}: section-1 title must be ${page.name}(1)`);
+    requireValue(page.sourcePath === `docs/1/${page.name}.md`, `${page.name}: section-1 sourcePath must be docs/1`);
+    requireValue(page.source === `utils/coreutils/src/${page.name}.c`, `${page.name}: section-1 implementation source is wrong`);
+    requireValue(Array.isArray(page.aliases) && page.aliases.length === 1 && page.aliases[0] === `docs-1-${page.name}`, `${page.name}: section-1 alias must be docs-1-${page.name}`);
+    requireValue(!('content' in page), 'authored command metadata must not embed Markdown bodies');
+    requireValue(existsSync(join(repoRoot, page.sourcePath)), `missing authored command page: ${page.sourcePath}`);
+    requireValue(existsSync(join(repoRoot, page.source)), `missing command source: ${page.source}`);
+  }
   requireValue(manifest?.section7?.pages?.length === 7, 'authored manifest must contain 7 overview pages');
   for (const page of manifest.section2.pages) {
     requireValue(!('content' in page), 'authored syscall metadata must not embed Markdown bodies');
@@ -182,6 +233,20 @@ const overviewPages = [...authoredSection7.values()].map((page) => {
   return result;
 });
 
+const commandPages = authoredManifest.section1.pages.map((page) => {
+  const content = normalize(readFileSync(join(repoRoot, page.sourcePath), 'utf8'));
+  return {
+    slug: page.slug,
+    title: page.title,
+    group: 'Command (1)',
+    summary: summaryOf(content),
+    sourcePath: page.sourcePath,
+    contentKind: 'markdown',
+    implementationPath: page.source,
+    aliases: page.aliases,
+  };
+});
+
 const manifestPath = join(syscallExportDir, 'manifest.json');
 requireValue(existsSync(manifestPath), `missing section-2 manifest: ${manifestPath}`);
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
@@ -204,6 +269,17 @@ for (const page of overviewPages) {
     seenSlugs.add(alias);
   }
   requireValue(!seenSourcePaths.has(page.sourcePath), `duplicate overview source: ${page.sourcePath}`);
+  seenSourcePaths.add(page.sourcePath);
+}
+
+for (const page of commandPages) {
+  requireValue(!seenSlugs.has(page.slug), `duplicate command slug: ${page.slug}`);
+  seenSlugs.add(page.slug);
+  for (const alias of page.aliases ?? []) {
+    requireValue(!seenSlugs.has(alias), `duplicate command alias: ${alias}`);
+    seenSlugs.add(alias);
+  }
+  requireValue(!seenSourcePaths.has(page.sourcePath), `duplicate command source: ${page.sourcePath}`);
   seenSourcePaths.add(page.sourcePath);
 }
 
@@ -242,7 +318,7 @@ const syscallPages = manifest.pages.map((entry) => {
   };
 });
 
-const pages = [...basePages, ...overviewPages, ...syscallPages];
+const pages = [...basePages, ...commandPages, ...overviewPages, ...syscallPages];
 const body = pages
   .map((page) => {
     const fields = [
@@ -285,5 +361,5 @@ writeFileSync(
   `import type { DocPage } from './docs.model';\n\nexport const DOCS_MANIFEST: readonly DocPage[] = [\n${body}\n];\n`,
 );
 console.log(
-  `Generated ${basePages.length} repository pages, ${overviewPages.length} overview pages, and ${syscallPages.length} section-2 syscall pages as runtime metadata.`,
+  `Generated ${basePages.length} repository pages, ${commandPages.length} command pages, ${overviewPages.length} overview pages, and ${syscallPages.length} section-2 syscall pages as runtime metadata.`,
 );

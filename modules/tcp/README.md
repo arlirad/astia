@@ -8,20 +8,32 @@ Loadable `protocol_id::tcp` implementation on the async IPv4 path.
   - passive/active open (SYN, SYN-ACK, ACK) with a listener backlog
     (`listen(..., backlog)`); an accepted child is handed out once and a
     full backlog drops new SYNs,
+  - per-connection randomised initial sequence numbers,
+  - a persist timer probes a zero peer window with an out-of-window ACK
+    (1 s doubling to 60 s) until the window reopens,
   - in-order receive ring with out-of-order reassembly; a zero-window
     probe is answered with the space the application has drained,
   - peer window tracking and blocking async send,
   - RFC 5681 slow start, congestion avoidance, and fast retransmit/fast
     recovery on three duplicate ACKs,
   - RFC 6298 SRTT/RTTVAR estimation with Karn's algorithm, a 1 s floor,
-    60 s ceiling, and exponential backoff on timeout,
+    60 s ceiling, and exponential backoff on timeout; when timestamps are
+    negotiated every ACK provides a sample,
+  - RFC 7323 timestamps: negotiation in SYN/SYN-ACK, TSecr echoing,
+    PAWS duplicate rejection and per-ACK RTT measurement,
+  - RFC 2018 SACK: SACK-permitted negotiation, receiver SACK blocks
+    (recent block first, up to three with timestamps), and sender-side
+    marking of selectively acknowledged segments; a timeout clears the
+    marks and always retransmits the left edge,
   - an eight-segment retransmission queue; sends are bounded by `cwnd`, the
     peer window, and free queue slots so no emitted byte is untracked,
   - graceful FIN_WAIT_1/2, CLOSING (simultaneous close), CLOSE_WAIT,
     LAST_ACK, and a TIME_WAIT linger of 2xMSL (60 s, MSL taken as 30 s);
     a duplicate segment restarts the timer,
   - RST for unknown segments and hard abort; sockets retain the TCB so a
-    closed connection slot is not recycled under a live descriptor.
+    closed connection slot is not recycled under a live descriptor,
+  - when the 32-entry table is full, an unreferenced TIME_WAIT TCB is
+    reclaimed for the new connection.
 - MSS is negotiated in SYN/SYN-ACK and caps outgoing segments.
 
 `connection` exposes the async-native surface:

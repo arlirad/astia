@@ -115,6 +115,31 @@ describe('docs tree', () => {
     );
   });
 
+  it('orders the command group between guide and design pages', () => {
+    const commandPages: readonly DocPage[] = [
+      page('guide', 'Guide', 'Guide'),
+      page('command', 'ls(1)', 'Command (1)'),
+      page('manual', 'Manual', 'Manual page'),
+      page('note', 'Design note', 'Design note'),
+    ];
+    const tree = buildDocTree(commandPages);
+
+    expect(tree.map((node) => node.label)).toEqual([
+      'Guide',
+      'Commands (1)',
+      'Design (7)',
+      'Design note',
+    ]);
+    expect(tree.map((node) => countDocTreePages(node))).toEqual([1, 1, 1, 1]);
+    expect(docTreeAncestorKeys(commandPages[1])).toEqual(['group:Command (1)']);
+    expect(pageMatches(commandPages[1], 'commands')).toBeTrue();
+    expect(
+      filterDocTree(tree, (candidate) => pageMatches(candidate, 'commands')).map(
+        (node) => node.label,
+      ),
+    ).toEqual(['Commands (1)']);
+  });
+
   it('omits the Syscalls root when no syscall pages are present', () => {
     const tree = buildDocTree(PAGES.slice(6));
 

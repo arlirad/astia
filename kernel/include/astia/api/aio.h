@@ -259,7 +259,7 @@ typedef struct astia_msghdr {
     uint32_t controllen;
     uint32_t flags;
     uint32_t msg_flags;
-    uint32_t resv;
+    void*    name;
 } astia_msghdr;
 
 typedef struct astia_reg_buf {
@@ -276,7 +276,7 @@ ASTIA_STATIC_ASSERT(offsetof(astia_stat, rdev) == 96, "stat rdev ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_spawn) == 40, "spawn ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_sockaddr) == 128, "sockaddr ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_cmsghdr) == 16, "cmsghdr ABI");
-ASTIA_STATIC_ASSERT(sizeof(astia_msghdr) == 24, "msghdr ABI");
+ASTIA_STATIC_ASSERT(sizeof(astia_msghdr) == 32, "msghdr ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_reg_buf) == 16, "reg_buf ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_rings) == 64, "rings header ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_sq_ring) == 128, "sq ring ABI");
@@ -373,6 +373,7 @@ enum {
     ASTIA_SCM_RIGHTS       = 1,
     ASTIA_SCM_CREDENTIALS  = 2,
     ASTIA_MSG_CTRUNC       = 0x08,
+    ASTIA_MSG_TRUNC        = 0x20,
     ASTIA_MSG_DONTWAIT     = 0x40,
     ASTIA_MSG_EOR          = 0x80,
     ASTIA_MSG_CMSG_CLOEXEC = 0x40000000,
