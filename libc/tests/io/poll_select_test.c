@@ -1,11 +1,22 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 
 #include <errno.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdio.h>
+#include <time.h>
 #include <unistd.h>
+
+enum {
+    probe_repetitions        = 1000,
+    probe_wall_budget_ms     = 2000,
+    blocking_writer_delay_ms = 20,
+    blocking_wait_floor_ms   = 10,
+};
 
 static int closed_descriptor_fails(int set_index) {
     struct timeval immediate = {0, 0};
@@ -166,6 +177,221 @@ out:
     return result;
 }
 
+static int elapsed_ms(const struct timespec* start, const struct timespec* end) {
+    long long milliseconds = (long long) (end->tv_sec - start->tv_sec) * 1000 +
+                             (end->tv_nsec - start->tv_nsec) / 1000000;
+
+    return (int) milliseconds;
+}
+
+static int ready_probe_reports_ready(void) {
+    struct pollfd fd = {0};
+
+    int pipe_fds[2];
+
+    if (pipe(pipe_fds) != 0)
+        return -1;
+
+    if (write(pipe_fds[1], "x", 1) != 1) {
+        close(pipe_fds[0]);
+        close(pipe_fds[1]);
+
+        return -1;
+    }
+
+    fd.fd     = pipe_fds[0];
+    fd.events = POLLIN;
+
+    for (int i = 0; i < probe_repetitions; ++i) {
+        fd.revents = 0;
+
+        if (poll(&fd, 1, 0) != 1 || fd.revents != POLLIN) {
+            close(pipe_fds[0]);
+            close(pipe_fds[1]);
+
+            return -1;
+        }
+    }
+
+    close(pipe_fds[0]);
+
+    return close(pipe_fds[1]) == 0 ? 0 : -1;
+}
+
+static int idle_probe_returns_immediately(void) {
+    struct timespec start, end;
+    struct pollfd   fd = {0};
+
+    int pipe_fds[2];
+
+    if (pipe(pipe_fds) != 0)
+        return -1;
+
+    fd.fd     = pipe_fds[0];
+    fd.events = POLLIN;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &start) != 0) {
+        close(pipe_fds[0]);
+        close(pipe_fds[1]);
+
+        return -1;
+    }
+
+    for (int i = 0; i < probe_repetitions; ++i) {
+        fd.revents = 0;
+
+        if (poll(&fd, 1, 0) != 0 || fd.revents != 0) {
+            close(pipe_fds[0]);
+            close(pipe_fds[1]);
+
+            return -1;
+        }
+    }
+
+    if (clock_gettime(CLOCK_MONOTONIC, &end) != 0) {
+        close(pipe_fds[0]);
+        close(pipe_fds[1]);
+
+        return -1;
+    }
+
+    close(pipe_fds[0]);
+
+    if (close(pipe_fds[1]) != 0)
+        return -1;
+
+    return elapsed_ms(&start, &end) <= probe_wall_budget_ms ? 0 : -1;
+}
+
+static int probe_reports_only_ready_descriptors(void) {
+    struct pollfd fds[2] = {{0}};
+
+    int ready_pipe[2], idle_pipe[2];
+    int result = -1;
+
+    if (pipe(ready_pipe) != 0)
+        return -1;
+
+    if (pipe(idle_pipe) != 0) {
+        close(ready_pipe[0]);
+        close(ready_pipe[1]);
+
+        return -1;
+    }
+
+    if (write(ready_pipe[1], "x", 1) != 1)
+        goto out;
+
+    fds[0].fd     = ready_pipe[0];
+    fds[0].events = POLLIN;
+
+    fds[1].fd     = idle_pipe[0];
+    fds[1].events = POLLIN;
+
+    if (poll(fds, 2, 0) == 1 && fds[0].revents == POLLIN && fds[1].revents == 0)
+        result = 0;
+
+out:
+    close(ready_pipe[0]);
+    close(ready_pipe[1]);
+    close(idle_pipe[0]);
+    close(idle_pipe[1]);
+
+    return result;
+}
+
+static int writable_socket_probe_reports_out(void) {
+    struct pollfd fd = {0};
+
+    int pair[2];
+    int result = -1;
+    int ready;
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0)
+        return -1;
+
+    fd.fd     = pair[0];
+    fd.events = POLLIN | POLLOUT;
+
+    ready = poll(&fd, 1, 0);
+
+    if (ready == 1 && (fd.revents & POLLOUT) != 0 && (fd.revents & POLLIN) == 0)
+        result = 0;
+
+    close(pair[0]);
+    close(pair[1]);
+
+    return result;
+}
+
+static void delay_milliseconds(int milliseconds) {
+    (void) poll(NULL, 0, milliseconds);
+}
+
+struct delayed_writer {
+    int fd;
+    int written;
+};
+
+static void* delayed_write(void* argument) {
+    struct delayed_writer* writer = argument;
+
+    delay_milliseconds(blocking_writer_delay_ms);
+
+    writer->written = write(writer->fd, "x", 1) == 1;
+
+    return NULL;
+}
+
+static int blocking_wait_returns_when_ready(void) {
+    struct delayed_writer writer = {0};
+    struct timespec       start, end;
+    struct pollfd         fd = {0};
+    pthread_t             thread;
+
+    int pipe_fds[2];
+    int result = -1;
+    int ready;
+
+    if (pipe(pipe_fds) != 0)
+        return -1;
+
+    writer.fd = pipe_fds[1];
+
+    fd.fd     = pipe_fds[0];
+    fd.events = POLLIN;
+
+    if (pthread_create(&thread, NULL, delayed_write, &writer) != 0) {
+        close(pipe_fds[0]);
+        close(pipe_fds[1]);
+
+        return -1;
+    }
+
+    if (clock_gettime(CLOCK_MONOTONIC, &start) != 0)
+        goto join;
+
+    ready = poll(&fd, 1, -1);
+
+    if (clock_gettime(CLOCK_MONOTONIC, &end) != 0)
+        goto join;
+
+    if (ready == 1 && fd.revents == POLLIN &&
+        elapsed_ms(&start, &end) >= blocking_wait_floor_ms)
+        result = 0;
+
+join:
+    (void) pthread_join(thread, NULL);
+
+    if (!writer.written)
+        result = -1;
+
+    close(pipe_fds[0]);
+    close(pipe_fds[1]);
+
+    return result;
+}
+
 int main(void) {
     struct timeval zero = {0, 0};
 
@@ -191,6 +417,21 @@ int main(void) {
 
     if (out_of_band_data_is_exceptional() != 0)
         return 11;
+
+    if (ready_probe_reports_ready() != 0)
+        return 12;
+
+    if (idle_probe_returns_immediately() != 0)
+        return 13;
+
+    if (probe_reports_only_ready_descriptors() != 0)
+        return 14;
+
+    if (writable_socket_probe_reports_out() != 0)
+        return 15;
+
+    if (blocking_wait_returns_when_ready() != 0)
+        return 16;
 
     {
         struct pollfd fd;

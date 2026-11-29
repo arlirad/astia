@@ -994,8 +994,9 @@ long __astia_fio_poll(struct pollfd* fds, size_t count, int timeout_ms) {
     long   wait_error    = 0;
     int    sleep_pending = 0;
     int    stop          = 0;
+    int    probe         = timeout_ms == 0;
 
-    if (count > RING_ENTRIES - (timeout_ms >= 0 ? 1u : 0u) ||
+    if (count > RING_ENTRIES - (timeout_ms > 0 ? 1u : 0u) ||
         (count != 0 && fds == NULL) || timeout_ms < -1)
         return -EINVAL;
 
@@ -1047,7 +1048,7 @@ long __astia_fio_poll(struct pollfd* fds, size_t count, int timeout_ms) {
         ++submitted;
     }
 
-    if (timeout_ms >= 0) {
+    if (timeout_ms > 0) {
         astia_sqe* s = astia_sqe_slot(r);
         if (s == NULL) {
             rc = -EBUSY;
@@ -1106,7 +1107,8 @@ long __astia_fio_poll(struct pollfd* fds, size_t count, int timeout_ms) {
                         if (c->result != 0) {
                             ++ready_count;
 
-                            stop = 1;
+                            if (!probe)
+                                stop = 1;
                         }
                     }
 
@@ -1138,6 +1140,13 @@ long __astia_fio_poll(struct pollfd* fds, size_t count, int timeout_ms) {
         }
 
         fio_cq_unlock(state);
+
+        if (probe && !blocked) {
+            /* The submit kick ran every handler inline, so a descriptor
+               still parked has no event pending: reap it via the cancel
+               path instead of waiting for readiness that is not there. */
+            break;
+        }
 
         if (blocked || !stop) {
             rc = astia_io_submit(r, 0);

@@ -87,8 +87,8 @@ target_link_libraries(libc_getopt_test PRIVATE astia_libc)
 add_test(NAME libc_getopt_test COMMAND libc_getopt_test)
 
 add_executable(libc_poll_select_test io/poll_select_test.c support/backend_host.c
-  support/socket_backend_host.c)
-target_link_libraries(libc_poll_select_test PRIVATE astia_libc)
+  support/socket_backend_host.c support/time_host.c)
+target_link_libraries(libc_poll_select_test PRIVATE astia_libc Threads::Threads)
 add_test(NAME libc_poll_select_test COMMAND libc_poll_select_test)
 
 add_executable(libc_posix_file_test integration/posix_file_test.c support/backend_host.c)
