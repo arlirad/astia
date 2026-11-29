@@ -90,9 +90,47 @@ together when updating the trust store, and never point a build at the mutable
 
 The `dev_initrd` target installs the same bundle at
 `/etc/ssl/certs/ca-certificates.crt`, so the development image already has the
-trust-store path in place.  The curl and wget ports currently configure
-`--without-ssl`/`--with-ssl=no`, so nothing consumes it there yet; the bundle
-is installed for the TLS client that lands next.
+trust-store path in place; curl uses it as its default CA file.
+
+## Build curl with TLS
+
+`toolchain/build-curl.sh` configures curl with Mbed TLS and installs the
+library into the same sysroot. `toolchain/build-mbedtls.sh` downloads the
+pinned Mbed TLS `3.6.4` release archive, verifies its SHA-256
+(`ec35b18a6c593cf98c3e30db8b98ff93e8940a8c4e690e66b41dfc011d678110`), and
+cross-builds the static libraries out of tree:
+
+```sh
+toolchain/build-curl.sh
+```
+
+The configuration is freestanding: socket and timing helpers are disabled,
+entropy comes from the kernel's `getentropy()`, and the millisecond clock used
+by TLS 1.3 tickets comes from `clock_gettime(CLOCK_MONOTONIC)`. TLS 1.2 and
+1.3 are both enabled. Downloads are cached in `build/userspace/cache`
+(override with `ASTIA_USERSPACE_CACHE`); set `MBEDTLS_BUILD` to build in a
+different directory. Refresh the version and digest together, and never track
+a branch.
+
+`dev_initrd` carries the result, so the development image has `curl` with
+HTTPS support. GNU wget still builds with `--with-ssl=no`; it has no Mbed TLS
+backend upstream.
+
+The end-to-end test starts a host-side HTTPS server with a throwaway CA,
+boots Astia with QEMU user networking, and checks that `curl` fetches the page
+with the trusted CA and rejects the same server when handed a different CA:
+
+```sh
+ASTIA_CURL_BINARY=build/user/curl/output/curl \
+ASTIA_KERNEL=build/kernel/src/astiakrn_runtime \
+ASTIA_INITRD=build/kernel/tests/fixtures/boot_initrd.cpio \
+ASTIA_MODULES_DIR=build/modules \
+  toolchain/tls/run-curl-https.sh
+```
+
+The script exits 77 when its inputs were not built. Test certificates start
+before Astia's boot epoch (`2026-01-01`, because the guest has no wall clock
+yet) and cover the user-net gateway address `10.0.2.2`.
 
 ## Build zsh
 
