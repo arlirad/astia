@@ -458,6 +458,7 @@ if(ASTIA_BUILD_TESTS)
             usb_enumeration_unit_target
             usb_dma_unit_target
             rtl8139_unit_target
+            rtl8139_teardown_target
             ps2_controller_unit_target
             ps2_scancode_unit_target
             ps2_keyboard_unit_target
@@ -487,6 +488,7 @@ if(ASTIA_BUILD_TESTS)
             usb_enumeration_unit_target
             usb_dma_unit_target
             rtl8139_unit_target
+            rtl8139_teardown_target
             ps2_controller_unit_target
             ps2_scancode_unit_target
             ps2_keyboard_unit_target
