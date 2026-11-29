@@ -280,13 +280,17 @@ size_t mbrtowc(wchar_t* dst, const char* src, size_t n, mbstate_t* state) {
     return src[0] == '\0' ? 0 : 1;
 }
 
+static int ascii_wchar_valid(wchar_t wc) {
+    return (wint_t) wc <= 0x7f;
+}
+
 size_t wcrtomb(char* dst, wchar_t wc, mbstate_t* state) {
     (void) state;
 
     if (dst == NULL)
         return 1;
 
-    if (wc > 0x7f) {
+    if (!ascii_wchar_valid(wc)) {
         errno = EILSEQ;
 
         return (size_t) -1;
@@ -351,7 +355,8 @@ size_t wcsrtombs(char* dst, const wchar_t** src, size_t n, mbstate_t* state) {
 
         for (;;) {
             wchar_t wc = *cursor;
-            if (wc > 0x7f) {
+
+            if (!ascii_wchar_valid(wc)) {
                 errno = EILSEQ;
 
                 return (size_t) -1;
@@ -370,7 +375,8 @@ size_t wcsrtombs(char* dst, const wchar_t** src, size_t n, mbstate_t* state) {
 
     while (count < n) {
         wchar_t wc = *cursor;
-        if (wc > 0x7f) {
+
+        if (!ascii_wchar_valid(wc)) {
             errno = EILSEQ;
 
             return (size_t) -1;
