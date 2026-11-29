@@ -29,7 +29,11 @@ int           getopt(int argc, char* const argv[], const char* optstring);
 char*         ttyname(int fd);
 int           ttyname_r(int fd, char* buffer, size_t buffer_size);
 char*         getlogin(void);
-int           getlogin_r(char* name, unsigned long name_size);
+/* Copy the login name into `name` as a NUL-terminated string without using
+ * shared mutable state.  Returns 0 on success, EINVAL for a NULL or empty
+ * buffer, ERANGE when the name does not fit (the buffer is left untouched),
+ * or ENXIO when the process has no login name. */
+int getlogin_r(char* name, unsigned long name_size);
 /* Copy the node name into `name` as a NUL-terminated string.  Returns 0
  * when the complete name fits.  An undersized buffer still receives a
  * truncated, NUL-terminated name, but returns -1 with errno =

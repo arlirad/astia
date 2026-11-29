@@ -285,6 +285,24 @@ add_executable(libc_pwd_test fs/pwd_test.c support/process_host.c support/backen
 target_link_libraries(libc_pwd_test PRIVATE astia_libc_host)
 add_test(NAME libc_pwd_test COMMAND libc_pwd_test)
 
+# getlogin_r() resolves the login name into the caller's buffer with no shared
+# passwd state; the churn thread keeps the legacy getpwnam() path busy so a
+# regression to getpwuid() shows up as a wrong name (and a TSan race).
+add_executable(libc_pwd_r_test fs/pwd_r_test.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src/fs/pwd.c
+  support/process_host.c support/backend_host.c support/alarm_host.c)
+# Hidden visibility keeps the test's references to the libc entry points bound
+# to the local definitions in the executable.  Sanitizer runtimes interpose
+# getpwnam()/getpwuid() but must not replace the code under test with the host
+# libc's version when this target is built out-of-band under TSan.  Compiling
+# pwd.c into the target also makes that preference explicit: the archive
+# member would otherwise stay unpulled once the interposed definitions
+# satisfy the references.
+target_compile_options(libc_pwd_r_test PRIVATE -fvisibility=hidden)
+target_link_libraries(libc_pwd_r_test PRIVATE astia_libc_host Threads::Threads)
+add_test(NAME libc_pwd_r_test COMMAND libc_pwd_r_test)
+set_tests_properties(libc_pwd_r_test PROPERTIES TIMEOUT 60)
+
 add_executable(libc_gethostname_test sys/gethostname_test.c support/backend_host.c)
 target_link_libraries(libc_gethostname_test PRIVATE astia_libc)
 add_test(NAME libc_gethostname_test COMMAND libc_gethostname_test)
