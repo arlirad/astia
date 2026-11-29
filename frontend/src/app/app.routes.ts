@@ -1,5 +1,6 @@
 import { Routes, UrlMatcher } from '@angular/router';
 import { DocumentationPage } from './documentation/documentation-page';
+import { documentationTitle } from './docs/docs-title';
 import { HomePage } from './home/home';
 
 const documentationMatcher: UrlMatcher = (segments) => {
@@ -21,7 +22,7 @@ export const routes: Routes = [
   {
     matcher: documentationMatcher,
     component: DocumentationPage,
-    title: 'Documentation: Astia',
+    title: documentationTitle,
   },
   { path: '**', redirectTo: '' },
 ];
