@@ -29,6 +29,7 @@ from docs_manifest import (
     _normalise_reference_label,
     _reference_definitions,
     _visible_markdown,
+    canonical_syscalls,
     load_authored_docs,
 )
 
@@ -655,24 +656,7 @@ def render_syscall_markdown(
 
 
 def syscall_abi(path: Path) -> list[tuple[int, str]]:
-    entries = []
-    for line in path.read_text().splitlines():
-        match = re.match(r"\s*SYS_([A-Z0-9_]+)\s*=\s*(\d+)\s*,", line)
-        if match:
-            entries.append((int(match.group(2)), match.group(1).lower()))
-    entries.sort()
-    expected_ids = list(range(len(entries)))
-    actual_ids = [value for value, _ in entries]
-    missing = sorted(set(expected_ids) - set(actual_ids))
-    extra = sorted(set(actual_ids) - set(expected_ids))
-    if actual_ids != expected_ids:
-        raise ValueError(
-            f"{path}: expected contiguous syscall IDs 0..{len(entries) - 1}, "
-            f"missing {missing}, extra {extra}"
-        )
-    if len({name for _, name in entries}) != len(entries):
-        raise ValueError(f"{path}: duplicate canonical syscall names")
-    return entries
+    return canonical_syscalls(path)
 
 
 def public_abi_prototypes(abi_header: Path) -> dict[str, str]:

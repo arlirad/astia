@@ -11,20 +11,78 @@ import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import syscall_enum
+
+
+def kernel_syscalls(repository: Path) -> dict[str, int]:
+    header_path = repository / "kernel" / "src" / "sys" / "syscall.hpp"
+    source = str(header_path)
+    bodies = [
+        body
+        for name, body in syscall_enum.enum_bodies(header_path.read_text(), source=source)
+        if name == "syscall_id"
+    ]
+    assert len(bodies) == 1, f"{source}: expected one syscall_id enumeration"
+    return dict(
+        syscall_enum.resolve_values(
+            syscall_enum.parse_enumerators(bodies[0], source=source)
+        )
+    )
+
+
+def check_enum_parser() -> None:
+    source = "fixture"
+    bodies = [
+        body
+        for name, body in syscall_enum.enum_bodies(
+            "enum class syscall_id : u32 {\n"
+            "    first = 0,\n"
+            "    second,\n"
+            "    third = 2\n"
+            "};\n",
+            source=source,
+        )
+        if name == "syscall_id"
+    ]
+    assert len(bodies) == 1
+    assert dict(
+        syscall_enum.resolve_values(
+            syscall_enum.parse_enumerators(bodies[0], source=source)
+        )
+    ) == {"first": 0, "second": 1, "third": 2}
+
+    decorated = (
+        "enum {\n"
+        "    /* SYS_GHOST = 7 */\n"
+        "    SYS_FIRST = 0,\n"
+        "    [[deprecated]] SYS_LAST // no trailing comma\n"
+        "        = 1\n"
+        "};\n"
+    )
+    assert syscall_enum.parse_syscall_table(decorated, source=source) == [
+        (0, "FIRST"),
+        (1, "LAST"),
+    ]
+
+    for unparseable in (
+        "enum { SYS_FIRST = 0, ??? };",
+        "enum { SYS_FIRST = 0, SYS_LAST = one };",
+        "enum { SYS_FIRST = 0, SYS_LAST };",
+        "enum { SYS_FIRST = 0",
+        "enum { FIRST = 0 };",
+    ):
+        try:
+            syscall_enum.parse_syscall_table(unparseable, source=source)
+        except syscall_enum.EnumParseError:
+            continue
+        raise AssertionError(f"parser accepted unparseable enum: {unparseable!r}")
+
 
 def check_production_layout(repository: Path) -> None:
     source = repository / "kernel" / "src"
-    syscall_header = (source / "sys" / "syscall.hpp").read_text()
-    enum_body = syscall_header.split("enum class syscall_id", 1)[1].split("};", 1)[0]
-    ids: dict[str, int] = {}
-    next_id = 0
-    for line in enum_body.splitlines():
-        match = re.search(r"\b([a-z_0-9]+)\s*(?:=\s*(\d+))?,", line)
-        if match:
-            if match.group(2):
-                next_id = int(match.group(2))
-            ids[match.group(1)] = next_id
-            next_id += 1
+    ids = kernel_syscalls(repository)
 
     handler_files: list[Path] = []
     seen_ids: list[int] = []
@@ -167,11 +225,18 @@ def check_documented_abi(repository: Path, entries: dict[str, int]) -> None:
 
 def check_public_abi(repository: Path) -> None:
     abi_path = repository / "kernel" / "include" / "astia" / "api" / "syscalls.h"
-    abi = abi_path.read_text()
     entries = {
-        name: int(number)
-        for name, number in re.findall(r"\bSYS_([A-Z0-9_]+)\s*=\s*(\d+)\s*,", abi)
+        name: value
+        for value, name in syscall_enum.parse_syscall_table(
+            abi_path.read_text(), source=str(abi_path)
+        )
     }
+    kernel = kernel_syscalls(repository)
+    assert entries == {name.upper(): value for name, value in kernel.items()}, (
+        "kernel syscall_id and the public ABI must define the same syscalls: "
+        f"kernel-only {sorted(set(kernel) - {name.lower() for name in entries})}, "
+        f"abi-only {sorted({name.lower() for name in entries} - set(kernel))}"
+    )
     assert len(entries) == 86
     assert sorted(entries.values()) == list(range(86))
     assert entries["POWER"] == 79
@@ -206,6 +271,7 @@ def main() -> int:
     if sys.argv[1:] == ["--abi-only"]:
         check_public_abi(repository)
         return 0
+    check_enum_parser()
     check_production_layout(repository)
     check_public_abi(repository)
     check_no_syscall_man_blocks(repository)

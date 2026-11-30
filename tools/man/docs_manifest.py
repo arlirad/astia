@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 from typing import Any
 
+from syscall_enum import EnumParseError, parse_syscall_table
+
 SECTION1_NAMES = (
     "basename",
     "cat",
@@ -403,12 +405,15 @@ def expected_proc_category(handler: Path, repo_root: Path) -> str:
 
 
 def canonical_syscalls(abi_header: Path) -> list[tuple[int, str]]:
-    entries: list[tuple[int, str]] = []
-    for line in _read(abi_header).splitlines():
-        match = re.match(r"\s*SYS_([A-Z0-9_]+)\s*=\s*(\d+)\s*,", line)
-        if match:
-            entries.append((int(match.group(2)), match.group(1).lower()))
-    entries.sort()
+    try:
+        entries = sorted(
+            (value, name.lower())
+            for value, name in parse_syscall_table(
+                _read(abi_header), source=str(abi_header)
+            )
+        )
+    except EnumParseError as error:
+        raise DocsValidationError(str(error)) from error
     expected_ids = list(range(len(entries)))
     actual_ids = [value for value, _ in entries]
     missing = sorted(set(expected_ids) - set(actual_ids))
