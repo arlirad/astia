@@ -1,7 +1,13 @@
-# N-11 fixed-resource contract audit
+# limits(7)
 
-This inventory records fixed bounds that can reject an otherwise valid
-operation.  A limit is **ABI** when changing it changes a public layout or
+## NAME
+
+`limits - fixed-resource contract and exhaustion behavior`
+
+## FIXED-RESOURCE CONTRACT
+
+This page records fixed bounds that can reject an otherwise valid operation.
+A limit is **ABI** when changing it changes a public layout or
 published value contract, **platform** when it describes hardware topology or
 an architecture representation, **policy** when it is a kernel resource
 choice, **queue** when it bounds pending work rather than live objects, and
@@ -29,12 +35,12 @@ are checked against that header at compile time.
 | I/O vectors | `ASTIA_IOV_MAX` / libc `IOV_MAX` / `policy::iovec_segments` / `mm::iovec::max_segments` | 128 (`ASTIA_IOV_MAX`) | ABI / policy | The 129th `readv`/`writev` entry returns `-EINVAL`; entries are never truncated. |
 | PCI registry | `policy::pci_devices` / `pci_registry::max_devices` | 256 | policy | The 257th device is not inserted; enumeration stops at the cap. |
 | PCI resources | `policy::pci_resources` | 256 | policy | The 257th BAR reservation fails without overwriting an owner. |
-| PCI BAR array | `abi::pci_bar_count` | 6 | ABI / platform | BAR indices 0–5 are representable; index 6 is rejected. |
+| PCI BAR array | `abi::pci_bar_count` | 6 | ABI / platform | BAR indices 0-5 are representable; index 6 is rejected. |
 | PCI capability array | `abi::pci_capability_count` | 48 | ABI / platform | Capability traversal stops at 48 entries and rejects malformed loops. |
 | PCI extended capabilities | `abi::pci_extended_capability_count` | 32 | ABI / platform | Extended traversal stops at 32 entries and rejects malformed loops. |
 | Driver manager | `policy::registered_drivers`, `policy::bound_devices` | 32, 64 | policy | Registration/binding fails at the exact full count. |
 | Init ordering | `policy::init_steps` | 128 | policy | 128 steps are accepted; 129 returns failure before execution. |
-| Syscall dispatch | `abi::syscall_table_capacity` | 128 | ABI / implementation | IDs 0–127 are table-addressable; an unregistered or larger ID returns `-ENOSYS`. |
+| Syscall dispatch | `abi::syscall_table_capacity` | 128 | ABI / implementation | IDs 0-127 are table-addressable; an unregistered or larger ID returns `-ENOSYS`. |
 | Coroutine frames | `coroutine::frame_slot_bytes`, `coroutine::frame_slots` | 2048 bytes, 32 | policy / queue | A 2048-byte frame fits; a 2049-byte frame or 33rd live frame returns `ENOMEM`. |
 | Scheduler runnable queue | `queue::scheduler_runnable` | 32 per CPU | queue | Enqueue at 32 is rejected with the existing wake failure; no entry is lost. |
 | Resume queues | `queue::resume` | 256 per queue | queue | The implementation's overflow queue preserves deferred resumes up to its existing slot pool. |

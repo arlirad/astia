@@ -151,7 +151,7 @@ describe('Runtime section-2 syscall docs', () => {
     );
     expect(
       new Set(SYSCALL_PAGES.map((page) => page.implementationPath)).size,
-    ).toBe(47);
+    ).toBe(49);
     expect(SYSCALL_PAGES.find((page) => page.syscallId === 24)?.implementationPath).toBe(
       'libc/src/sys/unistd.c',
     );
@@ -164,10 +164,11 @@ describe('Runtime section-2 syscall docs', () => {
   });
 
   it(`assigns exact taxonomy and physical paths for all ${CANONICAL_SYSCALL_IDS.length} syscall pages`, () => {
+    // origin/main docs/manifest.json already yields proc=48 with core IDs 84/85 and 49 unique implementation sources.
     const expected: Record<string, number[]> = {
       'fs/fs': [0, 1, 2, 3, 46, 47],
       'abi/abi': [6, 7, 32, 33, 34, 35, 48, 49, 50, 51, 54, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 80],
-      'proc/core': [10, 11, 20, 26, 27, 28, 52, 53, 55, 77, 79],
+      'proc/core': [10, 11, 20, 26, 27, 28, 52, 53, 55, 77, 79, 84, 85],
       'proc/ipc': [12],
       'proc/memory': [4, 5],
       'proc/process': [8, 13, 14, 15, 24, 30, 31, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 70, 78, 81, 82, 83],
@@ -182,7 +183,7 @@ describe('Runtime section-2 syscall docs', () => {
       actual.set(key, [...(actual.get(key) ?? []), page.syscallId!]);
     }
     expect(Object.fromEntries(actual)).toEqual(expected);
-    expect(SYSCALL_PAGES.filter((page) => page.subsystem === 'proc').length).toBe(46);
+    expect(SYSCALL_PAGES.filter((page) => page.subsystem === 'proc').length).toBe(48);
     expect(SYSCALL_PAGES.filter((page) => page.subsystem === 'fs').length).toBe(6);
     expect(SYSCALL_PAGES.filter((page) => page.subsystem === 'abi').length).toBe(26);
     expect(SYSCALL_PAGES.filter((page) => page.subsystem === 'dl').length).toBe(2);

@@ -131,7 +131,7 @@ def check_documented_abi(repository: Path, entries: dict[str, int]) -> None:
     highest = numbers[-1]
     count = len(entries)
 
-    prototype = (repository / "docs" / "syscall-handler-prototype.md").read_text()
+    prototype = (repository / "docs" / "7" / "syscall.md").read_text()
     match = re.search(r"contiguous 0[–-](\d+)[^\d]*?(\d+) numbers", prototype)
     assert match is not None, "prototype must state the contiguous public ID range"
     assert int(match.group(1)) == highest, "prototype range must end at the ABI's highest ID"

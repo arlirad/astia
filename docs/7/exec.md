@@ -1,4 +1,4 @@
-# Asynchronous ELF loading and `execve`
+# exec(7)
 
 ## NAME
 

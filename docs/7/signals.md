@@ -1,4 +1,8 @@
-# Signal semantics
+# signals(7)
+
+## NAME
+
+`signals - signal namespace, delivery, and unsupported POSIX surface`
 
 ## Decision
 

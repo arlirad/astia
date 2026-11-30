@@ -208,13 +208,35 @@ class GenerateTest(unittest.TestCase):
         'kernel/src/proc/proc.cpp': 2,
     }
     EXPECTED_SECTION7 = {
-        'aio': ('docs-aio-7', 'docs-7-aio', 'docs/7/aio.md', 'Asynchronous I/O'),
-        'alarm': ('docs-alarm-7', 'docs-7-alarm', 'docs/7/alarm.md', 'Process alarm'),
-        'exec': ('docs-exec-7', 'docs-7-exec', 'docs/7/exec.md', 'Asynchronous ELF loading and execve'),
-        'rcu': ('docs-rcu-7', 'docs-7-rcu', 'docs/7/rcu.md', 'RCU and lockless constraints'),
-        'sigtimedwait': ('docs-sigtimedwait-7', 'docs-7-sigtimedwait', 'docs/7/sigtimedwait.md', 'sigtimedwait(2)'),
-        'spawnve': ('docs-spawnve-7', 'docs-7-spawnve', 'docs/7/spawnve.md', 'Asynchronous process spawn and spawnve'),
-        'task': ('docs-task-7', 'docs-7-task', 'docs/7/task.md', 'Kernel coroutine tasks'),
+        'aio': ('docs-aio-7', ('docs-7-aio', 'docs-async-audit'), 'docs/7/aio.md'),
+        'alarm': ('docs-alarm-7', ('docs-7-alarm',), 'docs/7/alarm.md'),
+        'exec': ('docs-exec-7', ('docs-7-exec',), 'docs/7/exec.md'),
+        'rcu': ('docs-rcu-7', ('docs-7-rcu',), 'docs/7/rcu.md'),
+        'sigtimedwait': ('docs-sigtimedwait-7', ('docs-7-sigtimedwait',), 'docs/7/sigtimedwait.md'),
+        'spawnve': ('docs-spawnve-7', ('docs-7-spawnve',), 'docs/7/spawnve.md'),
+        'task': ('docs-task-7', ('docs-7-task',), 'docs/7/task.md'),
+        'acpi': ('docs-acpi-7', ('docs-7-acpi', 'docs-acpi'), 'docs/7/acpi.md'),
+        'architecture': (
+            'docs-architecture-7',
+            ('docs-7-architecture', 'docs-architecture-boundaries', 'docs-architecture-includes'),
+            'docs/7/architecture.md',
+        ),
+        'limits': ('docs-limits-7', ('docs-7-limits', 'docs-constant-audit'), 'docs/7/limits.md'),
+        'ext4': ('docs-ext4-7', ('docs-7-ext4', 'docs-ext4-kmod-design'), 'docs/7/ext4.md'),
+        'initrd': ('docs-initrd-7', ('docs-7-initrd', 'docs-initrd-format'), 'docs/7/initrd.md'),
+        'module': (
+            'docs-module-7',
+            ('docs-7-module', 'docs-module-abi', 'docs-module-abi-inventory'),
+            'docs/7/module.md',
+        ),
+        'net': ('docs-net-7', ('docs-7-net', 'docs-net-subsystem'), 'docs/7/net.md'),
+        'pci': ('docs-pci-7', ('docs-7-pci', 'docs-pci-mmio'), 'docs/7/pci.md'),
+        'semaphore': ('docs-semaphore-7', ('docs-7-semaphore', 'docs-semaphore'), 'docs/7/semaphore.md'),
+        'signals': ('docs-signals-7', ('docs-7-signals', 'docs-signals'), 'docs/7/signals.md'),
+        'strings': ('docs-strings-7', ('docs-7-strings', 'docs-strings'), 'docs/7/strings.md'),
+        'syscall': ('docs-syscall-7', ('docs-7-syscall', 'docs-syscall-handler-prototype'), 'docs/7/syscall.md'),
+        'tty': ('docs-tty-7', ('docs-7-tty', 'docs-tty-tiocsti', 'docs-virtual-ttv0'), 'docs/7/tty.md'),
+        'versioning': ('docs-versioning-7', ('docs-7-versioning', 'docs-versioning'), 'docs/7/versioning.md'),
     }
 
     def test_public_abi_prototypes_are_c_syntax(self):
@@ -308,15 +330,18 @@ class GenerateTest(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in (REPO_ROOT / "docs/7").glob("*.md")), sorted(f"{name}.md" for name in self.EXPECTED_SECTION7))
         seen = set()
         for page in docs.section7:
-            slug, alias, source, title = self.EXPECTED_SECTION7[page["name"]]
+            slug, aliases, source = self.EXPECTED_SECTION7[page["name"]]
+            self.assertEqual(page["section"], 7)
+            self.assertEqual(page["kind"], "overview")
             self.assertEqual(page["slug"], slug)
-            self.assertEqual(page["aliases"], [alias])
-            self.assertEqual(page["source"], source)
-            self.assertEqual(page["title"], title)
+            self.assertEqual(tuple(page["aliases"]), aliases)
+            self.assertEqual(page["sourcePath"], source)
+            self.assertEqual(page["title"], f'{page["name"]}(7)')
             self.assertNotIn(slug, seen)
             seen.add(slug)
-            self.assertNotIn(alias, seen)
-            seen.add(alias)
+            for alias in aliases:
+                self.assertNotIn(alias, seen)
+                seen.add(alias)
             self.assertTrue((REPO_ROOT / source).is_file())
 
     def test_section1_command_metadata_is_exact(self):
@@ -528,8 +553,14 @@ class GenerateTest(unittest.TestCase):
                 exported = (root / "section2" / f"{page['slug']}.md").read_text()
                 authored = (REPO_ROOT / page["sourcePath"]).read_text()
                 self.assertEqual(exported, authored, page["name"])
+            self.assertEqual(len(docs.section7), 21)
             for page in docs.section7:
                 self.assertTrue((root / "site" / f"{page['name']}.7.html").is_file())
+            pci = (root / "site" / "pci.7.html").read_text()
+            self.assertIn('href="acpi.7.html#pci-mcfg-and-ecam"', pci)
+            self.assertNotIn('href="acpi.md#pci-mcfg-and-ecam"', pci)
+            acpi = (root / "site" / "acpi.7.html").read_text()
+            self.assertIn('id="pci-mcfg-and-ecam"', acpi)
 
     def test_generated_pages_resolve_their_stylesheet(self):
         class StylesheetParser(HTMLParser):
@@ -2867,6 +2898,42 @@ class MarkdownLinkTest(unittest.TestCase):
         markdown = "See [details](#usage).\n"
         _, body = generate.markdown_page(markdown, "links")
         self.assertEqual(body, '<p>See <a href="#usage">details</a>.</p>')
+
+    def test_overview_cross_link_rewrites_to_generated_page_with_fragment(self):
+        names = frozenset({"acpi", "pci"})
+        self.assertEqual(
+            generate.resolve_overview_link(
+                "acpi.md#pci-mcfg-and-ecam", "docs/7/pci.md", names
+            ),
+            "acpi.7.html#pci-mcfg-and-ecam",
+        )
+        self.assertEqual(
+            generate.resolve_overview_link("../../README.md", "docs/7/acpi.md", names),
+            "https://github.com/arlirad/astia/blob/main/README.md",
+        )
+
+    def test_overview_pages_apply_cross_link_resolution(self):
+        records = (
+            {
+                "name": "acpi",
+                "path": "docs/7/acpi.md",
+                "markdown": "# acpi(7)\n\n## PCI MCFG and ECAM\n\nText.\n",
+            },
+            {
+                "name": "pci",
+                "path": "docs/7/pci.md",
+                "markdown": "# pci(7)\n\n[acpi](acpi.md#pci-mcfg-and-ecam)\n",
+            },
+        )
+        pages = {name: body for name, _, body in generate.overview_pages(records)}
+        self.assertIn(
+            '<a href="acpi.7.html#pci-mcfg-and-ecam">acpi</a>',
+            pages["pci"],
+        )
+        self.assertIn(
+            '<h2 id="pci-mcfg-and-ecam">PCI MCFG and ECAM</h2>',
+            pages["acpi"],
+        )
 
 
 class LinkValidatorTest(unittest.TestCase):

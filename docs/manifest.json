@@ -1426,67 +1426,253 @@
   "section7": {
     "pages": [
       {
+        "section": 7,
+        "kind": "overview",
         "name": "aio",
         "slug": "docs-aio-7",
         "aliases": [
-          "docs-7-aio"
+          "docs-7-aio",
+          "docs-async-audit"
         ],
-        "title": "Asynchronous I/O",
-        "source": "docs/7/aio.md"
+        "title": "aio(7)",
+        "sourcePath": "docs/7/aio.md"
       },
       {
+        "section": 7,
+        "kind": "overview",
         "name": "alarm",
         "slug": "docs-alarm-7",
         "aliases": [
           "docs-7-alarm"
         ],
-        "title": "Process alarm",
-        "source": "docs/7/alarm.md"
+        "title": "alarm(7)",
+        "sourcePath": "docs/7/alarm.md"
       },
       {
+        "section": 7,
+        "kind": "overview",
         "name": "exec",
         "slug": "docs-exec-7",
         "aliases": [
           "docs-7-exec"
         ],
-        "title": "Asynchronous ELF loading and execve",
-        "source": "docs/7/exec.md"
+        "title": "exec(7)",
+        "sourcePath": "docs/7/exec.md"
       },
       {
+        "section": 7,
+        "kind": "overview",
         "name": "rcu",
         "slug": "docs-rcu-7",
         "aliases": [
           "docs-7-rcu"
         ],
-        "title": "RCU and lockless constraints",
-        "source": "docs/7/rcu.md"
+        "title": "rcu(7)",
+        "sourcePath": "docs/7/rcu.md"
       },
       {
+        "section": 7,
+        "kind": "overview",
         "name": "sigtimedwait",
         "slug": "docs-sigtimedwait-7",
         "aliases": [
           "docs-7-sigtimedwait"
         ],
-        "title": "sigtimedwait(2)",
-        "source": "docs/7/sigtimedwait.md"
+        "title": "sigtimedwait(7)",
+        "sourcePath": "docs/7/sigtimedwait.md"
       },
       {
+        "section": 7,
+        "kind": "overview",
         "name": "spawnve",
         "slug": "docs-spawnve-7",
         "aliases": [
           "docs-7-spawnve"
         ],
-        "title": "Asynchronous process spawn and spawnve",
-        "source": "docs/7/spawnve.md"
+        "title": "spawnve(7)",
+        "sourcePath": "docs/7/spawnve.md"
       },
       {
+        "section": 7,
+        "kind": "overview",
         "name": "task",
         "slug": "docs-task-7",
         "aliases": [
           "docs-7-task"
         ],
-        "title": "Kernel coroutine tasks",
-        "source": "docs/7/task.md"
+        "title": "task(7)",
+        "sourcePath": "docs/7/task.md"
+      },
+      {
+        "section": 7,
+        "kind": "overview",
+        "name": "acpi",
+        "slug": "docs-acpi-7",
+        "aliases": [
+          "docs-7-acpi",
+          "docs-acpi"
+        ],
+        "title": "acpi(7)",
+        "sourcePath": "docs/7/acpi.md"
+      },
+      {
+        "section": 7,
+        "kind": "overview",
+        "name": "architecture",
+        "slug": "docs-architecture-7",
+        "aliases": [
+          "docs-7-architecture",
+          "docs-architecture-boundaries",
+          "docs-architecture-includes"
+        ],
+        "title": "architecture(7)",
+        "sourcePath": "docs/7/architecture.md"
+      },
+      {
+        "section": 7,
+        "kind": "overview",
+        "name": "limits",
+        "slug": "docs-limits-7",
+        "aliases": [
+          "docs-7-limits",
+          "docs-constant-audit"
+        ],
+        "title": "limits(7)",
+        "sourcePath": "docs/7/limits.md"
+      },
+      {
+        "section": 7,
+        "kind": "overview",
+        "name": "ext4",
+        "slug": "docs-ext4-7",
+        "aliases": [
+          "docs-7-ext4",
+          "docs-ext4-kmod-design"
+        ],
+        "title": "ext4(7)",
+        "sourcePath": "docs/7/ext4.md"
+      },
+      {
+        "section": 7,
+        "kind": "overview",
+        "name": "initrd",
+        "slug": "docs-initrd-7",
+        "aliases": [
+          "docs-7-initrd",
+          "docs-initrd-format"
+        ],
+        "title": "initrd(7)",
+        "sourcePath": "docs/7/initrd.md"
+      },
+      {
+        "section": 7,
+        "kind": "overview",
+        "name": "module",
+        "slug": "docs-module-7",
+        "aliases": [
+          "docs-7-module",
+          "docs-module-abi",
+          "docs-module-abi-inventory"
+        ],
+        "title": "module(7)",
+        "sourcePath": "docs/7/module.md"
+      },
+      {
+        "section": 7,
+        "kind": "overview",
+        "name": "net",
+        "slug": "docs-net-7",
+        "aliases": [
+          "docs-7-net",
+          "docs-net-subsystem"
+        ],
+        "title": "net(7)",
+        "sourcePath": "docs/7/net.md"
+      },
+      {
+        "section": 7,
+        "kind": "overview",
+        "name": "pci",
+        "slug": "docs-pci-7",
+        "aliases": [
+          "docs-7-pci",
+          "docs-pci-mmio"
+        ],
+        "title": "pci(7)",
+        "sourcePath": "docs/7/pci.md"
+      },
+      {
+        "section": 7,
+        "kind": "overview",
+        "name": "semaphore",
+        "slug": "docs-semaphore-7",
+        "aliases": [
+          "docs-7-semaphore",
+          "docs-semaphore"
+        ],
+        "title": "semaphore(7)",
+        "sourcePath": "docs/7/semaphore.md"
+      },
+      {
+        "section": 7,
+        "kind": "overview",
+        "name": "signals",
+        "slug": "docs-signals-7",
+        "aliases": [
+          "docs-7-signals",
+          "docs-signals"
+        ],
+        "title": "signals(7)",
+        "sourcePath": "docs/7/signals.md"
+      },
+      {
+        "section": 7,
+        "kind": "overview",
+        "name": "strings",
+        "slug": "docs-strings-7",
+        "aliases": [
+          "docs-7-strings",
+          "docs-strings"
+        ],
+        "title": "strings(7)",
+        "sourcePath": "docs/7/strings.md"
+      },
+      {
+        "section": 7,
+        "kind": "overview",
+        "name": "syscall",
+        "slug": "docs-syscall-7",
+        "aliases": [
+          "docs-7-syscall",
+          "docs-syscall-handler-prototype"
+        ],
+        "title": "syscall(7)",
+        "sourcePath": "docs/7/syscall.md"
+      },
+      {
+        "section": 7,
+        "kind": "overview",
+        "name": "tty",
+        "slug": "docs-tty-7",
+        "aliases": [
+          "docs-7-tty",
+          "docs-tty-tiocsti",
+          "docs-virtual-ttv0"
+        ],
+        "title": "tty(7)",
+        "sourcePath": "docs/7/tty.md"
+      },
+      {
+        "section": 7,
+        "kind": "overview",
+        "name": "versioning",
+        "slug": "docs-versioning-7",
+        "aliases": [
+          "docs-7-versioning",
+          "docs-versioning"
+        ],
+        "title": "versioning(7)",
+        "sourcePath": "docs/7/versioning.md"
       }
     ]
   }

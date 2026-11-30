@@ -1,4 +1,4 @@
-# Process alarm
+# alarm(7)
 
 ## NAME
 
@@ -26,15 +26,11 @@ alarms, and a process that exits cannot receive its pending alarm.
 ## ERRORS
 
 The libc wrapper returns zero and sets `errno` if the syscall fails. The
-kernel rejects an unavailable current process or an invalid syscall value.
+kernel returns `-EINVAL` for a negative or unrepresentable interval, `-ESRCH`
+when no current process is available, and `-EIO` when the architecture has no
+timer source.
 
 ## NOTES
 
-Alarm delivery is tick based, so expiration has timer-tick resolution. The
-shared baseline's existing `munmap` scenario still reports status 8; that
-baseline result is unrelated to alarm and is intentionally not changed here.
-End-to-end userspace validation is also blocked when the generated startup
-object (`/tmp/astia-clang-init-libc/image/crt0.o`) and baseline initrd
-(`kernel/build-tests/tests/fixtures/boot_initrd.cpio`) are absent. These are
-generated baseline artifacts, not alarm failures; `toolchain/build-init-libc.sh`
-and the kernel test build regenerate them.
+Alarm delivery is tick based, so expiration has timer-tick resolution. Only one
+alarm is tracked per process.

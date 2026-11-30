@@ -1,4 +1,4 @@
-# RCU and lockless constraints
+# rcu(7)
 
 ## NAME
 

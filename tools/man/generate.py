@@ -17,6 +17,7 @@ import stat
 import sys
 import warnings
 from pathlib import Path
+from typing import Callable
 
 from docs_manifest import (
     INLINE_CODE,
@@ -30,6 +31,9 @@ from docs_manifest import (
     _visible_markdown,
     load_authored_docs,
 )
+
+
+LinkResolver = Callable[[str], str]
 
 
 ROOT = Path(__file__).resolve().parent
@@ -180,7 +184,11 @@ def earliest(*matches: re.Match[str] | None) -> re.Match[str] | None:
     return min(available, key=lambda match: match.start()) if available else None
 
 
-def render_links(text: str, references: dict[str, str]) -> str:
+def render_links(
+    text: str,
+    references: dict[str, str],
+    link_resolver: "LinkResolver | None" = None,
+) -> str:
     rendered: list[str] = []
     position = 0
     while position < len(text):
@@ -198,6 +206,8 @@ def render_links(text: str, references: dict[str, str]) -> str:
         rendered.append(html.escape(text[position:match.start()], quote=False))
         if match is inline:
             target = match.group("target")
+            if link_resolver is not None:
+                target = link_resolver(target)
             title = title_text(match.group("title"))
             body = link_text(match.group("text"))
             rendered.append(
@@ -210,6 +220,8 @@ def render_links(text: str, references: dict[str, str]) -> str:
             rendered.append(anchor(html.escape(target, quote=False), target))
         else:
             target = resolved_reference(match, references)
+            if target is not None and link_resolver is not None:
+                target = link_resolver(target)
             rendered.append(
                 html.escape(match.group(0), quote=False)
                 if target is None
@@ -222,14 +234,18 @@ def render_links(text: str, references: dict[str, str]) -> str:
     return "".join(rendered)
 
 
-def markdown_inline(text: str, references: dict[str, str] | None = None) -> str:
+def markdown_inline(
+    text: str,
+    references: dict[str, str] | None = None,
+    link_resolver: "LinkResolver | None" = None,
+) -> str:
     references = references or {}
     rendered = []
     for chunk, is_code in code_span_segments(text):
         rendered.append(
             f"<code>{html.escape(chunk, quote=False)}</code>"
             if is_code
-            else render_links(chunk, references)
+            else render_links(chunk, references, link_resolver)
         )
     return "".join(rendered)
 
@@ -300,10 +316,15 @@ def render_table(
     alignments: list[str | None],
     rows: list[list[str]],
     references: dict[str, str],
+    link_resolver: LinkResolver | None = None,
 ) -> str:
     def cell(tag: str, text: str, alignment: str | None) -> str:
         style = f' style="text-align: {alignment}"' if alignment else ""
-        return f"<{tag}{style}>{markdown_inline(text, references)}</{tag}>"
+        return (
+            f"<{tag}{style}>"
+            f"{markdown_inline(text, references, link_resolver)}"
+            f"</{tag}>"
+        )
 
     head = "".join(
         cell("th", text, alignments[index]) for index, text in enumerate(header)
@@ -321,7 +342,17 @@ def render_table(
     return f"<table><thead><tr>{head}</tr></thead>{body}</table>"
 
 
-def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
+def heading_slug(text: str) -> str:
+    plain = re.sub(r"\s+", " ", html.unescape(text).replace("`", "").replace("\\", "")).strip()
+    slug = re.sub(r"[^a-z0-9]+", "-", plain.lower()).strip("-")
+    return slug or "section"
+
+
+def markdown_page(
+    text: str,
+    fallback_title: str,
+    link_resolver: LinkResolver | None = None,
+) -> tuple[str, str]:
     lines = text.splitlines()
     references = reference_definitions(text)
     title = fallback_title.replace("-", " ").replace("_", " ").title()
@@ -353,7 +384,7 @@ def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
     def flush_paragraph() -> None:
         if paragraph:
             rendered.append(
-                f"<p>{markdown_inline(' '.join(paragraph), references)}</p>"
+                f"<p>{markdown_inline(' '.join(paragraph), references, link_resolver)}</p>"
             )
             paragraph.clear()
 
@@ -408,8 +439,11 @@ def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
                 first_heading = False
                 continue
             first_heading = False
+            slug = html.escape(heading_slug(heading), quote=True)
             rendered.append(
-                f"<h{level}>{markdown_inline(heading, references)}</h{level}>"
+                f'<h{level} id="{slug}">'
+                f"{markdown_inline(heading, references, link_resolver)}"
+                f"</h{level}>"
             )
             continue
 
@@ -428,7 +462,7 @@ def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
                     rows.append(row)
                     index += 1
                 rendered.append(
-                    render_table(header_cells, alignments, rows, references)
+                    render_table(header_cells, alignments, rows, references, link_resolver)
                 )
                 continue
 
@@ -440,11 +474,15 @@ def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
             if list_kind != kind:
                 flush_list()
                 list_kind = kind
-            list_items.append(markdown_inline(item_match.group(2), references))
+            list_items.append(
+                markdown_inline(item_match.group(2), references, link_resolver)
+            )
             continue
 
         if list_kind is not None and list_items and re.match(r"^\s{2,}\S", line):
-            list_items[-1] += " " + markdown_inline(line.strip(), references)
+            list_items[-1] += " " + markdown_inline(
+                line.strip(), references, link_resolver
+            )
             continue
 
         if not line.strip():
@@ -461,10 +499,39 @@ def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
     return title, "".join(rendered)
 
 
+def resolve_overview_link(
+    target: str,
+    source_path: str,
+    overview_names: frozenset[str],
+) -> str:
+    destination = _definition_destination(target)
+    if destination.startswith(("#", "//")):
+        return target
+    if re.match(r"^[a-z][a-z0-9+.-]*:", destination, re.I):
+        return target
+    path, separator, fragment = destination.partition("#")
+    if not path.endswith(".md"):
+        return target
+    resolved = posixpath.normpath(
+        posixpath.join(posixpath.dirname(source_path), path)
+    )
+    stem = posixpath.basename(resolved)[:-3]
+    if resolved.startswith("docs/7/") and stem in overview_names:
+        return f"{stem}.7.html{separator}{fragment}"
+    return (
+        "https://github.com/arlirad/astia/blob/main/"
+        f"{resolved}{separator}{fragment}"
+    )
+
+
 def overview_pages(records: tuple[dict, ...]) -> list[tuple[str, str, str]]:
+    overview_names = frozenset(record["name"] for record in records)
     pages = []
     for record in records:
-        title, body = markdown_page(record["markdown"], record["name"])
+        resolver = lambda target, source=record["path"]: resolve_overview_link(
+            target, source, overview_names
+        )
+        title, body = markdown_page(record["markdown"], record["name"], resolver)
         pages.append((record["name"], title, body))
     return pages
 

@@ -29,7 +29,7 @@ const PAGES: readonly DocPage[] = [
     title: 'Design note',
     group: 'Design note',
     summary: 'Boundary notes.',
-    sourcePath: 'docs/architecture-boundaries.md',
+    sourcePath: 'docs/ctest.md',
     contentKind: 'markdown',
   },
 ];
@@ -44,7 +44,7 @@ const CONTENT: Readonly<Record<string, string>> = {
 const SOURCE_URLS: Readonly<Record<string, string>> = {
   guide: 'https://github.com/arlirad/astia/blob/main/README.md',
   manual: 'https://github.com/arlirad/astia/blob/main/docs/7/aio.md',
-  note: 'https://github.com/arlirad/astia/blob/main/docs/architecture-boundaries.md',
+  note: 'https://github.com/arlirad/astia/blob/main/docs/ctest.md',
 };
 
 describe('DocsBrowser', () => {

@@ -21,7 +21,7 @@ describe('Application routes', () => {
       const url = String(input);
       if (url.endsWith('/docs/7/aio.md')) {
         return Promise.resolve(
-          new Response('# Asynchronous I/O\n\n## DESCRIPTION\n\nRuntime content.', {
+          new Response('# aio(7)\n\n## DESCRIPTION\n\nRuntime content.', {
             status: 200,
           }),
         );
@@ -86,7 +86,7 @@ describe('Application routes', () => {
     const harness = await RouterTestingHarness.create();
     await harness.navigateByUrl('/documentation/docs-aio-7', DocumentationPage);
 
-    expect(document.title).toBe('Asynchronous I/O - Documentation: Astia');
+    expect(document.title).toBe('aio(7) - Documentation: Astia');
   });
 
   it('updates document.title when another documentation page is selected', async () => {
@@ -153,7 +153,7 @@ describe('Application routes', () => {
     const element = harness.routeNativeElement as HTMLElement;
 
     expect(element.querySelector('.docs-page-title')?.textContent).toContain(
-      'Asynchronous I/O',
+      'aio(7)',
     );
     expect(element.textContent).not.toContain('\u2014');
   });
@@ -167,7 +167,7 @@ describe('Application routes', () => {
 
     expect(headings.map((heading) => heading.tagName)).toEqual(['H1', 'H2']);
     expect(headings[0].classList).toContain('docs-page-title');
-    expect(headings[0].textContent).toContain('Asynchronous I/O');
+    expect(headings[0].textContent).toContain('aio(7)');
     expect(headings[1].textContent).toContain('DESCRIPTION');
   });
 
@@ -178,11 +178,27 @@ describe('Application routes', () => {
     const element = harness.routeNativeElement as HTMLElement;
 
     expect(element.querySelector('.docs-page-title')?.textContent).toContain(
-      'Asynchronous I/O',
+      'aio(7)',
     );
     expect(element.querySelector('.docs-source')?.getAttribute('href')).toContain(
       'docs/7/aio.md',
     );
+  });
+
+  it('resolves legacy design-note aliases to migrated section-7 pages', async () => {
+    const harness = await RouterTestingHarness.create();
+    for (const [slug, title, source] of [
+      ['docs-acpi', 'acpi(7)', 'docs/7/acpi.md'],
+      ['docs-pci-mmio', 'pci(7)', 'docs/7/pci.md'],
+      ['docs-module-abi', 'module(7)', 'docs/7/module.md'],
+      ['docs-async-audit', 'aio(7)', 'docs/7/aio.md'],
+    ] as const) {
+      await harness.navigateByUrl(`/documentation/${slug}`, DocumentationPage);
+      harness.detectChanges();
+      const element = harness.routeNativeElement as HTMLElement;
+      expect(element.querySelector('.docs-page-title')?.textContent).toContain(title);
+      expect(element.querySelector('.docs-source')?.getAttribute('href')).toContain(source);
+    }
   });
 
   it('renders a command page on its stable route with a source link', async () => {
@@ -348,7 +364,7 @@ describe('Application routes', () => {
     element = harness.routeNativeElement as HTMLElement;
 
     expect(element.querySelector('.docs-page-title')?.textContent).toContain(
-      'Asynchronous I/O',
+      'aio(7)',
     );
     expect(element.querySelector<HTMLInputElement>('.docs-filter input')?.value).toBe(
       'design (7)',
