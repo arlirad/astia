@@ -7,8 +7,9 @@
 #
 # The forbidden alias, macro, and alternative-type names are parsed out of the
 # "Forbidden" section of docs/strings.md, so the documentation is the single
-# source of truth and the guard cannot drift from it. Pass --print-derived to
-# print the parsed lists instead of checking.
+# source of truth and the guard cannot drift from it. The namespace pairing
+# rule is structural rather than a name list, so it is matched directly. Pass
+# --print-derived to print the parsed lists instead of checking.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 
@@ -70,6 +71,9 @@ macro_pattern="#[[:space:]]*define[[:space:]]+($(printf '%s\n' "${macros}" | alt
 second_type_names=$(printf '%s\n' "${second_types}" | alternation)
 second_type_pattern="(^|[^[:alnum:]_])(using|class|struct)[[:space:]]+(${second_type_names})\\b|typedef[^;]*[^[:alnum:]_](${second_type_names})[[:space:]]*;"
 
+astia_namespace_pattern='(^|[^[:alnum:]_])using[[:space:]]+namespace[[:space:]]+astia[[:space:]]*;'
+std_namespace_pattern='(^|[^[:alnum:]_])using[[:space:]]+namespace[[:space:]]+std[[:space:]]*;'
+
 if [ "${1:-}" = "--print-derived" ]; then
     printf '%s\n' "${aliases}" | sed 's/^/alias: /'
     printf '%s\n' "${macros}" | sed 's/^/macro: /'
@@ -91,6 +95,15 @@ fi
 if matches=$(git grep -nE 'astia::string\b' -- kernel modules libc); then
     fail "the owning string type lives in astia::strings; astia::string is retired:" \
         "$matches"
+fi
+
+astia_namespace_files=$(git grep -lE "${astia_namespace_pattern}" -- kernel modules libc || :)
+std_namespace_files=$(git grep -lE "${std_namespace_pattern}" -- kernel modules libc || :)
+namespace_pairs=$(printf '%s\n%s\n' "${astia_namespace_files}" "${std_namespace_files}" |
+    sed '/^$/d' | sort | uniq -d)
+if [ -n "${namespace_pairs}" ]; then
+    fail "namespace pairing rule violated (docs/strings.md): a file must not contain both 'using namespace astia;' and 'using namespace std;':" \
+        "${namespace_pairs}"
 fi
 
 if matches=$(git grep -nE "${alias_pattern}" -- kernel modules libc); then
