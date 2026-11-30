@@ -15,12 +15,16 @@ HEIGHT = 1024
 DPI = 96
 PIXELS_PER_METER = round(DPI / 0.0254)
 BIT_DEPTH = 8
+COLOR_TYPE_GREYSCALE = 0
+COLOR_TYPE_TRUECOLOUR = 2
 COLOR_TYPE_INDEXED = 3
+COLOR_TYPE_GREYSCALE_ALPHA = 4
 COLOR_TYPE_RGBA = 6
 INTERLACE_NONE = 0
 BYTES_PER_PIXEL = 4
 MAX_DIMENSION = 1 << 14
 MAX_PIXELS = 1 << 24
+MAX_PALETTE_ENTRIES = 256
 MAX_KEYWORD_LENGTH = 79
 MAX_TEXT_LENGTH = 1 << 20
 CRITICAL_CHUNK_TYPES = frozenset({b"IHDR", b"PLTE", b"IDAT", b"IEND"})
@@ -90,6 +94,33 @@ def _validate_dimensions(width: int, height: int) -> None:
             f"PNG dimensions {width}x{height} exceed the supported limit "
             f"({MAX_DIMENSION} per side, {MAX_PIXELS} pixels)"
         )
+
+
+def _validate_plte_chunk(payload: bytes, color_type: int) -> int:
+    if color_type in (COLOR_TYPE_GREYSCALE, COLOR_TYPE_GREYSCALE_ALPHA):
+        raise ValueError(f"PNG PLTE chunk is forbidden for colour type {color_type}")
+    if len(payload) % 3 or not 3 <= len(payload) <= 3 * MAX_PALETTE_ENTRIES:
+        raise ValueError(f"invalid PNG PLTE chunk length {len(payload)}")
+    return len(payload) // 3
+
+
+def _validate_trns_chunk(
+    payload: bytes, color_type: int, saw_plte: bool, palette_entries: int
+) -> None:
+    if color_type in (COLOR_TYPE_GREYSCALE_ALPHA, COLOR_TYPE_RGBA):
+        raise ValueError(f"PNG tRNS chunk is forbidden for colour type {color_type}")
+    if color_type == COLOR_TYPE_GREYSCALE:
+        valid_length = len(payload) == 2
+    elif color_type == COLOR_TYPE_TRUECOLOUR:
+        valid_length = len(payload) == 6
+    elif color_type == COLOR_TYPE_INDEXED:
+        if not saw_plte:
+            raise ValueError("PNG tRNS chunk must follow PLTE")
+        valid_length = 1 <= len(payload) <= palette_entries
+    else:
+        valid_length = True
+    if not valid_length:
+        raise ValueError(f"invalid PNG tRNS chunk length {len(payload)}")
 
 
 def _keyword_payload(payload: bytes, chunk_type: bytes) -> bytes:
@@ -170,6 +201,8 @@ def read_png_info(data: bytes) -> PngInfo:
     width = height = bit_depth = color_type = interlace = None
     density = None
     saw_plte = False
+    saw_trns = False
+    palette_entries = 0
     saw_iend = False
     idat_started = False
     idat_finished = False
@@ -208,7 +241,19 @@ def read_png_info(data: bytes) -> PngInfo:
         elif chunk_type == b"PLTE":
             if idat_started:
                 raise ValueError("PNG PLTE chunk must precede IDAT")
+            if saw_plte:
+                raise ValueError("duplicate PNG PLTE chunk")
+            if saw_trns:
+                raise ValueError("PNG tRNS chunk must follow PLTE")
+            palette_entries = _validate_plte_chunk(payload, color_type)
             saw_plte = True
+        elif chunk_type == b"tRNS":
+            if idat_started:
+                raise ValueError("PNG tRNS chunk must precede IDAT")
+            if saw_trns:
+                raise ValueError("duplicate PNG tRNS chunk")
+            _validate_trns_chunk(payload, color_type, saw_plte, palette_entries)
+            saw_trns = True
         elif chunk_type == b"pHYs":
             if len(payload) != 9:
                 raise ValueError("invalid PNG pHYs chunk")

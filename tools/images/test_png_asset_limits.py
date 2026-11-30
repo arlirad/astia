@@ -392,6 +392,197 @@ class PngChunkOrderTest(unittest.TestCase):
         self.assertEqual(read_png_info(data).color_type, 3)
 
 
+class PngPaletteChunkTest(unittest.TestCase):
+    def test_valid_rgba_png_without_plte_is_accepted(self):
+        data = assemble_png(
+            [
+                (b"IHDR", ihdr_payload()),
+                (b"IDAT", zlib.compress(b"\x00" * 5)),
+                (b"IEND", b""),
+            ]
+        )
+
+        self.assertEqual(decode_rgba(data), b"\x00\x00\x00\x00")
+
+    def test_duplicate_plte_chunk_is_rejected(self):
+        data = assemble_png(
+            [
+                (b"IHDR", ihdr_payload()),
+                (b"PLTE", b"\x00\x00\x00"),
+                (b"PLTE", b"\xff\xff\xff"),
+                (b"IDAT", zlib.compress(b"\x00" * 5)),
+                (b"IEND", b""),
+            ]
+        )
+
+        with self.assertRaisesRegex(ValueError, "duplicate PNG PLTE"):
+            read_png_info(data)
+        with self.assertRaisesRegex(ValueError, "duplicate PNG PLTE"):
+            decode_rgba(data)
+
+    def test_plte_in_greyscale_image_is_rejected(self):
+        for color_type in (0, 4):
+            with self.subTest(color_type=color_type):
+                data = assemble_png(
+                    [
+                        (b"IHDR", ihdr_payload(color_type=color_type)),
+                        (b"PLTE", b"\x00\x00\x00"),
+                        (b"IDAT", zlib.compress(b"\x00" * 5)),
+                        (b"IEND", b""),
+                    ]
+                )
+
+                with self.assertRaisesRegex(
+                    ValueError,
+                    f"PLTE chunk is forbidden for colour type {color_type}",
+                ):
+                    read_png_info(data)
+
+    def test_trns_before_plte_is_rejected(self):
+        for color_type, trns in ((2, b"\x00" * 6), (3, b"\x00")):
+            with self.subTest(color_type=color_type):
+                data = assemble_png(
+                    [
+                        (b"IHDR", ihdr_payload(color_type=color_type)),
+                        (b"tRNS", trns),
+                        (b"PLTE", b"\x00\x00\x00"),
+                        (b"IDAT", zlib.compress(b"\x00" * 2)),
+                        (b"IEND", b""),
+                    ]
+                )
+
+                with self.assertRaisesRegex(ValueError, "tRNS chunk must follow PLTE"):
+                    read_png_info(data)
+
+    def test_valid_indexed_png_with_plte_and_trns_is_accepted(self):
+        data = assemble_png(
+            [
+                (b"IHDR", ihdr_payload(color_type=3)),
+                (b"PLTE", b"\x00\x00\x00\xff\xff\xff"),
+                (b"tRNS", b"\x00\xff"),
+                (b"IDAT", zlib.compress(b"\x00" * 2)),
+                (b"IEND", b""),
+            ]
+        )
+
+        self.assertEqual(read_png_info(data).color_type, 3)
+
+    def test_plte_is_optional_for_truecolour_images(self):
+        data = assemble_png(
+            [
+                (b"IHDR", ihdr_payload(color_type=2)),
+                (b"PLTE", b"\x00\x00\x00"),
+                (b"IDAT", zlib.compress(b"\x00" * 3)),
+                (b"IEND", b""),
+            ]
+        )
+
+        self.assertEqual(read_png_info(data).color_type, 2)
+
+    def test_plte_with_implausible_length_is_rejected(self):
+        for payload in (b"", b"\x00", b"\x00\x00", b"\x00" * 4, b"\x00" * 769):
+            with self.subTest(length=len(payload)):
+                data = assemble_png(
+                    [
+                        (b"IHDR", ihdr_payload()),
+                        (b"PLTE", payload),
+                        (b"IDAT", zlib.compress(b"\x00" * 5)),
+                        (b"IEND", b""),
+                    ]
+                )
+
+                with self.assertRaisesRegex(
+                    ValueError, "invalid PNG PLTE chunk length"
+                ):
+                    read_png_info(data)
+
+    def test_trns_with_implausible_length_is_rejected(self):
+        cases = (
+            (0, b"\x00", None),
+            (0, b"\x00\x00\x00", None),
+            (2, b"\x00" * 5, None),
+            (3, b"\x00\x00", b"\x00\x00\x00"),
+            (3, b"", b"\x00\x00\x00"),
+        )
+        for color_type, trns, plte in cases:
+            with self.subTest(color_type=color_type, length=len(trns)):
+                chunks = [(b"IHDR", ihdr_payload(color_type=color_type))]
+                if plte is not None:
+                    chunks.append((b"PLTE", plte))
+                chunks.extend(
+                    [
+                        (b"tRNS", trns),
+                        (b"IDAT", zlib.compress(b"\x00" * 2)),
+                        (b"IEND", b""),
+                    ]
+                )
+
+                with self.assertRaisesRegex(
+                    ValueError, "invalid PNG tRNS chunk length"
+                ):
+                    read_png_info(assemble_png(chunks))
+
+    def test_duplicate_trns_chunk_is_rejected(self):
+        data = assemble_png(
+            [
+                (b"IHDR", ihdr_payload(color_type=3)),
+                (b"PLTE", b"\x00\x00\x00"),
+                (b"tRNS", b"\x00"),
+                (b"tRNS", b"\x00"),
+                (b"IDAT", zlib.compress(b"\x00" * 2)),
+                (b"IEND", b""),
+            ]
+        )
+
+        with self.assertRaisesRegex(ValueError, "duplicate PNG tRNS"):
+            read_png_info(data)
+
+    def test_trns_after_idat_is_rejected(self):
+        data = assemble_png(
+            [
+                (b"IHDR", ihdr_payload(color_type=2)),
+                (b"IDAT", zlib.compress(b"\x00" * 3)),
+                (b"tRNS", b"\x00" * 6),
+                (b"IEND", b""),
+            ]
+        )
+
+        with self.assertRaisesRegex(ValueError, "tRNS chunk must precede IDAT"):
+            read_png_info(data)
+
+    def test_trns_in_alpha_image_is_rejected(self):
+        for color_type in (4, 6):
+            with self.subTest(color_type=color_type):
+                data = assemble_png(
+                    [
+                        (b"IHDR", ihdr_payload(color_type=color_type)),
+                        (b"tRNS", b"\x00" * 2),
+                        (b"IDAT", zlib.compress(b"\x00" * 2)),
+                        (b"IEND", b""),
+                    ]
+                )
+
+                with self.assertRaisesRegex(
+                    ValueError,
+                    f"tRNS chunk is forbidden for colour type {color_type}",
+                ):
+                    read_png_info(data)
+
+    def test_truncated_palette_chunk_is_rejected_cleanly(self):
+        valid = assemble_png(
+            [
+                (b"IHDR", ihdr_payload(color_type=3)),
+                (b"PLTE", b"\x00\x00\x00"),
+                (b"tRNS", b"\x00"),
+                (b"IDAT", zlib.compress(b"\x00" * 2)),
+                (b"IEND", b""),
+            ]
+        )
+
+        with self.assertRaisesRegex(ValueError, "truncated PNG chunk"):
+            read_png_info(valid[:-2])
+
+
 class PngChunkTypeTest(unittest.TestCase):
     def test_unknown_critical_chunk_is_rejected(self):
         compressed = zlib.compress(b"\x00" * 5)

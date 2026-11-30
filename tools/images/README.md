@@ -11,6 +11,35 @@ standard library only: PNG structure and CRCs, exact 3072x1024 canvas, 96 DPI
 references from the README and portal. It does not invoke Inkscape or require
 the custom font, so it is safe for normal builds and CI.
 
+## Structural validation
+
+`read_png_info()` enforces the following chunk grammar. Every violation raises
+`ValueError` with a message naming the rule.
+
+| Rule | Enforced |
+| --- | --- |
+| PNG signature, 8-byte chunk headers, chunk lengths fit the stream, chunk CRCs | yes |
+| `IHDR` first, exactly once, 13-byte payload, compression/filter method 0 | yes |
+| `IEND` last, exactly once, empty payload; no chunks after `IEND` | yes |
+| Unknown critical chunks rejected; unknown ancillary chunks ignored | yes |
+| `IDAT` chunks consecutive | yes |
+| `PLTE` at most once and before the first `IDAT` | yes |
+| `PLTE` forbidden for greyscale colour types 0 and 4 | yes |
+| `PLTE` length is 3..768 bytes and a multiple of 3 | yes |
+| Indexed colour type 3 requires `PLTE` | yes |
+| `tRNS` at most once and before the first `IDAT` | yes |
+| `tRNS` follows `PLTE` when a palette is present | yes |
+| `tRNS` forbidden for alpha colour types 4 and 6 | yes |
+| `tRNS` length is 2 bytes (type 0), 6 bytes (type 2), or 1..palette entries (type 3) | yes |
+| `pHYs` length 9; `tEXt`/`zTXt`/`iTXt`/`iCCP` payload structure | yes |
+| Palette entry count against indexed bit depth | no |
+| `tRNS` sample values against bit depth | no |
+| Ancillary chunk ordering other than `tRNS` (for example `pHYs` before `IDAT`) | no |
+| Reserved-bit and safe-to-copy semantics of chunk names | no |
+
+`decode_rgba()` additionally requires 8-bit, non-interlaced RGBA image data with
+an exact inflate length.
+
 ## Regeneration (maintainers only)
 
 `render_banner.py` is a maintainer tool, not a build or test dependency. It is
