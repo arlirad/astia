@@ -1,4 +1,5 @@
 #include "internal/database_line.h"
+#include "internal/resolv.h"
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -396,7 +397,14 @@ int getaddrinfo(const char* node, const char* service, const struct addrinfo* hi
         return EAI_NONAME;
     }
     else if (!hosts_lookup(node, family, address, &address_family)) {
-        return EAI_NONAME;
+        unsigned char resolved[4];
+
+        if (family == AF_INET6 || __astia_resolve_ipv4(node, resolved) != 0)
+            return EAI_NONAME;
+
+        memcpy(address, resolved, 4);
+
+        address_family = AF_INET;
     }
 
     int socket_types[2];

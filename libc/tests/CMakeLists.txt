@@ -89,6 +89,15 @@ add_executable(libc_netdb_test net/netdb_test.c support/backend_host.c)
 target_link_libraries(libc_netdb_test PRIVATE astia_libc)
 add_test(NAME libc_netdb_test COMMAND libc_netdb_test)
 
+add_executable(libc_resolv_test net/resolv_test.c support/backend_host.c)
+target_link_libraries(libc_resolv_test PRIVATE astia_libc)
+add_test(NAME libc_resolv_test COMMAND libc_resolv_test)
+
+add_executable(libc_resolv_transport_test net/resolv_transport_test.c
+        ${PROJECT_SOURCE_DIR}/src/net/resolv.c support/backend_host.c
+        support/process_host.c support/alarm_host.c)
+target_link_libraries(libc_resolv_transport_test PRIVATE astia_libc_host)
+add_test(NAME libc_resolv_transport_test COMMAND libc_resolv_transport_test)
 add_executable(libc_hosts_line_test net/hosts_line_test.c support/backend_host.c)
 target_link_libraries(libc_hosts_line_test PRIVATE astia_libc)
 add_test(NAME libc_hosts_line_test COMMAND libc_hosts_line_test)

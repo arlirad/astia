@@ -28,7 +28,7 @@ set(ASTIA_LIBC_CORE_SOURCES
   src/math/math.c
   src/net/inet.c
   src/net/netdb.c
-  src/net/resolv.c
+  src/net/resolv_codec.c
   src/process/atfork.c
   src/process/prctl.c
   src/process/process.c
@@ -68,6 +68,7 @@ set(ASTIA_LIBC_CORE_SOURCES
 set(ASTIA_LIBC_ARCHIVE_EXTRA_SOURCES
   src/aio/process_aio.c
   src/net/ifreq.c
+  src/net/resolv.c
 )
 
 # The shared and freestanding userspace variants carry both the pthread
@@ -77,6 +78,7 @@ set(ASTIA_LIBC_SHARED_EXTRA_SOURCES
   src/process/pthread_once.c
   src/aio/process_aio.c
   src/net/ifreq.c
+  src/net/resolv.c
 )
 
 set(ASTIA_LIBC_ALL_SOURCES
