@@ -1,8 +1,7 @@
 #include <libgen.h>
-
 #include <string.h>
 
-static char dot[]  = ".";
+static char dot[]   = ".";
 static char slash[] = "/";
 
 char* basename(char* path) {
@@ -11,16 +10,18 @@ char* basename(char* path) {
 
     char* end = path + strlen(path);
 
-    while (end > path + 1 && end[-1] == '/')
+    while (end > path + 1 && end[-1] == '/') {
         --end;
+    }
 
     if (end == path + 1 && path[0] == '/')
         return slash;
 
     char* start = end;
 
-    while (start > path && start[-1] != '/')
+    while (start > path && start[-1] != '/') {
         --start;
+    }
 
     *end = '\0';
 
@@ -33,8 +34,9 @@ char* dirname(char* path) {
 
     size_t length = strlen(path);
 
-    while (length > 1 && path[length - 1] == '/')
+    while (length > 1 && path[length - 1] == '/') {
         --length;
+    }
 
     path[length] = '\0';
 
@@ -43,8 +45,9 @@ char* dirname(char* path) {
     if (last == NULL)
         return dot;
 
-    while (last > path && last[-1] == '/')
+    while (last > path && last[-1] == '/') {
         --last;
+    }
 
     if (last == path)
         return path[0] == '/' ? slash : dot;
