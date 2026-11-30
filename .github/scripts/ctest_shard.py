@@ -23,6 +23,7 @@ EXCLUDED_TESTS = {
 BOOTSTRAP_COST_SECONDS = {
     # Seeded from a recent full userspace run until per-shard CTest history is
     # populated. The cache below replaces these estimates after each run.
+    "astia_qemu_prepare": 5,
     "astia_urandom_fresh_boot": 135,
     "astia_initrd_boot": 70,
     "astia_initrd_boot_gzip": 69,
@@ -37,6 +38,11 @@ BOOTSTRAP_COST_SECONDS = {
     "astia_grub_framebuffer_boot": 10,
     "astia_native_daemond_missing_rc": 6,
     "astia_native_daemond_idle": 6,
+    "astia_coreutils_qemu": 307,
+    "astia_sysutils_qemu": 69,
+    "astia_netctl_qemu": 73,
+    "astia_curl_https_qemu": 43,
+    "astia_ncurses_qemu_smoke": 3,
 }
 
 
@@ -139,8 +145,6 @@ def main() -> int:
             weight = 3.0
         elif "cross" in labels or "build" in labels:
             weight = 15.0
-        if name == "astia_qemu_prepare":
-            return 0.1
         return weight
 
     shard_tests: list[set[str]] = [set() for _ in range(args.shards)]
