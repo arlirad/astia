@@ -203,11 +203,24 @@ Descriptions are sentences:
 
 ## Link and fragment validation
 
-`docs_manifest.py` validates inline and reference links. Relative links and
-repository GitHub URLs to this repository share one fragment check:
-`_document_anchors()` builds anchors with the same `heading_slug()` used by
-`tools/man/generate.py`, and duplicate headings receive `-1`, `-2`, ...
-suffixes in document order.
+`docs_manifest.py` validates inline and reference links. An inline link or
+image must have a non-empty destination: `[text]()`, `[text](<>)`,
+`[text](   )`, a destination that is only whitespace, and the quoted-whitespace
+form `[text]("  ")` are rejected with the source file and line. The same rule
+applies to images (`![alt]()` is rejected). A reference definition with an
+empty destination (`[ref]: <>` or `[ref]:`) is rejected for the same reason.
+A destination that contains only a title is not an escape hatch: the quoted
+text is treated as a literal destination and fails the target-existence check.
+
+A bare `#` is not an empty destination. It names the top of the current page,
+so `[text](#)` is accepted; a fragment-only destination such as `#section`
+must still name a heading anchor. Autolinks such as
+`<https://example.test>` use a different grammar and are not affected.
+
+Relative links and repository GitHub URLs to this repository share one
+fragment check: `_document_anchors()` builds anchors with the same
+`heading_slug()` used by `tools/man/generate.py`, and duplicate headings
+receive `-1`, `-2`, ... suffixes in document order.
 
 A repository URL is resolved against the working tree when it is a `blob` or
 `tree` URL for `github.com/arlirad/astia` and its revision is one of:
