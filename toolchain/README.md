@@ -130,9 +130,9 @@ ASTIA_MODULES_DIR=build/modules \
 
 The script exits 77 when its inputs were not built. It needs `openssl` to
 generate the throwaway certificates and `bzip2` to unpack the Mbed TLS
-archive. Test certificates start before Astia's boot epoch (`2026-01-01`,
-because the guest has no wall clock yet) and cover the user-net gateway
-address `10.0.2.2`.
+archive. Test certificates use a fixed 2025-01-01 .. 2035-01-01 validity
+window (deterministic, independent of the host clock) and cover the user-net
+gateway address `10.0.2.2`.
 
 ## Build zsh
 
