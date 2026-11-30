@@ -62,8 +62,30 @@ if [ ! -x "$source/configure" ]; then
         } | sha256sum | awk '{print $1}'
     )
 fi
-patch_revision=$(sha256sum "$root/toolchain/nano-astia/gnulib.patch" |
-    awk '{print $1}')
+# Astia's libc needs a few edits in the gnulib copy nano ships or generates:
+# assert.h for glob.c, a getprogname() declaration, and time() instead of the
+# clock() gnulib reaches for.  The edits are idempotent and context based, so
+# they apply to both the pinned gnulib and the one bundled in release tarballs.
+apply_astia_glue() {
+    glue_source=$1
+
+    grep -q '#include <assert.h>' "$glue_source/lib/glob.c" ||
+        sed -i '0,/#include <glob.h>/s//#include <glob.h>\n#include <assert.h>/' \
+            "$glue_source/lib/glob.c"
+
+    grep -q 'const char \*getprogname (void);' "$glue_source/lib/error.c" ||
+        sed -i 's/^# define program_name getprogname ()$/# define program_name getprogname ()\nconst char *getprogname (void);/' \
+            "$glue_source/lib/error.c"
+
+    grep -q '#include <time.h>' "$glue_source/lib/tempname.c" ||
+        sed -i '0,/#include <string.h>/s//#include <string.h>\n#include <time.h>/' \
+            "$glue_source/lib/tempname.c"
+
+    sed -i 's/mix_random_values (v, clock ())/mix_random_values (v, time (NULL))/' \
+        "$glue_source/lib/tempname.c"
+}
+
+patch_revision=$(sha256sum "$root/toolchain/build-nano.sh" | awk '{print $1}')
 toolchain_revision=$(
     {
         sha256sum "$root/toolchain/build-nano.sh" \
@@ -83,7 +105,7 @@ if [ ! -f "$source_stamp" ] || [ "$(cat "$source_stamp")" != "$source_stamp_key"
         ln -s "$gnulib_source" "$build/source/gnulib"
         (cd "$build/source" && ./autogen.sh)
     fi
-    patch -d "$build/source" -p1 < "$root/toolchain/nano-astia/gnulib.patch"
+    apply_astia_glue "$build/source"
     find "$build/source" -type f \( -name 'Makefile.in' -o -name 'aclocal.m4' \
         -o -name 'config.h.in' -o -name 'configure' \) -exec touch {} +
     printf '%s\n' "$source_stamp_key" >"$source_stamp"
@@ -210,7 +232,9 @@ if { [ -e "$sysroot/lib/libastia_libc.a" ] && [ -e "$build/src/nano" ] &&
     [ "$sysroot/lib/libc.so" -nt "$build/src/nano" ]; }; then
     rm -f "$build/src/nano" "$build/output/nano"
 fi
-make -j "$jobs"
+# Release tarballs ship Makefile.am newer than Makefile.in; without
+# the autotools the generated files must not be regenerated.
+make -j "$jobs" AUTOMAKE=true AUTOCONF=true AUTOHEADER=true ACLOCAL=true
 mkdir -p "$build/output"
 if [ ! -e "$build/output/nano" ] || ! cmp -s "$build/src/nano" "$build/output/nano"; then
     cp "$build/src/nano" "$build/output/nano"
