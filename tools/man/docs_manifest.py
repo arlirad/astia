@@ -73,34 +73,68 @@ REPOSITORY_BLOB = re.compile(
 )
 REFERENCE_LINK = re.compile(r"(!?)\[([^\]\n]*)\](?:\[([^\]\n]*)\])?")
 HEADING = re.compile(r"^\s*(#{1,6})\s+(.+?)\s*#*\s*$", re.M)
-FENCE = re.compile(r"```c\n(.*?)\n```", re.S)
-FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+FENCE_OPEN = re.compile(r"^(?P<indent> *)(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
 INLINE_CODE = re.compile(r"(`+)((?:(?!\r?\n[ \t]*\r?\n).)+?)\1", re.S)
+
+
+def _fence_open(line: str, max_indent: int = 3) -> tuple[str, int, str, int] | None:
+    match = FENCE_OPEN.match(line)
+    if match is None:
+        return None
+    indent = len(match.group("indent"))
+    if indent > max_indent:
+        return None
+    fence = match.group("fence")
+    info = match.group("info")
+    if fence.startswith("`") and "`" in info:
+        return None
+    return fence[0], len(fence), info.strip(), indent
+
+
+def _fence_closes(
+    line: str, fence: tuple[str, int], max_indent: int = 3
+) -> bool:
+    character, length = fence
+    return re.fullmatch(
+        rf" {{0,{max_indent}}}{re.escape(character)}{{{length},}}[ \t]*", line
+    ) is not None
+
+
+def _fenced_block(text: str) -> tuple[str, str] | None:
+    lines = text.splitlines()
+    if not lines:
+        return None
+    opening = _fence_open(lines[0])
+    if opening is None:
+        return None
+    character, length, info, _ = opening
+    for index in range(1, len(lines)):
+        if _fence_closes(lines[index], (character, length)):
+            if any(line.strip() for line in lines[index + 1:]):
+                return None
+            return info, "\n".join(lines[1:index])
+    return None
 
 
 def _blank(text: str) -> str:
     return "".join("\n" if character == "\n" else " " for character in text)
 
 
-def _blank_fences(markdown: str) -> str:
+def _blank_fences(markdown: str, *, require_terminated: bool = True) -> str:
     lines: list[str] = []
     fence: tuple[str, int] | None = None
     for line in markdown.splitlines(keepends=True):
-        opening = FENCE_OPEN.match(line.rstrip("\r\n"))
+        visible = line.rstrip("\r\n")
+        opening = _fence_open(visible)
         if fence is None:
-            if opening and not (opening.group(1).startswith("`") and "`" in opening.group(2)):
-                fence = (opening.group(1)[0], len(opening.group(1)))
+            if opening is not None:
+                fence = opening[:2]
             lines.append(_blank(line) if fence is not None else line)
             continue
         lines.append(_blank(line))
-        if (
-            opening
-            and opening.group(1)[0] == fence[0]
-            and len(opening.group(1)) >= fence[1]
-            and not opening.group(2).strip()
-        ):
+        if _fence_closes(visible, fence):
             fence = None
-    _require(fence is None, "unterminated fenced code block")
+    _require(not require_terminated or fence is None, "unterminated fenced code block")
     return "".join(lines)
 
 
@@ -116,8 +150,10 @@ def _blank_multiline_code_spans(markdown: str) -> str:
     return blanked
 
 
-def _visible_markdown(markdown: str) -> str:
-    return _blank_multiline_code_spans(_blank_fences(markdown))
+def _visible_markdown(markdown: str, *, require_terminated: bool = True) -> str:
+    return _blank_multiline_code_spans(
+        _blank_fences(markdown, require_terminated=require_terminated)
+    )
 
 
 class DocsValidationError(ValueError):
@@ -522,9 +558,10 @@ def _load_section2(repo_root: Path, docs_root: Path, manifest: dict[str, Any], a
             _require(declared == RAW_SYNOPSIS, f"{name}: raw synopsis must be the raw ABI notice")
             _require(synopsis == RAW_SYNOPSIS, f"{name}: authored raw synopsis does not match")
         else:
-            block = FENCE.fullmatch(synopsis)
+            block = _fenced_block(synopsis)
             _require(block is not None, f"{name}: public synopsis must be one c block")
-            _require(block.group(1).strip() == declared, f"{name}: authored and declared synopsis differ")
+            _require(block[0] == "c", f"{name}: public synopsis must be one c block")
+            _require(block[1].strip() == declared, f"{name}: authored and declared synopsis differ")
         _require(_section(markdown, "DESCRIPTION") is not None, f"{name}: authored page has no DESCRIPTION")
         _check_links(markdown, document, repo_root)
         records.append(dict(page, path=document.as_posix(), markdown=markdown))

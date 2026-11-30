@@ -2692,6 +2692,74 @@ class GenerateTest(unittest.TestCase):
             self.assertEqual((output / "pl" / "my-notes.7.html").read_text(), "notes")
 
 
+class MarkdownFenceTest(unittest.TestCase):
+    def test_tilde_fence_renders_code_block_and_keeps_content_verbatim(self):
+        markdown = (
+            "~~~sh\n"
+            "echo '# not a heading'\n"
+            "[link](https://example.test)\n"
+            "~~~\n"
+        )
+        _, body = generate.markdown_page(markdown, "fence")
+        self.assertEqual(
+            body,
+            '<pre><code class="language-sh">'
+            "echo '# not a heading'\n[link](https://example.test)"
+            "</code></pre>",
+        )
+        self.assertNotIn("~~~", body)
+
+    def test_tilde_fence_requires_a_long_enough_closing_run(self):
+        markdown = "~~~~\n~~~\nbody\n~~~~\n"
+        _, body = generate.markdown_page(markdown, "fence")
+        self.assertEqual(body, "<pre><code>~~~\nbody</code></pre>")
+
+    def test_mismatched_fence_character_does_not_close(self):
+        markdown = "~~~\n```\nbody\n~~~\n"
+        _, body = generate.markdown_page(markdown, "fence")
+        self.assertEqual(body, "<pre><code>```\nbody</code></pre>")
+
+    def test_backtick_fence_containing_shorter_backtick_run_is_content(self):
+        markdown = "````\n```\nbody\n````\n"
+        _, body = generate.markdown_page(markdown, "fence")
+        self.assertEqual(body, "<pre><code>```\nbody</code></pre>")
+
+    def test_indented_fence_in_list_item_strips_item_indentation(self):
+        markdown = "- item\n\n  ~~~\n  body\n  ~~~\n"
+        _, body = generate.markdown_page(markdown, "fence")
+        self.assertEqual(
+            body,
+            "<ul><li>item</li></ul><pre><code>body</code></pre>",
+        )
+
+    def test_indented_fence_in_nested_list_item_is_recognized(self):
+        markdown = "- outer\n  - inner\n    ~~~\n    body\n    ~~~\n"
+        _, body = generate.markdown_page(markdown, "fence")
+        self.assertEqual(
+            body,
+            "<ul><li>outer</li><li>inner</li></ul>"
+            "<pre><code>body</code></pre>",
+        )
+
+    def test_unclosed_tilde_fence_extends_to_end_of_document(self):
+        markdown = "~~~sh\necho hi\n# still code\n"
+        _, body = generate.markdown_page(markdown, "fence")
+        self.assertEqual(
+            body,
+            '<pre><code class="language-sh">echo hi\n# still code</code></pre>',
+        )
+
+    def test_indented_code_block_does_not_open_a_fence(self):
+        markdown = "    ```\n    body\n    ```\n"
+        _, body = generate.markdown_page(markdown, "fence")
+        self.assertNotIn("<pre>", body)
+
+    def test_backtick_fence_info_string_cannot_contain_a_backtick(self):
+        markdown = "``` foo`bar\nbody\n"
+        _, body = generate.markdown_page(markdown, "fence")
+        self.assertNotIn("<pre>", body)
+
+
 class MarkdownTableTest(unittest.TestCase):
     def test_two_column_table_renders_table_structure(self):
         markdown = "| Name | Value |\n| --- | --- |\n| alpha | 1 |\n"
@@ -2921,6 +2989,35 @@ class LinkValidatorTest(unittest.TestCase):
         with self.assertRaises(docs_manifest.DocsValidationError) as missing:
             self._check("# Page\n\n[x](absent.md#details-here)\n")
         self.assertIn("link target does not exist", str(missing.exception))
+
+
+class DocsSynopsisFenceTest(unittest.TestCase):
+    def test_backtick_c_block_is_parsed(self):
+        self.assertEqual(
+            docs_manifest._fenced_block("```c\nint x;\n```"),
+            ("c", "int x;"),
+        )
+
+    def test_tilde_c_block_is_parsed(self):
+        self.assertEqual(
+            docs_manifest._fenced_block("~~~c\nint x;\n~~~"),
+            ("c", "int x;"),
+        )
+
+    def test_tilde_block_accepts_a_longer_closing_run(self):
+        self.assertEqual(
+            docs_manifest._fenced_block("~~~c\nint x;\n~~~~~"),
+            ("c", "int x;"),
+        )
+
+    def test_tilde_block_requires_a_long_enough_closing_run(self):
+        self.assertIsNone(docs_manifest._fenced_block("~~~~c\nint x;\n~~~"))
+
+    def test_mismatched_fence_character_does_not_close(self):
+        self.assertIsNone(docs_manifest._fenced_block("~~~c\nint x;\n```"))
+
+    def test_backtick_fence_info_string_cannot_contain_a_backtick(self):
+        self.assertIsNone(docs_manifest._fenced_block("```c`x\nint x;\n```"))
 
 
 class DocsHeadingFenceTest(unittest.TestCase):
