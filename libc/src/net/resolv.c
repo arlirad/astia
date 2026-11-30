@@ -20,10 +20,6 @@ __attribute__((weak)) const char* __astia_resolv_config_path(void) {
     return "/etc/resolv.yaml";
 }
 
-__attribute__((weak)) const char* __astia_resolv_conf_path(void) {
-    return "/etc/resolv.conf";
-}
-
 static uint32_t servers[ASTIA_RESOLV_MAX_SERVERS];
 static size_t   server_count;
 static int      initialized;
@@ -54,21 +50,9 @@ static int load_file(const char* path, char* text, size_t capacity) {
 }
 
 static void load_config(void) {
-    char        text[1024];
+    char text[1024];
 
     const char* path = __astia_resolv_config_path();
-
-    if (path != NULL && load_file(path, text, sizeof text)) {
-        const int count = __astia_resolv_parse(text, servers, 0);
-        if (count > 0) {
-            server_count = (size_t) count;
-            initialized  = 1;
-
-            return;
-        }
-    }
-
-    path = __astia_resolv_conf_path();
 
     if (path != NULL && load_file(path, text, sizeof text)) {
         const int count = __astia_resolv_parse(text, servers, 0);
@@ -153,10 +137,10 @@ int res_query(const char* name, int dns_class, int dns_type, unsigned char* answ
     if (name == NULL || answer == NULL || answer_length <= 0 || !initialized)
         load_config();
 
-    unsigned char  query[512];
-    size_t         query_length = 0;
+    unsigned char query[512];
+    size_t        query_length = 0;
 
-    const uint16_t id           = transaction_id();
+    const uint16_t id = transaction_id();
 
     if (__astia_dns_build_query(name, (uint16_t) dns_type, (uint16_t) dns_class, id,
                                 query, sizeof query, &query_length) < 0) {
@@ -184,10 +168,10 @@ int __astia_resolve_ipv4(const char* name, unsigned char address[4]) {
     if (!initialized)
         load_config();
 
-    unsigned char  query[512];
-    size_t         query_length = 0;
+    unsigned char query[512];
+    size_t        query_length = 0;
 
-    const uint16_t id           = transaction_id();
+    const uint16_t id = transaction_id();
 
     if (__astia_dns_build_query(name, 1, 1, id, query, sizeof query, &query_length) < 0)
         return -1;

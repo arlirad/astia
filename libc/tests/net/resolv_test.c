@@ -145,19 +145,13 @@ static void check_answer(void) {
 static void check_config(void) {
     uint32_t servers[ASTIA_RESOLV_MAX_SERVERS] = {0};
 
-    const char* yaml = "servers:\n"
+    const char* yaml = "nameservers:\n"
                        "  - 1.1.1.1\n"
                        "  - 1.0.0.1\n";
 
     CHECK(__astia_resolv_parse(yaml, servers, 0) == 2);
     CHECK(memcmp(&servers[0], "\x01\x01\x01\x01", 4) == 0);
     CHECK(memcmp(&servers[1], "\x01\x00\x00\x01", 4) == 0);
-
-    const char* conf = "nameserver 9.9.9.9\nnameserver 8.8.8.8\n";
-
-    CHECK(__astia_resolv_parse(conf, servers, 0) == 2);
-    CHECK(memcmp(&servers[0], "\x09\x09\x09\x09", 4) == 0);
-    CHECK(memcmp(&servers[1], "\x08\x08\x08\x08", 4) == 0);
 
     CHECK(__astia_resolv_parse("", servers, 1) == 2);
     CHECK(memcmp(&servers[0], "\x01\x01\x01\x01", 4) == 0);

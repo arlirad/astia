@@ -7,8 +7,8 @@ extern "C" {
 #endif
 
 /* Resolver state shared with the BSD resolver ABI.  The stub resolver reads
- * /etc/resolv.yaml, falls back to /etc/resolv.conf nameserver lines, then to
- * 1.1.1.1 and 1.0.0.1.  A records are queried over UDP. */
+ * /etc/resolv.yaml, then falls back to 1.1.1.1 and 1.0.0.1.  A records are
+ * queried over UDP. */
 #define RES_INIT 0x0001
 #define RES_DEBUG 0x0002
 #define RES_USE_DNSSEC 0x0004

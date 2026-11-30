@@ -101,10 +101,6 @@ const char* __astia_resolv_config_path(void) {
     return "/dev/null";
 }
 
-const char* __astia_resolv_conf_path(void) {
-    return "/dev/null";
-}
-
 int main(void) {
     unsigned char address[4] = {0};
 

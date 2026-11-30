@@ -54,7 +54,7 @@ int __astia_dns_encode_name(const char* name, unsigned char* out, size_t capacit
     const char* label = name;
 
     while (*label != '\0') {
-        const char*  dot  = strchr(label, '.');
+        const char* dot = strchr(label, '.');
 
         const size_t size = dot != NULL ? (size_t) (dot - label) : strlen(label);
 
@@ -276,15 +276,15 @@ int __astia_resolv_parse(const char* text, uint32_t servers[ASTIA_RESOLV_MAX_SER
     if (text == NULL || servers == NULL)
         return 0;
 
-    int         count      = 0;
-    int         in_servers = 0;
+    int count      = 0;
+    int in_servers = 0;
 
-    const char* cursor     = text;
+    const char* cursor = text;
 
     while (*cursor != '\0') {
-        const char* end    = strchr(cursor, '\n');
+        const char* end = strchr(cursor, '\n');
 
-        size_t      length = end != NULL ? (size_t) (end - cursor) : strlen(cursor);
+        size_t length = end != NULL ? (size_t) (end - cursor) : strlen(cursor);
 
         if (length >= 255)
             length = 255;
@@ -302,16 +302,6 @@ int __astia_resolv_parse(const char* text, uint32_t servers[ASTIA_RESOLV_MAX_SER
         if (*entry == '\0' || *entry == '#')
             continue;
 
-        if (strncmp(entry, "nameserver", 10) == 0 &&
-            (entry[10] == ' ' || entry[10] == '\t')) {
-            char* value = trim(entry + 10);
-
-            if (count < ASTIA_RESOLV_MAX_SERVERS && parse_ipv4(value, &servers[count]))
-                ++count;
-
-            continue;
-        }
-
         if (entry[0] != '-') {
             char* colon = strchr(entry, ':');
             if (colon != NULL) {
@@ -319,8 +309,7 @@ int __astia_resolv_parse(const char* text, uint32_t servers[ASTIA_RESOLV_MAX_SER
 
                 char* key = trim(entry);
 
-                in_servers =
-                    strcmp(key, "servers") == 0 || strcmp(key, "nameservers") == 0;
+                in_servers = strcmp(key, "nameservers") == 0;
             }
 
             continue;
@@ -329,7 +318,7 @@ int __astia_resolv_parse(const char* text, uint32_t servers[ASTIA_RESOLV_MAX_SER
         if (!in_servers)
             continue;
 
-        char*        value        = trim(entry + 1);
+        char* value = trim(entry + 1);
 
         const size_t value_length = strlen(value);
 

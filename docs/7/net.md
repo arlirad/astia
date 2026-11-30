@@ -54,14 +54,14 @@ ABI.
 The libc stub resolver reads `/etc/resolv.yaml` first:
 
 ```yaml
-servers:
+nameservers:
   - 1.1.1.1
   - 1.0.0.1
 ```
 
-When the file is absent or has no servers, legacy `/etc/resolv.conf`
-`nameserver` lines are used (dhcpcd writes them when the root is writable).
-With neither source the defaults are `1.1.1.1` and `1.0.0.1`.
+When the file is absent or has no entries, the defaults are `1.1.1.1` and
+`1.0.0.1`.  DHCP-provided servers are not read from `/etc/resolv.conf`; a
+future dhcpcd change can write this file instead.
 
 `getaddrinfo()` and `gethostbyname()` resolve A records over UDP port 53: two
 seconds per server, two passes over the list, CNAME chains and compressed
