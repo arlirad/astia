@@ -48,10 +48,11 @@ $clang --target=$target -ffreestanding -fno-pic -fno-pie -fno-stack-protector \
     "$resource/lib/linux/libclang_rt.builtins-x86_64.a"
 (cd "$work/root" && find sbin bin -print |
     "$cpio" -o --format=newc --quiet) >"$work/initrd.cpio"
+initrd=$("$root/toolchain/compress-initrd.sh" "$work/initrd.cpio")
 
 log=$work/qemu.log
 set +e
-timeout "$qemu_timeout_seconds" "$qemu" -m 128M -kernel "$kernel" -initrd "$work/initrd.cpio" \
+timeout "$qemu_timeout_seconds" "$qemu" -m 128M -kernel "$kernel" -initrd "$initrd" \
     -serial "file:$log" -display none -monitor none -device isa-debug-exit -no-reboot
 status=$?
 set -e

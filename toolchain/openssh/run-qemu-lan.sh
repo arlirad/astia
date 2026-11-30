@@ -129,6 +129,7 @@ OPENSSH_TEST_INIT="$work/sshd-init" \
     OPENSSH_MODULES="$OPENSSH_MODULES" \
     "$root/toolchain/package-openssh-initrd.sh" "$base" "$build" \
     "$work/server-initrd.cpio"
+server_initrd=$("$root/toolchain/compress-initrd.sh" "$work/server-initrd.cpio")
 
 OPENSSH_TEST_INIT="$work/ssh-init" \
     OPENSSH_SHELL_BINARY="$shell_binary" \
@@ -138,11 +139,12 @@ OPENSSH_TEST_INIT="$work/ssh-init" \
     OPENSSH_TEST_TARGET="$host $port" \
     "$root/toolchain/package-openssh-initrd.sh" "$base" "$build" \
     "$work/client-initrd.cpio"
+client_initrd=$("$root/toolchain/compress-initrd.sh" "$work/client-initrd.cpio")
 
 server_log=$work/server.log
 client_log=$work/client.log
 
-"$qemu" -m 256M -kernel "$kernel" -initrd "$work/server-initrd.cpio" \
+"$qemu" -m 256M -kernel "$kernel" -initrd "$server_initrd" \
     -device rtl8139,netdev=net0 \
     -netdev "user,id=net0$netarg,hostfwd=tcp:127.0.0.1:$port-:22" \
     -serial "file:$server_log" -display none -monitor none -no-reboot >/dev/null 2>&1 &
@@ -196,7 +198,7 @@ if [ "$preflight_ok" -ne 1 ]; then
     exit 1
 fi
 
-"$qemu" -m 256M -kernel "$kernel" -initrd "$work/client-initrd.cpio" \
+"$qemu" -m 256M -kernel "$kernel" -initrd "$client_initrd" \
     -device rtl8139,netdev=net0 \
     -netdev "user,id=net0$netarg" \
     -serial "file:$client_log" -display none -monitor none -no-reboot >/dev/null 2>&1 &

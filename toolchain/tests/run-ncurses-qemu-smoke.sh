@@ -40,8 +40,9 @@ mkdir -p "$build/root"
     -o "$build/root/sbin/init" "$crt0" "$build/ncurses_smoke_probe.o" \
     "$package/lib/libncurses.a" "$sysroot/lib/libastia_libc.a" "$builtin_lib"
 (cd "$build/root" && find . -print | cpio -o --format=newc --quiet) >"$build/initrd.cpio"
+initrd=$("$root/toolchain/compress-initrd.sh" "$build/initrd.cpio")
 
-python3 - "$qemu" "$kernel" "$build/initrd.cpio" <<'PY'
+python3 - "$qemu" "$kernel" "$initrd" <<'PY'
 import os
 import re
 import select

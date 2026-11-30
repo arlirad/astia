@@ -407,9 +407,10 @@ if command -v readelf >/dev/null 2>&1; then
 fi
 (cd "$work/root" && find mod sbin bin etc lib -print |
     "$cpio" -o --format=newc --quiet) >"$work/initrd.cpio"
+initrd=$("$root/toolchain/compress-initrd.sh" "$work/initrd.cpio")
 
 if [ "$build_only" = 1 ]; then
-    printf 'Astia zsh/nano initrd: %s\n' "$work/initrd.cpio"
+    printf 'Astia zsh/nano initrd: %s\n' "$initrd"
     exit 0
 fi
 
@@ -425,11 +426,11 @@ if [ "$harness" = 1 ]; then
             exit 1
         fi
         exec python3 "$root/toolchain/zsh-pty-harness.py" \
-            --qemu "$qemu" --kernel "$kernel" --initrd "$work/initrd.cpio" \
+            --qemu "$qemu" --kernel "$kernel" --initrd "$initrd" \
             --trace "$work/pty.trace" --nano --nano-iterations "$nano_iterations"
     fi
     exec python3 "$root/toolchain/zsh-pty-harness.py" \
-        --qemu "$qemu" --kernel "$kernel" --initrd "$work/initrd.cpio" \
+        --qemu "$qemu" --kernel "$kernel" --initrd "$initrd" \
         --trace "$work/pty.trace"
 fi
 
@@ -438,6 +439,6 @@ if [ ! -t 0 ]; then
     echo "run-zsh-qemu.sh: stdin is not a terminal; zsh will see a console hangup." >&2
     echo "Use a real terminal (ssh -t), -serial pty, or toolchain/zsh-pty-harness.py." >&2
 fi
-exec "$qemu" -m 128M -kernel "$kernel" -initrd "$work/initrd.cpio" \
+exec "$qemu" -m 128M -kernel "$kernel" -initrd "$initrd" \
     -device rtl8139,netdev=net0 -netdev user,id=net0 \
     -serial stdio -display none -monitor none -no-reboot

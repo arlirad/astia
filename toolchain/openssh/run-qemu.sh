@@ -82,6 +82,8 @@ OPENSSH_TEST_INIT="$work/openssh-sshd-init" \
     OPENSSH_LIBC_SO="$sysroot/lib/libc.so" \
     "$root/toolchain/package-openssh-initrd.sh" "$base" "$build" "$initrd"
 
+initrd=$("$root/toolchain/compress-initrd.sh" "$initrd")
+
 port=${OPENSSH_QEMU_PORT:-}
 if [ -z "$port" ]; then
     port=$(python3 - <<'PY'

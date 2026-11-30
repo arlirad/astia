@@ -38,8 +38,9 @@ $clang $common -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
     "$crt0" "$build/nano-init.o" "$sysroot/lib/libastia_libc.a" \
     "$resource/lib/linux/libclang_rt.builtins-x86_64.a"
 (cd "$build/root" && find . -print | cpio -o --format=newc --quiet) > "$build/initrd.cpio"
+initrd=$("$root/toolchain/compress-initrd.sh" "$build/initrd.cpio")
 
-python3 - "$qemu" "$kernel" "$build/initrd.cpio" <<'PY'
+python3 - "$qemu" "$kernel" "$initrd" <<'PY'
 import os
 import select
 import re

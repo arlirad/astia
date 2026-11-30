@@ -148,6 +148,8 @@ install -m 0644 "$work/certs/wrong-ca.pem" "$work/root/etc/tls/wrong-ca.pem"
 (cd "$work/root" && find mod sbin bin etc lib tmp -print |
     "$cpio" -o --format=newc --quiet) >"$initrd"
 
+initrd=$("$root/toolchain/compress-initrd.sh" "$initrd")
+
 "$qemu" -m 256M -kernel "$kernel" -initrd "$initrd" \
     -device rtl8139,netdev=net0 -netdev user,id=net0 \
     -object "filter-dump,id=dump,netdev=net0,file=$work/net.pcap" \
