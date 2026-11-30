@@ -46,6 +46,7 @@ set(ASTIA_LIBC_CORE_SOURCES
   src/stdlib/malloc.c
   src/stdlib/stdlib.c
   src/string/ctype.c
+  src/string/libgen.c
   src/string/string.c
   src/string/wchar.c
   src/sys/crypt.c
