@@ -46,6 +46,10 @@ lookup is longest-prefix first, then the lowest metric, then the lowest
 interface index, and it is lock-free for packet paths: the table is published
 as RCU snapshots and writers clone-and-swap.
 
+Numeric arguments are range-checked before a request is built: `PREFIX` is
+`0..32`, `metric` is `0..4294967295`, and `mtu` is `576..65535`.  A value
+outside its range makes the command fail instead of being truncated.
+
 Mutation requests require effective UID 0.  The kernel answers every request
 with either an acknowledgement (`error == 0`) or an error message carrying the
 negative errno.
