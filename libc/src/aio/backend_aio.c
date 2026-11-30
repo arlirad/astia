@@ -1027,13 +1027,23 @@ long __astia_fio_send(int fd, const void* buf, size_t n, int flags) {
     return pipe_signal(transact(OP_SEND, fd, OFF_APPEND, buf, (uint32_t) n, 0, 0));
 }
 
-long __astia_fio_recv(int fd, void* buf, size_t n, int flags) {
-    (void) flags;
+long __astia_fio_recvfrom(int fd, void* buf, size_t n, int flags, void* addr,
+                          uint32_t* alen);
 
+long __astia_fio_recv(int fd, void* buf, size_t n, int flags) {
     if (n > UINT32_MAX)
         return -EINVAL;
 
-    return transact(OP_RECV, fd, OFF_APPEND, buf, (uint32_t) n, 0, 0);
+    if (flags == 0)
+        return transact(OP_RECV, fd, OFF_APPEND, buf, (uint32_t) n, 0, 0);
+
+    /* OP_RECV is the generic read path and has no flag word.  A flagged
+       recv (MSG_PEEK, ...) needs the socket opcode, and its source address
+       is written to a scratch slot because recv() discards it. */
+    astia_sockaddr source;
+    uint32_t       capacity = sizeof source;
+
+    return __astia_fio_recvfrom(fd, buf, n, flags, &source, &capacity);
 }
 
 long __astia_fio_sendto(int fd, const void* buf, size_t n, int flags, const void* addr,
