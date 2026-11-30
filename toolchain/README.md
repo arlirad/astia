@@ -256,6 +256,12 @@ existing userspace build caches, and writes the archive to
 manifest is in `<CMake binary dir>/dev-initrd/root`; the archive contains
 `/sbin/init`, `/bin/zsh`, `/bin/nano`, `/bin/curl`, `/bin/wget`, coreutils,
 and `/etc/zshenv`.
+The image also carries `/etc/astia/dev-root`, which makes the kernel mount `/`
+as a writable overlay over the immutable archive: writes, deletes and new
+files land in a private tmpfs layer, so the development shell can edit its own
+root without rebuilding the initrd.  See `docs/7/initrd.md` for the copy-up,
+whiteout and size limits.  Images built without that marker (production and
+test boot fixtures) keep the read-only root.
 `ASTIA_DEV_INITRD_RUN` may select another dedicated, non-symlink directory
 directly under the CMake binary directory; the target rejects build/source
 directories and other unsafe locations before cleaning its staging tree.

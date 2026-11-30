@@ -376,6 +376,10 @@ if [ -n "$wget_binary" ]; then
     cp "$wget_binary" "$work/root/bin/wget"
 fi
 mkdir -p "$work/root/etc/daemond"
+# Mark this as the development initrd: the kernel mounts / as a writable
+# overlay over the immutable archive when this file is present.
+mkdir -p "$work/root/etc/astia"
+printf 'astia dev root\n' >"$work/root/etc/astia/dev-root"
 cat > "$work/root/etc/zshenv" <<'EOF'
 PS1='ASTIA_READY> '
 EOF
