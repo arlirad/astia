@@ -208,7 +208,8 @@ The generator:
 - exports section-2 metadata plus verbatim authored Markdown for the frontend.
 
 Section 1, section 2, and overview Markdown use a dependency-free subset: ATX
-headings, paragraphs, fenced code blocks, and flat ordered or unordered lists.
+headings, paragraphs, backtick- or tilde-fenced code blocks, and flat ordered
+or unordered lists.
 The first level-one heading is the page title. Use `--docs PATH` only for a
 directory laid out like `docs` with `1/`, `2/`, `7/`, and `manifest.json`.
 

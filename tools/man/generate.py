@@ -23,6 +23,8 @@ from docs_manifest import (
     REFERENCE_DEFINITION,
     REFERENCE_LINK,
     _definition_destination,
+    _fence_closes,
+    _fence_open,
     _normalise_reference_label,
     _reference_definitions,
     _visible_markdown,
@@ -233,7 +235,9 @@ def markdown_inline(text: str, references: dict[str, str] | None = None) -> str:
 
 
 def reference_definitions(text: str) -> dict[str, str]:
-    return _reference_definitions(_visible_markdown(text), Path("<man page>"))
+    return _reference_definitions(
+        _visible_markdown(text, require_terminated=False), Path("<man page>")
+    )
 
 
 TABLE_DELIMITER_CELL = re.compile(r"^:?-+:?$")
@@ -325,9 +329,26 @@ def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
     paragraph: list[str] = []
     list_kind: str | None = None
     list_items: list[str] = []
+    list_content_indent = 0
     fence: list[str] | None = None
+    fence_spec: tuple[str, int] | None = None
+    fence_indent = 0
+    fence_max_indent = 3
     fence_language = ""
     first_heading = True
+
+    def flush_fence() -> None:
+        nonlocal fence, fence_spec, fence_indent, fence_max_indent, fence_language
+        if fence is None:
+            return
+        language = f' class="language-{html.escape(fence_language, quote=True)}"' if fence_language else ""
+        code = html.escape("\n".join(fence), quote=False)
+        rendered.append(f"<pre><code{language}>{code}</code></pre>")
+        fence = None
+        fence_spec = None
+        fence_indent = 0
+        fence_max_indent = 3
+        fence_language = ""
 
     def flush_paragraph() -> None:
         if paragraph:
@@ -349,22 +370,26 @@ def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
         line = lines[index]
         index += 1
         if fence is not None:
-            if re.match(r"^\s*```", line):
-                language = f' class="language-{html.escape(fence_language, quote=True)}"' if fence_language else ""
-                code = html.escape("\n".join(fence), quote=False)
-                rendered.append(f"<pre><code{language}>{code}</code></pre>")
-                fence = None
-                fence_language = ""
+            if fence_spec is not None and _fence_closes(
+                line, fence_spec, fence_max_indent
+            ):
+                flush_fence()
             else:
-                fence.append(line)
+                leading = len(line) - len(line.lstrip(" "))
+                fence.append(line[min(leading, fence_indent):])
             continue
 
-        fence_match = re.match(r"^\s*```\s*([\w+-]*)\s*$", line)
-        if fence_match:
+        max_indent = 3 if list_kind is None else list_content_indent + 3
+        opening = _fence_open(line, max_indent)
+        if opening is not None:
             flush_paragraph()
             flush_list()
+            fence_character, fence_length, fence_info, fence_indent = opening
+            words = fence_info.split()
             fence = []
-            fence_language = fence_match.group(1)
+            fence_spec = (fence_character, fence_length)
+            fence_max_indent = max_indent
+            fence_language = words[0] if words else ""
             continue
 
         if REFERENCE_DEFINITION.fullmatch(line):
@@ -411,6 +436,7 @@ def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
         if item_match:
             flush_paragraph()
             kind = "ol" if item_match.group(1)[0].isdigit() else "ul"
+            list_content_indent = item_match.start(2)
             if list_kind != kind:
                 flush_list()
                 list_kind = kind
@@ -429,9 +455,7 @@ def markdown_page(text: str, fallback_title: str) -> tuple[str, str]:
         flush_list()
         paragraph.append(line.strip())
 
-    if fence is not None:
-        code = html.escape("\n".join(fence), quote=False)
-        rendered.append(f"<pre><code>{code}</code></pre>")
+    flush_fence()
     flush_paragraph()
     flush_list()
     return title, "".join(rendered)
