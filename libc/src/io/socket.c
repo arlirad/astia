@@ -7,6 +7,7 @@
 #include <sys/un.h>
 
 #include <errno.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -427,6 +428,12 @@ long recvfrom(int f, void* b, unsigned long n, int flags, struct sockaddr* a,
 
 static int msg_data(const struct msghdr* m, void** out, size_t* out_total) {
     size_t total = 0;
+
+    if (m->msg_iovlen > IOV_MAX) {
+        errno = EINVAL;
+
+        return -1;
+    }
 
     if (m->msg_iovlen != 0 && m->msg_iov == NULL) {
         errno = EFAULT;

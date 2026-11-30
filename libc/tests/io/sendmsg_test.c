@@ -4,12 +4,15 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
-static int failures;
+static int  failures;
+static char iovec_pattern[IOV_MAX];
+static char iovec_probe;
 
 #define CHECK(condition)                                                             \
     do {                                                                             \
@@ -260,6 +263,147 @@ static void invalid_control(void) {
     close(pair[1]);
 }
 
+static long receive_all(int fd, void* buffer, size_t length) {
+    size_t total = 0;
+
+    while (total < length) {
+        const long got = recv(fd, (unsigned char*) buffer + total, length - total, 0);
+        if (got <= 0)
+            return got < 0 ? got : (long) total;
+
+        total += (size_t) got;
+    }
+
+    return (long) total;
+}
+
+static void sendmsg_iovec_limit(void) {
+    int pair[2] = {-1, -1};
+
+    if (new_pair(pair) != 0) {
+        CHECK(0);
+
+        return;
+    }
+
+    for (size_t i = 0; i < IOV_MAX; ++i) {
+        iovec_pattern[i] = (char) ('a' + (int) (i % 26));
+    }
+
+    struct iovec at_limit[IOV_MAX];
+    struct iovec above_limit[IOV_MAX + 1];
+
+    for (size_t i = 0; i < IOV_MAX; ++i) {
+        at_limit[i].iov_base = &iovec_pattern[i];
+        at_limit[i].iov_len  = 1;
+    }
+
+    for (size_t i = 0; i <= IOV_MAX; ++i) {
+        above_limit[i].iov_base = &iovec_pattern[0];
+        above_limit[i].iov_len  = 1;
+    }
+
+    struct msghdr message = {0};
+
+    message.msg_iov    = at_limit;
+    message.msg_iovlen = IOV_MAX;
+
+    CHECK(sendmsg(pair[0], &message, 0) == (long) IOV_MAX);
+
+    char received[IOV_MAX] = {0};
+
+    CHECK(receive_all(pair[1], received, sizeof received) == (long) IOV_MAX);
+    CHECK(memcmp(received, iovec_pattern, sizeof iovec_pattern) == 0);
+
+    message.msg_iov    = above_limit;
+    message.msg_iovlen = IOV_MAX + 1;
+
+    errno = 0;
+
+    CHECK(sendmsg(pair[0], &message, 0) == -1);
+    CHECK(errno == EINVAL);
+
+    char probe = 0;
+
+    errno = 0;
+
+    CHECK(recv(pair[1], &probe, 1, MSG_DONTWAIT) == -1 && errno == EAGAIN);
+
+    message.msg_iovlen = SIZE_MAX;
+
+    errno = 0;
+
+    CHECK(sendmsg(pair[0], &message, 0) == -1);
+    CHECK(errno == EINVAL);
+
+    errno = 0;
+
+    CHECK(recv(pair[1], &probe, 1, MSG_DONTWAIT) == -1 && errno == EAGAIN);
+
+    message.msg_iov    = NULL;
+    message.msg_iovlen = 0;
+
+    CHECK(sendmsg(pair[0], &message, 0) == 0);
+
+    errno = 0;
+
+    CHECK(recv(pair[1], &probe, 1, MSG_DONTWAIT) == -1 && errno == EAGAIN);
+
+    close(pair[0]);
+    close(pair[1]);
+}
+
+static void recvmsg_iovec_limit(void) {
+    int pair[2] = {-1, -1};
+
+    if (new_pair(pair) != 0) {
+        CHECK(0);
+
+        return;
+    }
+
+    struct iovec at_limit[IOV_MAX] = {{0}};
+    struct iovec above_limit[IOV_MAX + 1];
+
+    iovec_probe = 0;
+
+    for (size_t i = 0; i <= IOV_MAX; ++i) {
+        above_limit[i].iov_base = &iovec_probe;
+        above_limit[i].iov_len  = 1;
+    }
+
+    struct msghdr message = {0};
+
+    message.msg_iov    = above_limit;
+    message.msg_iovlen = IOV_MAX + 1;
+
+    errno = 0;
+
+    CHECK(recvmsg(pair[1], &message, 0) == -1);
+    CHECK(errno == EINVAL);
+
+    message.msg_iovlen = SIZE_MAX;
+
+    errno = 0;
+
+    CHECK(recvmsg(pair[1], &message, 0) == -1);
+    CHECK(errno == EINVAL);
+
+    CHECK(send(pair[0], "r", 1, 0) == 1);
+
+    at_limit[0].iov_base = &iovec_probe;
+    at_limit[0].iov_len  = 1;
+
+    message.msg_iov    = at_limit;
+    message.msg_iovlen = IOV_MAX;
+
+    CHECK(recvmsg(pair[1], &message, 0) == 1);
+    CHECK(iovec_probe == 'r');
+
+    close(pair[0]);
+    close(pair[1]);
+}
+
 static void datagram_named_destination(void) {
     int sender   = socket(AF_UNIX, SOCK_DGRAM, 0);
     int receiver = socket(AF_UNIX, SOCK_DGRAM, 0);
@@ -424,6 +568,8 @@ int main(void) {
     pass_descriptor_cloexec();
     truncated_control();
     invalid_control();
+    sendmsg_iovec_limit();
+    recvmsg_iovec_limit();
     datagram_named_destination();
     datagram_missing_destination();
     datagram_invalid_destination_length();
