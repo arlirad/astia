@@ -1791,6 +1791,37 @@ add_test(NAME ext4_indexed_test
 set_tests_properties(ext4_indexed_test PROPERTIES
         ENVIRONMENT "EXT4_INDEXED_DIR=${CMAKE_CURRENT_BINARY_DIR}/ext4-indexed")
 astia_add_test_label(ext4_indexed_test "ext4;filesystem;sanitizer-host-partial")
+
+add_executable(ext4_quota_test
+        ${CMAKE_SOURCE_DIR}/modules/ext4/tests/quota_test.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/quota.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/disk.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/reader.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/space.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/extent.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/indirect.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/journal.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
+        support/cpu_relax_host.cpp
+        support/interrupts_host.cpp
+        support/platform_host.cpp
+)
+set_target_properties(ext4_quota_test PROPERTIES LINK_OPTIONS "")
+target_include_directories(ext4_quota_test PRIVATE
+        ${_astia_test_includes}
+        ${CMAKE_SOURCE_DIR}/modules/ext4)
+target_compile_options(ext4_quota_test PRIVATE -fno-threadsafe-statics)
+target_compile_definitions(ext4_quota_test PRIVATE ASTIA_HOST_TEST=1)
+astia_apply_host_sanitizers(ext4_quota_test)
+add_test(NAME ext4_quota_test
+        COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_quota_test.sh
+                $<TARGET_FILE:ext4_quota_test>
+                ${CMAKE_CURRENT_BINARY_DIR}/ext4-quota)
+set_tests_properties(ext4_quota_test PROPERTIES
+        ENVIRONMENT "EXT4_QUOTA_DIR=${CMAKE_CURRENT_BINARY_DIR}/ext4-quota")
+astia_add_test_label(ext4_quota_test "ext4;filesystem;sanitizer-host-partial")
+
 astia_add_arena_test(astia_devfs_tty_test
         devfs_tty_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs/devfs.cpp
