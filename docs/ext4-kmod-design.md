@@ -115,7 +115,7 @@ merged block lengths. `i_blocks` charges one whole cluster per cluster the
 inode touches, extent-tree nodes included; a truncate frees only whole
 clusters and keeps the partial tail cluster allocated and charged. An indirect
 inode cannot describe cluster ownership, so a write or free through one is
-refused on a bigalloc volume. Inline and no-filetype images stay read-only.
+refused on a bigalloc volume. A filesystem without `filetype` stays read-only.
 
 Inline-data filesystems (`INCOMPAT_INLINE_DATA`) are read-write when
 `filetype` and `extents` are present (without `extents` the mount stays
@@ -267,11 +267,16 @@ are not performed, and a read-write mount logs once when either feature is
 present; quota files are ordinary inodes that the allocator never touches, and
 `i_projid` is preserved because inode writes store the whole raw inode record.
 Project ids are therefore carried through create, chmod/chown, rename and
-truncate unchanged; new inodes start with project id 0.
+truncate unchanged; new inodes start with project id 0. Reads of a verity
+inode are unverified; content changes (`write`, `truncate`, an `O_TRUNC` open)
+are refused with `-EPERM` when the inode carries `system.verity`, because the
+module cannot maintain the Merkle tree. Metadata operations (`unlink`,
+`rename`, `link`, `chmod`, `chown`) remain allowed.
 
 Everything else is refused at open: encryption, external journal devices,
-unknown feature bits, and the read-only flag. Bigalloc is accepted but mounts
-read-only; inline data mounts read-write when `filetype` and `extents` are
+unknown feature bits, and the read-only flag. Bigalloc mounts read-write when
+`filetype` and `extents` are present, with the cluster-granular allocation
+described above; inline data mounts read-write when `filetype` and `extents` are
 present. A filesystem
 without `extents` (ext2/ext3) is accepted read-write when `filetype` is
 present; a filesystem without `filetype` mounts read-only.
@@ -306,8 +311,10 @@ inserted by hash, and moving a directory rewrites its `..` and both parents'
 link counts. A linear directory's `..` record can have been split by an earlier
 insertion, so `set_parent` matches the fixed dirent instead of assuming the
 record spans the block. Enumeration and removal stay linear. Root growth is
-implemented but no fixture forces it. No xattr, ACL, inline-data, or encryption
-support exists.
+implemented but no fixture forces it. Inline-data files and directories are
+read-write (the first mutation de-inlines them), and the inode-body
+`system.data` attribute is read; there is no VFS xattr/ACL surface and no
+encryption or case folding.
 
 ## Concurrency and lifetime
 
@@ -394,7 +401,12 @@ is full fails.
   `inline-truncate-zero` run truncates the inline 100-byte file to zero and
   must leave an fsck-clean image with no inline flag; a third phase
   crafts an indirect ext4 inode with `debugfs` and
-  verifies that `legacy-unlink` frees it and leaves a clean image.
+  verifies that `legacy-unlink` frees it and leaves a clean image. A verity
+  phase injects `system.verity` into an inode and asserts that content changes
+  return `-EPERM` while reads and metadata operations still work; a lazy
+  `BLOCK_UNINIT` phase marks a bigalloc group uninitialised, allocates across
+  into it, and checks the rebuilt bitmap, free counters and cleared flag with
+  `e2fsck -fn` and `debugfs`.
 - `ext4_ext3_rw_test` writes, appends and truncates a 300+100 KiB indirect
   file on a 32 MiB ext3 image, exercises directory mutation, and checks the
   truncated 100 KiB dump with `cmp`, the `Size`, `Block count: 202` and
@@ -416,20 +428,27 @@ that a real VFS replay recovers the committed file contents.
 
 ## Known gaps
 
-- SipHash directory hashing (version 6) requires the fscrypt directory key and
-  is refused with `-EOPNOTSUPP`; indexed directories using it cannot be
-  mutated.
+The following need kernel support that the module cannot supply on its own:
+
+| Gap | Why |
+| --- | --- |
+| xattrs and ACLs | no VFS xattr/ACL syscall surface |
+| encryption and case folding | fscrypt keys and keyring |
+| external journal | second-device mount option |
+| quota accounting | quota-file maintenance |
+| named FIFOs on disk filesystems | the pipe buffer is tmpfs-private |
+| SipHash directory hashing (v6) | fscrypt directory key; refused with `-EOPNOTSUPP` |
+| legacy indirect inodes above 2^32 | 32-bit on-disk block pointers |
+| parallel journal transactions | the journal commits one transaction at a time |
+
+Other gaps:
+
 - HTree enumeration remains a linear scan; lookup and insertion use the index,
   with lookup falling back to the linear scan. Root growth is implemented but
   not exercised by a fixture.
-- xattrs, ACLs, encryption, and case folding. Inline-data files and
-  directories are read-write: the first mutation de-inlines them into normal
-  blocks and leaves the stale `system.data` attribute in place.
-- Legacy indirect-block inodes remain limited to 32-bit block pointers, so such
-  inodes cannot address blocks above 2^32; extents inodes have no such limit.
+- Inline-data files and directories are read-write: the first mutation
+  de-inlines them into normal blocks and leaves the stale `system.data`
+  attribute in place.
 - ext2 has no journal: an ext3 filesystem gets ordered journaled metadata and
   replay, while an ext2 filesystem writes metadata directly and relies on
   `e2fsck` after an interrupted update.
-- External journal devices.
-- Quota.
-- Parallel journal transactions; the journal commits one transaction at a time.

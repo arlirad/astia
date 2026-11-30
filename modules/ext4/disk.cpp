@@ -937,11 +937,12 @@ namespace astia::ext4 {
         return (flags() & inode_inline_data) != 0;
     }
 
-    bool inode_record::inline_system_data(u32& offset, u32& size) const {
+    bool inode_record::inode_body_xattr(u8 name_index, const char* name, u8 name_len,
+                                        u32& offset, u32& size) const {
         offset = 0;
         size   = 0;
 
-        if (!is_inline() || inode_size < inode_extra_base)
+        if (name == nullptr || name_len == 0 || inode_size < inode_extra_base)
             return false;
 
         const u32 header = inode_extra_base + extra_isize();
@@ -957,25 +958,29 @@ namespace astia::ext4 {
         u32       entry = first;
 
         while (entry - first + inode_xattr_header_size <= limit - first) {
-            const u8  name_len   = raw[entry];
-            const u8  name_index = raw[entry + 1];
-            const u32 value_offs = get16(entry + 2);
-            const u32 value_inum = get32(entry + 4);
-            const u32 value_size = get32(entry + 8);
+            const u8  entry_name_len   = raw[entry];
+            const u8  entry_name_index = raw[entry + 1];
+            const u32 value_offs       = get16(entry + 2);
+            const u32 value_inum       = get32(entry + 4);
+            const u32 value_size       = get32(entry + 8);
 
-            if (name_len == 0)
+            if (entry_name_len == 0)
                 return false;
 
-            const u32 entry_size = inode_xattr_header_size + ((name_len + 3u) & ~u32{3});
+            const u32 entry_size =
+                inode_xattr_header_size + ((entry_name_len + 3u) & ~u32{3});
 
             if (entry_size > limit - entry)
                 return false;
 
-            if (name_index == inode_xattr_system_index && name_len == 4 &&
-                raw[entry + inode_xattr_header_size] == 'd' &&
-                raw[entry + inode_xattr_header_size + 1] == 'a' &&
-                raw[entry + inode_xattr_header_size + 2] == 't' &&
-                raw[entry + inode_xattr_header_size + 3] == 'a') {
+            bool matches = entry_name_index == name_index && entry_name_len == name_len;
+
+            for (u8 i = 0; matches && i < name_len; ++i) {
+                matches =
+                    raw[entry + inode_xattr_header_size + i] == static_cast<u8>(name[i]);
+            }
+
+            if (matches) {
                 if (value_inum != 0)
                     return false;
 
@@ -994,6 +999,22 @@ namespace astia::ext4 {
         }
 
         return false;
+    }
+
+    bool inode_record::inline_system_data(u32& offset, u32& size) const {
+        if (!is_inline())
+            return false;
+
+        return inode_body_xattr(static_cast<u8>(inode_xattr_system_index), "data", 4,
+                                offset, size);
+    }
+
+    bool inode_record::has_verity_attribute() const {
+        u32 offset = 0;
+        u32 size   = 0;
+
+        return inode_body_xattr(static_cast<u8>(inode_xattr_system_index), "verity", 6,
+                                offset, size);
     }
 
     u32 inode_record::inline_parent() const {
