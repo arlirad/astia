@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
+import html
 import json
 from pathlib import Path
 import re
+import subprocess
 from typing import Any
 
 from syscall_enum import EnumParseError, parse_syscall_table
@@ -110,8 +113,21 @@ REFERENCE_DEFINITION = re.compile(
     r"(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)\n]*\)))?[ \t]*$",
     re.M,
 )
-REPOSITORY_BLOB = re.compile(
-    r"https?://github\.com/arlirad/astia/blob/[^/]+/(?P<path>[^#?]+)(?:[#?].*)?"
+GITHUB_REPOSITORY_OWNER = "arlirad"
+GITHUB_REPOSITORY_NAME = "astia"
+PINNED_DOCUMENTATION_REVISION = "main"
+GITHUB_REPOSITORY_LINK = re.compile(
+    r"https?://(?:www\.)?github\.com/(?P<owner>[^/]+)/(?P<repository>[^/]+)/"
+    r"(?P<kind>blob|tree)/(?P<revision>[^/?#]+)/(?P<path>[^?#]+)"
+    r"(?:\?[^#]*)?(?:#(?P<fragment>.*))?"
+)
+GITHUB_LINK_SKIPPED_EXTERNAL = "external repository"
+GITHUB_LINK_SKIPPED_REVISION = (
+    "revision is not the pinned documentation revision or the checked-out branch"
+)
+GITHUB_LINK_SKIPPED_TREE_FRAGMENT = "tree URLs name directories, not documents"
+GITHUB_LINK_SKIPPED_NON_MARKDOWN_FRAGMENT = (
+    "fragments on non-Markdown files are not heading anchors"
 )
 REFERENCE_LINK = re.compile(r"(!?)\[([^\]\n]*)\](?:\[([^\]\n]*)\])?")
 HEADING = re.compile(r"^\s*(#{1,6})\s+(.+?)\s*#*\s*$", re.M)
@@ -258,11 +274,33 @@ def _plain(text: str) -> str:
     return re.sub(r"\s+", " ", text.replace("`", "").replace("\\", "")).strip()
 
 
+def heading_slug(text: str) -> str:
+    plain = re.sub(
+        r"\s+", " ", html.unescape(text).replace("`", "").replace("\\", "")
+    ).strip()
+    slug = re.sub(r"[^a-z0-9]+", "-", plain.lower()).strip("-")
+    return slug or "section"
+
+
 def _heading_slugs(markdown: str) -> list[str]:
     return [
-        re.sub(r"[^a-z0-9]+", "-", _plain(match.group(2)).lower()).strip("-")
+        heading_slug(match.group(2))
         for match in HEADING.finditer(_visible_markdown(markdown))
     ]
+
+
+def _document_anchors(markdown: str) -> list[str]:
+    anchors: list[str] = []
+    used: set[str] = set()
+    for base in _heading_slugs(markdown):
+        anchor = base
+        suffix = 1
+        while anchor in used:
+            anchor = f"{base}-{suffix}"
+            suffix += 1
+        used.add(anchor)
+        anchors.append(anchor)
+    return anchors
 
 
 def _normalise_reference_label(label: str) -> str:
@@ -288,11 +326,78 @@ def _reference_definitions(visible: str, source: Path) -> dict[str, str]:
 
 
 def _check_fragment(source: Path, fragment: str, document: Path) -> None:
-    slugs = set(_heading_slugs(_read(document)))
+    anchors = set(_document_anchors(_read(document)))
     _require(
-        fragment in slugs,
+        fragment in anchors,
         f"{source}: link fragment #{fragment} does not exist in {document}",
     )
+
+
+@lru_cache(maxsize=None)
+def _current_branch(repository: str) -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "-C", repository, "symbolic-ref", "--quiet", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    branch = result.stdout.strip()
+    return branch if result.returncode == 0 and branch else None
+
+
+def _documentation_revisions(repo_root: Path) -> frozenset[str]:
+    revisions = {PINNED_DOCUMENTATION_REVISION}
+    branch = _current_branch(str(repo_root.resolve()))
+    if branch is not None:
+        revisions.add(branch)
+    return frozenset(revisions)
+
+
+def _repository_link_skip_reason(
+    link: re.Match[str], repo_root: Path
+) -> str | None:
+    if (
+        link.group("owner").lower() != GITHUB_REPOSITORY_OWNER
+        or link.group("repository").lower() != GITHUB_REPOSITORY_NAME
+    ):
+        return GITHUB_LINK_SKIPPED_EXTERNAL
+    if link.group("revision") not in _documentation_revisions(repo_root):
+        return GITHUB_LINK_SKIPPED_REVISION
+    return None
+
+
+def _repository_fragment_skip_reason(
+    link: re.Match[str], document: Path
+) -> str | None:
+    if link.group("fragment") is None:
+        return None
+    if link.group("kind") == "tree":
+        return GITHUB_LINK_SKIPPED_TREE_FRAGMENT
+    if document.suffix != ".md":
+        return GITHUB_LINK_SKIPPED_NON_MARKDOWN_FRAGMENT
+    return None
+
+
+def _check_repository_link(
+    link: re.Match[str], source: Path, repo_root: Path, target: str
+) -> None:
+    if _repository_link_skip_reason(link, repo_root) is not None:
+        return
+    resolved = _require_repository_file(
+        repo_root / link.group("path"), source, repo_root, target
+    )
+    _require(
+        link.group("kind") != "blob" or resolved.is_file(),
+        f"{source}: link target is not a file: {target!r}",
+    )
+    if _repository_fragment_skip_reason(link, resolved) is not None:
+        return
+    fragment = link.group("fragment")
+    if fragment:
+        _check_fragment(source, fragment, resolved)
 
 
 def _require_repository_file(
@@ -311,11 +416,9 @@ def _require_repository_file(
 def _check_link_target(target: str, source: Path, repo_root: Path) -> None:
     target = _definition_destination(target)
     if target.startswith(("http://", "https://")):
-        repository = REPOSITORY_BLOB.fullmatch(target)
+        repository = GITHUB_REPOSITORY_LINK.fullmatch(target)
         if repository is not None:
-            _require_repository_file(
-                repo_root / repository.group("path"), source, repo_root, target
-            )
+            _check_repository_link(repository, source, repo_root, target)
         return
     if target.startswith(("mailto:", "tel:")):
         return

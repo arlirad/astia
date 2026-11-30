@@ -201,6 +201,34 @@ Descriptions are sentences:
 - explain the concrete condition;
 - use ordinary ASCII `-`, never an em dash or en dash.
 
+## Link and fragment validation
+
+`docs_manifest.py` validates inline and reference links. Relative links and
+repository GitHub URLs to this repository share one fragment check:
+`_document_anchors()` builds anchors with the same `heading_slug()` used by
+`tools/man/generate.py`, and duplicate headings receive `-1`, `-2`, ...
+suffixes in document order.
+
+A repository URL is resolved against the working tree when it is a `blob` or
+`tree` URL for `github.com/arlirad/astia` and its revision is one of:
+
+- the pinned documentation revision, `main` (the frontend default
+  `DocsRepositoryConfig.ref`);
+- the branch checked out in the working tree.
+
+For a `blob` URL the repository-relative path must exist and a fragment must
+name a heading anchor in that Markdown document. For a `tree` URL the
+directory must exist.
+
+The validator cannot resolve a URL outside this repository, or a revision
+that is not checked out locally (a release tag, a commit SHA, or another
+branch), so those are skipped with an explicit reason in
+`docs_manifest.py` (`GITHUB_LINK_SKIPPED_*`) instead of being accepted as
+valid. A fragment on a `tree` URL or on a non-Markdown file is also skipped
+because those URLs do not address a Markdown heading. A link that names an
+unpinned revision is therefore not checked against local content even when
+the same path exists in the working tree.
+
 ## Generator
 
 Generate the static manual and the frontend metadata:

@@ -3032,14 +3032,105 @@ class LinkValidatorTest(unittest.TestCase):
             "# Page\n\n[target](https://github.com/arlirad/astia/blob/main/docs/target.md)\n"
         )
 
+    def test_repository_blob_fragment_is_validated(self):
+        self._target()
+        self._check(
+            "# Page\n\n[details](https://github.com/arlirad/astia/blob/main/docs/target.md#details-here)\n"
+        )
+
+    def test_repository_blob_missing_fragment_is_rejected(self):
+        self._target()
+        url = (
+            "https://github.com/arlirad/astia/blob/main/docs/target.md#absent"
+        )
+        with self.assertRaises(docs_manifest.DocsValidationError) as error:
+            self._check(f"# Page\n\n[details]({url})\n")
+        self.assertIn("#absent", str(error.exception))
+        self.assertIn("target.md", str(error.exception))
+
+    def test_repository_blob_fragment_uses_unique_heading_anchors(self):
+        self._target("# Target\n\n## Usage\n\n## Usage\n")
+        self._check(
+            "# Page\n\n"
+            "[second](https://github.com/arlirad/astia/blob/main/docs/target.md#usage-1)\n"
+        )
+
     def test_repository_blob_missing_file_is_rejected(self):
         self._assert_invalid(
             "# Page\n\n[gone](https://github.com/arlirad/astia/blob/main/docs/gone.md)\n"
         )
 
-    def test_external_repository_blob_link_is_ignored(self):
+    def test_repository_tree_link_is_validated(self):
+        (self.docs / "nested").mkdir()
         self._check(
-            "# Page\n\n[other](https://github.com/other/project/blob/main/docs/gone.md)\n"
+            "# Page\n\n[tree](https://github.com/arlirad/astia/tree/main/docs/nested)\n"
+        )
+
+    def test_repository_tree_missing_path_is_rejected(self):
+        self._assert_invalid(
+            "# Page\n\n[tree](https://github.com/arlirad/astia/tree/main/docs/gone)\n"
+        )
+
+    def test_repository_tree_fragment_is_skipped_with_reason(self):
+        (self.docs / "nested").mkdir()
+        url = "https://github.com/arlirad/astia/tree/main/docs/nested#absent"
+        self._check(f"# Page\n\n[tree]({url})\n")
+        link = docs_manifest.GITHUB_REPOSITORY_LINK.fullmatch(url)
+        assert link is not None
+        self.assertEqual(
+            docs_manifest._repository_fragment_skip_reason(
+                link, self.docs / "nested"
+            ),
+            docs_manifest.GITHUB_LINK_SKIPPED_TREE_FRAGMENT,
+        )
+
+    def test_external_repository_blob_link_is_ignored(self):
+        url = "https://github.com/other/project/blob/main/docs/gone.md"
+        self._check(f"# Page\n\n[other]({url})\n")
+        link = docs_manifest.GITHUB_REPOSITORY_LINK.fullmatch(url)
+        assert link is not None
+        self.assertEqual(
+            docs_manifest._repository_link_skip_reason(link, self.root),
+            docs_manifest.GITHUB_LINK_SKIPPED_EXTERNAL,
+        )
+
+    def test_repository_revision_not_checked_out_is_skipped_with_reason(self):
+        url = (
+            "https://github.com/arlirad/astia/blob/0123456789abcdef/"
+            "docs/gone.md#absent"
+        )
+        self._check(f"# Page\n\n[commit]({url})\n")
+        link = docs_manifest.GITHUB_REPOSITORY_LINK.fullmatch(url)
+        assert link is not None
+        self.assertEqual(
+            docs_manifest._repository_link_skip_reason(link, self.root),
+            docs_manifest.GITHUB_LINK_SKIPPED_REVISION,
+        )
+
+    def test_repository_release_tag_is_skipped_with_reason(self):
+        url = (
+            "https://github.com/arlirad/astia/blob/v1.2.3/"
+            "docs/gone.md#absent"
+        )
+        self._check(f"# Page\n\n[tag]({url})\n")
+        link = docs_manifest.GITHUB_REPOSITORY_LINK.fullmatch(url)
+        assert link is not None
+        self.assertEqual(
+            docs_manifest._repository_link_skip_reason(link, self.root),
+            docs_manifest.GITHUB_LINK_SKIPPED_REVISION,
+        )
+
+    def test_repository_non_markdown_fragment_is_skipped_with_reason(self):
+        self._write("script.sh", "echo hi\n")
+        url = "https://github.com/arlirad/astia/blob/main/docs/script.sh#L1"
+        self._check(f"# Page\n\n[line]({url})\n")
+        link = docs_manifest.GITHUB_REPOSITORY_LINK.fullmatch(url)
+        assert link is not None
+        self.assertEqual(
+            docs_manifest._repository_fragment_skip_reason(
+                link, self.docs / "script.sh"
+            ),
+            docs_manifest.GITHUB_LINK_SKIPPED_NON_MARKDOWN_FRAGMENT,
         )
 
     def test_self_fragment_link_is_validated(self):

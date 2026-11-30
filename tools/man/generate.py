@@ -20,7 +20,10 @@ from pathlib import Path
 from typing import Callable
 
 from docs_manifest import (
+    GITHUB_REPOSITORY_NAME,
+    GITHUB_REPOSITORY_OWNER,
     INLINE_CODE,
+    PINNED_DOCUMENTATION_REVISION,
     REFERENCE_DEFINITION,
     REFERENCE_LINK,
     _definition_destination,
@@ -30,6 +33,7 @@ from docs_manifest import (
     _reference_definitions,
     _visible_markdown,
     canonical_syscalls,
+    heading_slug,
     load_authored_docs,
 )
 
@@ -343,12 +347,6 @@ def render_table(
     return f"<table><thead><tr>{head}</tr></thead>{body}</table>"
 
 
-def heading_slug(text: str) -> str:
-    plain = re.sub(r"\s+", " ", html.unescape(text).replace("`", "").replace("\\", "")).strip()
-    slug = re.sub(r"[^a-z0-9]+", "-", plain.lower()).strip("-")
-    return slug or "section"
-
-
 def markdown_page(
     text: str,
     fallback_title: str,
@@ -520,7 +518,8 @@ def resolve_overview_link(
     if resolved.startswith("docs/7/") and stem in overview_names:
         return f"{stem}.7.html{separator}{fragment}"
     return (
-        "https://github.com/arlirad/astia/blob/main/"
+        f"https://github.com/{GITHUB_REPOSITORY_OWNER}/{GITHUB_REPOSITORY_NAME}"
+        f"/blob/{PINNED_DOCUMENTATION_REVISION}/"
         f"{resolved}{separator}{fragment}"
     )
 
