@@ -33,13 +33,17 @@ function(astia_add_host_unit)
     if(NOT U_OUTPUT OR NOT U_SOURCES)
         message(FATAL_ERROR "astia_add_host_unit requires OUTPUT and SOURCES")
     endif()
+    set(_compile_options
+            ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS} ${U_COMPILE_OPTIONS})
+    set(_link_options
+            ${ASTIA_HOST_SANITIZER_LINK_OPTIONS} ${U_LINK_OPTIONS})
     set(_objects)
     set(_index 0)
     foreach(_source IN LISTS U_SOURCES)
         set(_object "${U_OUTPUT}.${_index}.o")
         _astia_add_compile_command(
                 "${_object}"
-                COMMAND ${CMAKE_CXX_COMPILER} ${U_COMPILE_OPTIONS}
+                COMMAND ${CMAKE_CXX_COMPILER} ${_compile_options}
                         -c "${_source}" -o "${_object}"
                 DEPENDS "${_source}" ${U_DEPENDS}
                 COMMENT "Compiling ${_source}")
@@ -48,7 +52,7 @@ function(astia_add_host_unit)
     endforeach()
     add_custom_command(
             OUTPUT "${U_OUTPUT}"
-            COMMAND ${CMAKE_CXX_COMPILER} ${_objects} ${U_LINK_OPTIONS}
+            COMMAND ${CMAKE_CXX_COMPILER} ${_objects} ${_link_options}
                     -o "${U_OUTPUT}"
             DEPENDS ${_objects} ${U_DEPENDS}
             COMMENT "${U_COMMENT}"
