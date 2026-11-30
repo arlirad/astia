@@ -4,6 +4,7 @@
 
 _Static_assert(IOV_MAX == ASTIA_IOV_MAX, "IOV_MAX must mirror the kernel ABI cap");
 
+#include "aio/pipe_signal.h"
 #include "internal/aio_cq.h"
 #include "internal/aio_ring_port.h"
 #include "internal/file_port.h"
@@ -761,27 +762,12 @@ long __astia_fio_read_batch(struct astia_fio_batch_read* requests, size_t count)
     return (long) accepted;
 }
 
-/* POSIX: a write to a pipe or connected socket with no reader fails with
-   EPIPE *and* raises SIGPIPE for the calling thread.  The kernel reports the
-   error; the signal belongs to the process-facing layer that knows the
-   caller's disposition and mask.  A handler must not change errno. */
-static long pipe_signal(long result) {
-    if (result == -EPIPE) {
-        int saved = errno;
-
-        (void) raise(SIGPIPE);
-
-        errno = saved;
-    }
-
-    return result;
-}
-
 long __astia_fio_write(int fd, uint64_t off, const void* buf, size_t n) {
     if (n > UINT32_MAX)
         return -EINVAL;
 
-    return pipe_signal(transact(OP_WRITE, fd, off, buf, (uint32_t) n, 0, 0));
+    return __astia_aio_pipe_signal(transact(OP_WRITE, fd, off, buf, (uint32_t) n, 0, 0),
+                                   0);
 }
 
 long __astia_fio_ftruncate(int fd, uint64_t length) {
@@ -800,7 +786,7 @@ long __astia_fio_readv(int fd, uint64_t off, const struct iovec* iov, uint32_t c
 }
 
 long __astia_fio_writev(int fd, uint64_t off, const struct iovec* iov, uint32_t count) {
-    return pipe_signal(transact(OP_WRITEV, fd, off, iov, count, 0, 0));
+    return __astia_aio_pipe_signal(transact(OP_WRITEV, fd, off, iov, count, 0, 0), 0);
 }
 
 long __astia_fio_close(int fd) {
@@ -1019,12 +1005,11 @@ long __astia_fio_connect(int fd, const void* address, uint32_t length) {
 }
 
 long __astia_fio_send(int fd, const void* buf, size_t n, int flags) {
-    (void) flags;
-
     if (n > UINT32_MAX)
         return -EINVAL;
 
-    return pipe_signal(transact(OP_SEND, fd, OFF_APPEND, buf, (uint32_t) n, 0, 0));
+    return __astia_aio_pipe_signal(
+        transact(OP_SEND, fd, OFF_APPEND, buf, (uint32_t) n, 0, 0), flags);
 }
 
 long __astia_fio_recvfrom(int fd, void* buf, size_t n, int flags, void* addr,
@@ -1048,12 +1033,12 @@ long __astia_fio_recv(int fd, void* buf, size_t n, int flags) {
 
 long __astia_fio_sendto(int fd, const void* buf, size_t n, int flags, const void* addr,
                         uint32_t alen) {
-    (void) flags;
-
     if (n > UINT32_MAX || alen != sizeof(astia_sockaddr))
         return -EINVAL;
 
-    return transact(OP_SENDTO, fd, (uint64_t) (uintptr_t) addr, buf, (uint32_t) n, 0, 0);
+    return __astia_aio_pipe_signal(
+        transact(OP_SENDTO, fd, (uint64_t) (uintptr_t) addr, buf, (uint32_t) n, 0, 0),
+        flags);
 }
 
 long __astia_fio_recvfrom(int fd, void* buf, size_t n, int flags, void* addr,
@@ -1070,8 +1055,9 @@ long __astia_fio_sendmsg(int fd, const void* buf, size_t n,
     if (n > UINT32_MAX || header == NULL)
         return -EINVAL;
 
-    return transact(OP_SENDMSG, fd, (uint64_t) (uintptr_t) header, buf, (uint32_t) n,
-                    header->flags, 0);
+    return __astia_aio_pipe_signal(transact(OP_SENDMSG, fd, (uint64_t) (uintptr_t) header,
+                                            buf, (uint32_t) n, header->flags, 0),
+                                   header->flags);
 }
 
 long __astia_fio_recvmsg(int fd, void* buf, size_t n,

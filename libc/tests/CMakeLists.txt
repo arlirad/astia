@@ -433,6 +433,19 @@ target_include_directories(libc_raise_test PRIVATE
 target_link_libraries(libc_raise_test PRIVATE Threads::Threads)
 add_test(NAME libc_raise_test COMMAND libc_raise_test)
 
+# The EPIPE/SIGPIPE rule shared by write, writev, send, sendto and sendmsg.
+# The AIO backend only runs on Astia, so the test links signal.c with a fake
+# process seam and checks the decision the backend makes.
+add_executable(libc_pipe_signal_test io/pipe_signal_test.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src/process/signal.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src/sys/errno.c)
+target_include_directories(libc_pipe_signal_test PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../include
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../kernel/include)
+target_link_libraries(libc_pipe_signal_test PRIVATE Threads::Threads)
+add_test(NAME libc_pipe_signal_test COMMAND libc_pipe_signal_test)
+
 # The handler cache is one atomic word published by sigaction and loaded by the
 # signal-context dispatcher.  A fake kernel seam swaps handlers while host
 # threads deliver into the captured trampoline, including a deterministic
