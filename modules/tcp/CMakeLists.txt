@@ -28,6 +28,7 @@ set(ASTIA_TCP_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/socketer.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/socket.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/checksum.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/events.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/neighbour.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/registry.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/header.hpp
@@ -94,6 +95,7 @@ add_custom_command(
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/proto/tcp.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/protocol.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/net/net.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/core/rcu_runtime.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/cpu_relax_host.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/interrupts_host.cpp
@@ -106,6 +108,7 @@ add_custom_command(
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/proto/tcp.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/protocol.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/net/net.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/core/rcu_runtime.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/cpu_relax_host.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/interrupts_host.cpp
