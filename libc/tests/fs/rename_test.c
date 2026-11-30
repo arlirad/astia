@@ -28,6 +28,23 @@ int main(void) {
     if (fd < 0 || write(fd, "target", 6) != 6 || close(fd) != 0)
         return 1;
 
+    if (rename(source, source) != 0)
+        return 1;
+
+    fd = open(source, O_RDONLY);
+
+    if (fd < 0 || read(fd, buffer, sizeof buffer) != 6 || close(fd) != 0 ||
+        memcmp(buffer, "source", 6) != 0)
+        return 1;
+
+    memset(buffer, 0, sizeof buffer);
+
+    errno = 0;
+
+    if (rename("/tmp/astia_rename_test_missing", "/tmp/astia_rename_test_missing") == 0 ||
+        errno != ENOENT)
+        return 1;
+
     if (rename(source, target) != 0 || access(source, F_OK) == 0)
         return 1;
 
