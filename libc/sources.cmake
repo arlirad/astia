@@ -67,6 +67,7 @@ set(ASTIA_LIBC_CORE_SOURCES
 # backend in front of the archive instead.
 set(ASTIA_LIBC_ARCHIVE_EXTRA_SOURCES
   src/aio/process_aio.c
+  src/net/ifreq.c
 )
 
 # The shared and freestanding userspace variants carry both the pthread
@@ -75,6 +76,7 @@ set(ASTIA_LIBC_SHARED_EXTRA_SOURCES
   src/process/pthread.c
   src/process/pthread_once.c
   src/aio/process_aio.c
+  src/net/ifreq.c
 )
 
 set(ASTIA_LIBC_ALL_SOURCES

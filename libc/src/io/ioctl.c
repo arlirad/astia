@@ -1,11 +1,11 @@
-#include <astia/api/netif.h>
-
 #include "internal/file_port.h"
+#include "internal/net_ifreq.h"
 #include <sys/ioctl.h>
 
 #include <errno.h>
 #include <stdarg.h>
 #include <termios.h>
+#include <unistd.h>
 
 int ioctl(int fd, unsigned long request, ...) {
     va_list ap;
@@ -29,6 +29,19 @@ int ioctl(int fd, unsigned long request, ...) {
         arg = va_arg(ap, void*);
 
         va_end(ap);
+    }
+
+    /* Legacy <net/if.h> requests are a Linux ABI that libc emulates over the
+     * netlink control socket; the kernel never sees them. */
+    if (__astia_ifreq_supported(request)) {
+        rc = __astia_ifreq_ioctl(fd, request, arg);
+        if (rc < 0) {
+            errno = (int) -rc;
+
+            return -1;
+        }
+
+        return (int) rc;
     }
 
     if (request == TCGETS || request == TCSETS || request == TCSETSW ||
@@ -55,12 +68,6 @@ int ioctl(int fd, unsigned long request, ...) {
     }
     else if (request == TIOCGNAME) {
         length = sizeof(struct astia_tty_name);
-    }
-    else if (request == ASTIA_SIOCGIFFLAGS || request == ASTIA_SIOCSIFFLAGS ||
-             request == ASTIA_SIOCGIFADDR || request == ASTIA_SIOCSIFADDR ||
-             request == ASTIA_SIOCGIFNETMASK || request == ASTIA_SIOCSIFNETMASK ||
-             request == ASTIA_SIOCGIFMTU || request == ASTIA_SIOCSIFMTU) {
-        length = sizeof(astia_ifreq);
     }
     else {
         errno = ENOTTY;

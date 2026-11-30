@@ -1,5 +1,10 @@
 #pragma once
 
+/*
+ * Legacy interface addressing ABI.  The SIOC* requests are emulated by libc
+ * over the netlink control socket; the kernel has no <net/if.h> path.
+ */
+
 #include <sys/socket.h>
 
 #ifdef __cplusplus
