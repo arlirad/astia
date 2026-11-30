@@ -268,6 +268,7 @@ file(GLOB_RECURSE _astia_dev_initrd_sources CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/user/gnulib/*"
     "${CMAKE_SOURCE_DIR}/utils/coreutils/src/*"
     "${CMAKE_SOURCE_DIR}/utils/sysutils/src/*"
+    "${CMAKE_SOURCE_DIR}/daemond/*"
     "${CMAKE_SOURCE_DIR}/libc/*"
     "${CMAKE_SOURCE_DIR}/toolchain/nano-astia/*")
 list(FILTER _astia_dev_initrd_sources EXCLUDE REGEX "/\\.git(/|$)")

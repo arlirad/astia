@@ -1,10 +1,28 @@
 #include <sys/wait.h>
 
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
 #include <unistd.h>
 
+static int start_daemond(void) {
+    char* argv[] = {(char*) "/sbin/daemond", NULL};
+
+    const int child = spawnve("/sbin/daemond", argv, NULL);
+    if (child < 0) {
+        fprintf(stderr, "init: cannot start /sbin/daemond: errno=%d\n", errno);
+
+        return -1;
+    }
+
+    return child;
+}
+
 int main(void) {
-    char* argv[] = {"/bin/zsh", "-f", "-i", NULL};
-    char* envp[] = {"HOME=/", "PATH=/bin", "TERM=xterm", NULL};
+    const int daemond = start_daemond();
+
+    char* argv[] = {(char*) "/bin/zsh", (char*) "-f", (char*) "-i", NULL};
+    char* envp[] = {(char*) "HOME=/", (char*) "PATH=/bin", (char*) "TERM=xterm", NULL};
 
     const int child = spawnve("/bin/zsh", argv, envp);
     if (child < 0)
@@ -14,6 +32,15 @@ int main(void) {
 
     if (waitpid(child, &status, 0) != child)
         return 11;
+
+    if (daemond > 0) {
+        (void) kill(daemond, SIGTERM);
+
+        int daemon_status = 0;
+
+        while (waitpid(daemond, &daemon_status, 0) < 0 && errno == EINTR) {
+        }
+    }
 
     return status;
 }
