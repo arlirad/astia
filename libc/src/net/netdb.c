@@ -1,3 +1,4 @@
+#include "internal/database_line.h"
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -106,15 +107,29 @@ static int parse_node_numeric(const char* node, int family, unsigned char addres
     return 0;
 }
 
+__attribute__((weak, noinline)) const char* __astia_hosts_database_path(void) {
+    return "/etc/hosts";
+}
+
 static int hosts_lookup(const char* node, int family, unsigned char address[16],
                         int* resolved_family) {
-    FILE* hosts = fopen("/etc/hosts", "r");
+    FILE* hosts = fopen(__astia_hosts_database_path(), "r");
     if (hosts == NULL)
         return 0;
 
     char line[512];
 
-    while (fgets(line, sizeof line, hosts) != NULL) {
+    enum database_line_status line_status;
+
+    for (;;) {
+        line_status = __astia_database_line_read(hosts, line, sizeof line);
+        if (line_status != DATABASE_LINE_READY) {
+            if (line_status == DATABASE_LINE_TRUNCATED)
+                continue;
+
+            break;
+        }
+
         char* cursor = line;
 
         while (*cursor == ' ' || *cursor == '\t') {

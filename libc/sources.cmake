@@ -8,6 +8,7 @@ set(ASTIA_LIBC_CORE_SOURCES
   src/aio/time_aio.c
   src/aio/time_sleep_aio.c
   src/fs/account_fields.c
+  src/fs/database_line.c
   src/fs/dirent.c
   src/fs/group.c
   src/fs/flock.c

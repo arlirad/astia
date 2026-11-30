@@ -6,6 +6,11 @@
 #include <string.h>
 #include <unistd.h>
 
+enum {
+    PASSWD_BUFFER_CAPACITY = 1024,
+    PASSWD_BOUNDARY_LENGTH = PASSWD_BUFFER_CAPACITY - 1
+};
+
 static int failures;
 
 #define CHECK(condition)                                                \
@@ -52,6 +57,76 @@ static int create_fixture(char* path, const char* contents) {
     }
 
     return 0;
+}
+
+static int append_text(char* buffer, size_t capacity, size_t* used, const char* text) {
+    size_t length = strlen(text);
+
+    if (*used + length + 1 > capacity)
+        return -1;
+
+    memcpy(buffer + *used, text, length + 1);
+
+    *used += length;
+
+    return 0;
+}
+
+static int append_fill(char* buffer, size_t capacity, size_t* used, char byte,
+                       size_t count) {
+    if (*used + count + 1 > capacity)
+        return -1;
+
+    memset(buffer + *used, byte, count);
+
+    *used += count;
+    buffer[*used] = '\0';
+
+    return 0;
+}
+
+static int append_entry(char* buffer, size_t capacity, size_t* used, const char* name,
+                        unsigned int uid, size_t line_length, int newline) {
+    char head[64];
+    char entry[2048];
+    char tail[128];
+
+    size_t head_length;
+    size_t tail_length;
+    size_t padding = 0;
+
+    int written;
+
+    written = snprintf(head, sizeof head, "%s::%u:%u:", name, uid, uid);
+
+    if (written < 0 || (size_t) written >= sizeof head)
+        return -1;
+
+    head_length = (size_t) written;
+
+    written =
+        snprintf(tail, sizeof tail, ":/home/%s:/bin/sh%s", name, newline ? "\n" : "");
+
+    if (written < 0 || (size_t) written >= sizeof tail)
+        return -1;
+
+    tail_length = (size_t) written;
+
+    if (line_length != 0) {
+        if (line_length < head_length + tail_length)
+            return -1;
+
+        padding = line_length - head_length - tail_length;
+    }
+
+    if (head_length + padding + tail_length + 1 > sizeof entry)
+        return -1;
+
+    memcpy(entry, head, head_length);
+    memset(entry + head_length, 'g', padding);
+    memcpy(entry + head_length + padding, tail, tail_length + 1);
+
+    return append_text(buffer, capacity, used, entry);
 }
 
 static const char fixture[] = "root::0:0:root:/root:/bin/sh\n"
@@ -150,6 +225,96 @@ static void test_lookup_and_enumeration(void) {
     CHECK(index == sizeof expected / sizeof expected[0]);
 }
 
+static void expect_uid(const char* name, unsigned int uid) {
+    struct passwd* entry = getpwnam(name);
+
+    CHECK(entry != NULL);
+
+    if (entry != NULL)
+        CHECK(entry->pw_uid == (uid_t) uid);
+}
+
+static void test_long_line_resynchronises(void) {
+    char   contents[8192];
+    char   path[64];
+    size_t used = 0;
+
+    contents[0] = '\0';
+
+    CHECK(append_fill(contents, sizeof contents, &used, 'A', 1023) == 0);
+    CHECK(append_entry(contents, sizeof contents, &used, "victim", 1003, 0, 1) == 0);
+    CHECK(append_entry(contents, sizeof contents, &used, "after", 1004, 0, 1) == 0);
+    CHECK(append_entry(contents, sizeof contents, &used, "edge", 1005,
+                       PASSWD_BOUNDARY_LENGTH, 1) == 0);
+    CHECK(append_entry(contents, sizeof contents, &used, "wide", 1006,
+                       PASSWD_BUFFER_CAPACITY, 1) == 0);
+    CHECK(append_fill(contents, sizeof contents, &used, 'B', 1023) == 0);
+    CHECK(append_entry(contents, sizeof contents, &used, "ghost", 1007, 0, 0) == 0);
+
+    if (create_fixture(path, contents) != 0) {
+        CHECK(0);
+
+        return;
+    }
+
+    use_database(path);
+
+    CHECK(getpwnam("victim") == NULL);
+    CHECK(getpwuid(1003) == NULL);
+    CHECK(getpwnam("ghost") == NULL);
+    CHECK(getpwuid(1007) == NULL);
+
+    expect_uid("after", 1004);
+    expect_uid("edge", 1005);
+    expect_uid("wide", 1006);
+
+    setpwent();
+
+    CHECK(getpwent() != NULL);
+    CHECK(getpwent() != NULL);
+    CHECK(getpwent() != NULL);
+    CHECK(getpwent() == NULL);
+
+    endpwent();
+    unlink(path);
+}
+
+static void test_unterminated_final_line(void) {
+    char   contents[2048];
+    char   path[64];
+    size_t used = 0;
+
+    contents[0] = '\0';
+
+    CHECK(append_entry(contents, sizeof contents, &used, "tail", 1008, 0, 0) == 0);
+
+    if (create_fixture(path, contents) != 0) {
+        CHECK(0);
+
+        return;
+    }
+
+    use_database(path);
+    expect_uid("tail", 1008);
+    unlink(path);
+
+    used        = 0;
+    contents[0] = '\0';
+
+    CHECK(append_entry(contents, sizeof contents, &used, "last", 1009,
+                       PASSWD_BOUNDARY_LENGTH, 0) == 0);
+
+    if (create_fixture(path, contents) != 0) {
+        CHECK(0);
+
+        return;
+    }
+
+    use_database(path);
+    expect_uid("last", 1009);
+    unlink(path);
+}
+
 static void test_database_failures(void) {
     char missing[64];
 
@@ -181,6 +346,8 @@ int main(void) {
     test_empty_password();
     test_empty_optional_fields();
     test_lookup_and_enumeration();
+    test_long_line_resynchronises();
+    test_unterminated_final_line();
     test_database_failures();
     unlink(path);
 

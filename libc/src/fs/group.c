@@ -1,4 +1,5 @@
 #include "internal/account_fields.h"
+#include "internal/database_line.h"
 
 #include <errno.h>
 #include <grp.h>
@@ -138,13 +139,25 @@ void endgrent(void) {
 }
 
 struct group* getgrent(void) {
+    enum database_line_status line_status;
+    enum group_parse_result   status;
+    struct group*             result;
+
     if (group_file == NULL)
         setgrent();
 
-    while (group_file != NULL &&
-           fgets(group_line, sizeof group_line, group_file) != NULL) {
-        struct group*           result = NULL;
-        enum group_parse_result status = parse_group(group_line, &result);
+    while (group_file != NULL) {
+        line_status =
+            __astia_database_line_read(group_file, group_line, sizeof group_line);
+
+        if (line_status == DATABASE_LINE_EOF || line_status == DATABASE_LINE_ERROR)
+            break;
+
+        if (line_status == DATABASE_LINE_TRUNCATED)
+            continue;
+
+        result = NULL;
+        status = parse_group(group_line, &result);
 
         if (status == GROUP_PARSE_ERROR) {
             endgrent();
