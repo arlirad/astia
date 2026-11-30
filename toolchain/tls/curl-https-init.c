@@ -7,12 +7,60 @@
  * verification.  Results go to the serial console for the host runner.
  */
 
+#include <arpa/inet.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+#define TEST_ADDRESS "10.0.2.15"
+#define TEST_NETMASK "255.255.255.0"
+#define TEST_INTERFACE "eth0"
+
+static int set_address(int fd, unsigned long request, const char* text) {
+    struct ifreq        request_value;
+    struct sockaddr_in* address = (struct sockaddr_in*) &request_value.ifr_addr;
+
+    memset(&request_value, 0, sizeof request_value);
+    strncpy(request_value.ifr_name, TEST_INTERFACE, IFNAMSIZ - 1);
+
+    address->sin_family = AF_INET;
+
+    if (inet_pton(AF_INET, text, &address->sin_addr) != 1)
+        return -1;
+
+    return ioctl(fd, request, &request_value);
+}
+
+static int configure_interface(void) {
+    const int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0)
+        return -1;
+
+    struct ifreq flags;
+
+    memset(&flags, 0, sizeof flags);
+    strncpy(flags.ifr_name, TEST_INTERFACE, IFNAMSIZ - 1);
+
+    int rc = set_address(fd, SIOCSIFADDR, TEST_ADDRESS);
+    if (rc == 0)
+        rc = set_address(fd, SIOCSIFNETMASK, TEST_NETMASK);
+
+    if (rc == 0 && ioctl(fd, SIOCGIFFLAGS, &flags) == 0) {
+        flags.ifr_flags = (short) (flags.ifr_flags | IFF_UP | IFF_RUNNING);
+        rc              = (int) ioctl(fd, SIOCSIFFLAGS, &flags);
+    }
+
+    close(fd);
+
+    return rc;
+}
 
 static int read_url(char* url, size_t size) {
     FILE* file = fopen("/etc/tls/url", "r");
@@ -68,6 +116,9 @@ static int body_matches(const char* path) {
 }
 
 int main(void) {
+    if (configure_interface() < 0)
+        puts("tls-curl-init: interface configuration failed");
+
     char url[256];
 
     if (read_url(url, sizeof url) < 0) {
