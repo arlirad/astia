@@ -17,7 +17,8 @@ int __astia_ifreq_supported(unsigned long request) {
     return 0;
 }
 
-long __astia_ifreq_ioctl(unsigned long request, void* argument) {
+long __astia_ifreq_ioctl(int fd, unsigned long request, void* argument) {
+    (void) fd;
     (void) request;
     (void) argument;
 

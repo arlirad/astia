@@ -13,6 +13,7 @@
 #include <net/if.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 
 #include <errno.h>
 #include <stdint.h>
@@ -415,7 +416,7 @@ int __astia_ifreq_supported(unsigned long request) {
     }
 }
 
-long __astia_ifreq_ioctl(unsigned long request, void* argument) {
+long __astia_ifreq_ioctl(int fd, unsigned long request, void* argument) {
     struct ifreq* value = argument;
     if (value == NULL)
         return -EFAULT;

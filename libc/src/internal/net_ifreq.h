@@ -11,4 +11,4 @@
 /// True for the legacy <net/if.h> requests libc handles itself.
 int __astia_ifreq_supported(unsigned long request);
 
-long __astia_ifreq_ioctl(unsigned long request, void* argument);
+long __astia_ifreq_ioctl(int fd, unsigned long request, void* argument);

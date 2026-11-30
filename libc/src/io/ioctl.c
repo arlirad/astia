@@ -1,7 +1,6 @@
 #include "internal/file_port.h"
 #include "internal/net_ifreq.h"
 #include <sys/ioctl.h>
-#include <sys/stat.h>
 
 #include <errno.h>
 #include <stdarg.h>
@@ -35,12 +34,7 @@ int ioctl(int fd, unsigned long request, ...) {
     /* Legacy <net/if.h> requests are a Linux ABI that libc emulates over the
      * netlink control socket; the kernel never sees them. */
     if (__astia_ifreq_supported(request)) {
-        struct stat status;
-
-        if (fstat(fd, &status) != 0)
-            return -1;
-
-        rc = __astia_ifreq_ioctl(request, arg);
+        rc = __astia_ifreq_ioctl(fd, request, arg);
         if (rc < 0) {
             errno = (int) -rc;
 
