@@ -32,6 +32,8 @@ namespace astia::ext4 {
         using visit_fn = bool (*)(void*, const quota_dquot&);
         bool scan(visit_fn visit, void* context);
         bool rebuild(const quota_dquot* entries, u32 count);
+        u32  required_blocks(const quota_dquot* entries, u32 count) const;
+        bool grow(u32 blocks);
 
         bool read_inode_bytes(u64 offset, void* buffer, u32 length);
         bool write_inode_bytes(u64 offset, const void* buffer, u32 length);
@@ -61,6 +63,7 @@ namespace astia::ext4 {
         bool scan_leaf(u32 block, visit_fn visit, void* context);
         bool mark_visited(u32 block);
 
+        u32  tree_blocks(const quota_dquot* entries, u32 count, u32 depth) const;
         bool build_node(const quota_dquot* entries, u32 count, u32 depth, u32 block);
         bool build_leaf(const quota_dquot* entries, u32 count, u8* references);
         bool emit_leaf(const quota_dquot* entries, const u32* low_bytes, u32 count,

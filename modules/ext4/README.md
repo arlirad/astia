@@ -227,10 +227,14 @@ table of 64 open inodes; opening another inode when it is full fails.
   descriptors with the `64bit` feature, and `metadata_csum_seed` are supported.
   `RO_COMPAT_ORPHAN_PRESENT` is accepted and its pending orphans are cleaned up
   before the mount is usable. `RO_COMPAT_QUOTA`, `RO_COMPAT_PROJECT` and
-  `RO_COMPAT_VERITY` are accepted too and never force a read-only mount: quota
-  accounting and verity verification are not performed (the mount logs once
-  when either feature is present on a read-write mount), while `i_projid` is
-  read and written back as part of the raw inode record.
+  `RO_COMPAT_VERITY` are accepted too and never force a read-only mount. Quota
+  usage is reconciled from the inode table when a writable mount is destroyed
+  and after journal replay on a recovered mount, so an accepted quota image
+  stays fsck-clean; while mounted the quota files are not updated, and an
+  unclean shutdown is reconciled at the next mount or by `e2fsck`. Limits and
+  grace times are preserved, but quota enforcement is not implemented. Verity
+  verification is not performed, while `i_projid` is read and written back as
+  part of the raw inode record.
 - `INCOMPAT_META_BG` images mount read-write. For descriptor block index
   `i = group / (block_size / desc_size)`, the meta layout stores the block at
   the first block of group `i * desc_per_block` when `i >= s_first_meta_bg`,
@@ -287,9 +291,16 @@ table of 64 open inodes; opening another inode when it is full fails.
   default features) through the same tool in `normal` mode and checks the
   output with `e2fsck -fn`, `dumpe2fs` and `debugfs`. It also runs 16 MiB
   fixtures made with `-O quota`, `-O project` and `-O verity`, verifies the
-  feature survives on the output, and checks mounted writes, `i_projid`
-  preservation and, for quota, that the only pre-reconcile fsck finding is the
-  expected quota-usage drift.
+  feature survives on the output, and checks mounted writes and `i_projid`
+  preservation. Quota usage is reconciled at unmount, so the quota images are
+  fsck-clean without a pre-reconcile drift warning.
+- `ext4_quota_test` reads and rebuilds v2 user, group and project quota files
+  directly, then mounts a `-O quota,project` image through the VFS, writes,
+  chowns, truncates and unlinks files, and requires an fsck-clean output with
+  no quota warnings plus an unchanged dump after `e2fsck -fy`. A
+  crash/recover phase drops a mount without reconciliation, replays the
+  journal on the next mount, and checks that recovery reconciliation leaves
+  the image clean.
 - `ext4_meta_bg_test` mounts 16 MiB (1 KiB blocks) and 64 MiB (4 KiB blocks)
   `mke2fs -O meta_bg,^resize_inode` images through the RW tool in `normal`
   mode. It asserts `dumpe2fs -h` reports `meta_bg` and a clean state, checks

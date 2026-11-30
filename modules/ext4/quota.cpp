@@ -271,6 +271,54 @@ namespace astia::ext4 {
         return true;
     }
 
+    u32 quota_file::tree_blocks(const quota_dquot* entries, u32 count, u32 depth) const {
+        if (depth + 1 == tree_depth)
+            return 1 + (count + _capacity - 1) / _capacity;
+
+        u32 blocks   = 1;
+        u32 position = 0;
+
+        while (position < count) {
+            const u32 index = id_byte(entries[position].id, depth);
+            u32       end   = position + 1;
+
+            while (end < count && id_byte(entries[end].id, depth) == index) {
+                ++end;
+            }
+
+            blocks += tree_blocks(entries + position, end - position, depth + 1);
+            position = end;
+        }
+
+        return blocks;
+    }
+
+    u32 quota_file::required_blocks(const quota_dquot* entries, u32 count) const {
+        if (count != 0 && entries == nullptr)
+            return 0;
+
+        return 1 + tree_blocks(entries, count, 0);
+    }
+
+    bool quota_file::grow(u32 blocks) {
+        if (!_volume.writable() || blocks == 0 || blocks > max_quota_blocks)
+            return false;
+
+        for (u32 logical = 0; logical < blocks; ++logical) {
+            u64 physical = 0;
+
+            if (!map_block(logical, true, physical) || physical == 0)
+                return false;
+        }
+
+        const u64 needed = static_cast<u64>(blocks) * quota_block_size;
+
+        if (_inode.size() < needed)
+            _inode.set_size(needed);
+
+        return _volume.write_inode(_inode);
+    }
+
     bool quota_file::rebuild(const quota_dquot* entries, u32 count) {
         if (!_opened) {
             logs::error("quota rebuild before open");

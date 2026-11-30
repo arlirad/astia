@@ -1594,6 +1594,7 @@ astia_add_arena_test(astia_tls_arena_test
 astia_add_arena_test(astia_ext4_vfs_test
         ${CMAKE_SOURCE_DIR}/modules/ext4/tests/vfs_test.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/mount.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/quota.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/file.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/reader.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/disk.cpp
@@ -1629,6 +1630,7 @@ astia_add_test_label(astia_ext4_vfs_test "sanitizer-host-partial")
 add_executable(astia_ext4_rw_vfs_test
         ${CMAKE_SOURCE_DIR}/modules/ext4/tests/rw_vfs_test.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/mount.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/quota.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/file.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/module_main.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/disk.cpp
@@ -1678,6 +1680,7 @@ astia_add_test_label(astia_ext4_rw_vfs_test "ext4;filesystem;sanitizer-host-part
 add_executable(astia_ext4_sparse_test
         ${CMAKE_SOURCE_DIR}/modules/ext4/tests/sparse_test.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/mount.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/quota.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/file.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/module_main.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/disk.cpp

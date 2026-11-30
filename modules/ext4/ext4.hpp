@@ -146,6 +146,7 @@ namespace astia::ext4 {
         friend class file;
 
         long finish(long result);
+        long reconcile_quota();
 
         static core::task<i64> source_read(void* context, void* buffer, u32 length,
                                            u64 offset, core::cltoken token);

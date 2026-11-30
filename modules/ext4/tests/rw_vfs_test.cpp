@@ -1311,6 +1311,48 @@ int main(int argc, char** argv) {
         payload[i] = pattern_byte(i);
     }
 
+    if (std::strcmp(mode, "quota-write") == 0) {
+        auto large = astia::fs::open("/tmp/ext4/quota-large.bin",
+                                     ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+
+        if (!check_handle(large, "create quota-large.bin") ||
+            !check(large.get() != nullptr && large->write(payload, payload_size) ==
+                                                 static_cast<long>(payload_size),
+                   "write quota-large.bin"))
+            return 1;
+
+        large = {};
+
+        if (!check(astia::fs::chown_path("/tmp/ext4/quota-large.bin", astia::uid_t(1001),
+                                         astia::gid_t(1001)) == 0,
+                   "chown quota-large.bin"))
+            return 1;
+
+        auto truncated = astia::fs::open("/tmp/ext4/quota-truncated.bin",
+                                         ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+
+        if (!check_handle(truncated, "create quota-truncated.bin") ||
+            !check(truncated.get() != nullptr &&
+                       truncated->write(payload, 65536) == 65536,
+                   "write quota-truncated.bin") ||
+            !check(truncated.get() != nullptr && truncated->truncate(1024) == 0,
+                   "truncate quota-truncated.bin"))
+            return 1;
+
+        truncated = {};
+
+        if (!check(astia::fs::remove_path("/tmp/ext4/etc/root-b.txt", false) == 0,
+                   "unlink fixture file for quota") ||
+            !check(astia::fs::unmount_type("/tmp/ext4") == 0,
+                   "unmount quota-write image") ||
+            !check(fake_device.store(output), "store quota-write image"))
+            return 1;
+
+        std::printf("OK\n");
+
+        return 0;
+    }
+
     if (std::strcmp(mode, "crash") == 0 || std::strcmp(mode, "crash-checkpoint") == 0) {
         if (!check(astia::fs::make_directory(
                        "/tmp/ext4/crash",

@@ -261,13 +261,17 @@ is registered in the orphan file (or legacy list) before `links_count` reaches
 zero, so a crash before the final close is reclaimed at the next mount instead
 of leaking until fsck.
 
-`quota`, `project` and `verity` are accepted without changing mount behaviour:
-they do not force a read-only mount. Quota accounting and verity verification
-are not performed, and a read-write mount logs once when either feature is
-present; quota files are ordinary inodes that the allocator never touches, and
-`i_projid` is preserved because inode writes store the whole raw inode record.
-Project ids are therefore carried through create, chmod/chown, rename and
-truncate unchanged; new inodes start with project id 0.
+`quota`, `project` and `verity` are accepted without forcing a read-only
+mount. Quota usage is reconciled from the inode table when a writable mount is
+destroyed and after journal replay on a recovered mount; the quota files are
+not updated while mounted, so an unclean shutdown is reconciled on the next
+mount or by `e2fsck`. Reconciliation preserves user/group/project limits and
+grace times, includes the quota files' own `i_blocks`, and leaves the quota
+inodes fsck-clean. Quota enforcement and limit changes are not implemented.
+Verity verification is not performed. `i_projid` is preserved because inode
+writes store the whole raw inode record, so project ids are carried through
+create, chmod/chown, rename and truncate unchanged; new inodes start with
+project id 0.
 
 Everything else is refused at open: encryption, external journal devices,
 unknown feature bits, and the read-only flag. Bigalloc is accepted but mounts
@@ -361,8 +365,15 @@ is full fails.
   and default features through the RW tool, then checks the outputs with
   `e2fsck -fn`, `dumpe2fs` and `debugfs`. It also mounts 16 MiB fixtures made
   with `-O quota`, `-O project` and `-O verity`, verifies the feature bits and
-  mounted writes, checks that `i_projid` survives, and accepts the quota-usage
-  drift that fsck reports until the quota files are reconciled.
+  mounted writes, checks that `i_projid` survives, and verifies that quota
+  usage is reconciled at unmount so the outputs stay fsck-clean.
+- `ext4_quota_test` reads and rebuilds v2 user, group and project quota files
+  directly, then mounts a `-O quota,project` image through the VFS in
+  `quota-write` mode, writes/chowns/truncates/unlinks, and requires an
+  fsck-clean output with no quota warnings and an unchanged dump after
+  `e2fsck -fy`. A crash/recover phase drops a mount without reconciliation,
+  replays the journal on the next mount, and checks that reconciliation during
+  recovery leaves the image clean.
 - `ext4_meta_bg_test` mounts 16 MiB (1 KiB blocks) and 64 MiB (4 KiB blocks)
   `mke2fs -O meta_bg,^resize_inode` fixtures through the RW tool, asserts the
   `meta_bg` feature survives, and checks `e2fsck -fn` and `debugfs`
@@ -431,5 +442,6 @@ that a real VFS replay recovers the committed file contents.
   replay, while an ext2 filesystem writes metadata directly and relies on
   `e2fsck` after an interrupted update.
 - External journal devices.
-- Quota.
+- Quota enforcement and limit changes; accounting is reconciled at unmount and
+  after recovery replay.
 - Parallel journal transactions; the journal commits one transaction at a time.
