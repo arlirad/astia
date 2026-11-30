@@ -436,7 +436,7 @@ fi
 echo "Starting Astia zsh interactive session; type exit to stop QEMU." >&2
 if [ ! -t 0 ]; then
     echo "run-zsh-qemu.sh: stdin is not a terminal; zsh will see a console hangup." >&2
-    echo "Use a real terminal, -serial pty, or toolchain/zsh-pty-harness.py." >&2
+    echo "Use a real terminal (ssh -t), -serial pty, or toolchain/zsh-pty-harness.py." >&2
 fi
 exec "$qemu" -m 128M -kernel "$kernel" -initrd "$work/initrd.cpio" \
     -device rtl8139,netdev=net0 -netdev user,id=net0 \
