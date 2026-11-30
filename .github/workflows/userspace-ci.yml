@@ -20,9 +20,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  userspace:
+  userspace-shard:
+    name: Userspace shard ${{ matrix.shard }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     permissions:
       contents: read
     env:
@@ -68,9 +73,18 @@ jobs:
         uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb
         with:
           path: ${{ github.workspace }}/.ccache
-          key: ${{ runner.os }}-ccache-clang-${{ env.LLVM_VERSION }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ runner.os }}-ccache-clang-${{ env.LLVM_VERSION }}-userspace-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
+            ${{ runner.os }}-ccache-clang-${{ env.LLVM_VERSION }}-userspace-${{ matrix.shard }}-
             ${{ runner.os }}-ccache-clang-${{ env.LLVM_VERSION }}-
+
+      - name: Restore CTest timing data
+        uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb
+        with:
+          path: ${{ github.workspace }}/.ctest-cost-data/userspace-${{ matrix.shard }}
+          key: ${{ runner.os }}-ctest-cost-userspace-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-ctest-cost-userspace-${{ matrix.shard }}-
 
       - name: Configure userspace test build
         run: |
@@ -99,7 +113,17 @@ jobs:
           cmake --build build-userspace --parallel 4 \
             2>&1 | tee build-userspace/build.log
 
+      - name: Select CTest shard
+        run: |
+          python3 .github/scripts/ctest_shard.py \
+            --test-dir build-userspace \
+            --shard "${{ matrix.shard }}" \
+            --shards 3 \
+            --output "$GITHUB_WORKSPACE/build-userspace/tests-shard-${{ matrix.shard }}.txt" \
+            --cost-data "$GITHUB_WORKSPACE/.ctest-cost-data/userspace-${{ matrix.shard }}/CTestCostData.txt"
+
       - name: Build nano smoke input
+        if: matrix.shard == 0
         run: |
           set -o pipefail
           ASTIA_CROSS_BUILD="$PWD/build-userspace/cross-libc" \
@@ -109,21 +133,28 @@ jobs:
           echo "NANO_BINARY=$PWD/build-userspace/external/nano/output/nano" \
             >> "$GITHUB_ENV"
 
-      - name: Run userspace and boot tests
+      - name: Run userspace and boot test shard
         run: |
           set -o pipefail
-          # These harnesses require a separate clean-tree/path-safety job or
-          # interactive display setup and are covered outside this fast lane.
           ctest --test-dir build-userspace \
-            --label-regex 'userspace|external|qemu|boot|libc|cross|zsh|openssh|nano|ncurses|coreutils|sysutils' \
-            --exclude-regex '^(astia_dev_initrd_clean_build|astia_posix_batch|astia_zsh_pty_regression|astia_zsh_signal_regression|astia_vga_pvh_fallback)$' \
+            --tests-from-file "$GITHUB_WORKSPACE/build-userspace/tests-shard-${{ matrix.shard }}.txt" \
             --output-on-failure \
-            --output-log build-userspace/ctest.log \
+            --output-log "build-userspace/ctest-shard-${{ matrix.shard }}.log" \
             --test-timeout 900 \
             --parallel 2 \
-            2>&1 | tee build-userspace/ctest-run.log
+            2>&1 | tee "build-userspace/ctest-run-shard-${{ matrix.shard }}.log"
+
+      - name: Save CTest timing data
+        if: always()
+        run: |
+          source=build-userspace/Testing/Temporary/CTestCostData.txt
+          if [[ -s "$source" ]]; then
+            mkdir -p ".ctest-cost-data/userspace-${{ matrix.shard }}"
+            cp "$source" ".ctest-cost-data/userspace-${{ matrix.shard }}/CTestCostData.txt"
+          fi
 
       - name: Run production AArch64 virt early boot smoke
+        if: matrix.shard == 0
         run: |
           set -o pipefail
           kernel/scripts/run-aarch64-virt-smoke.sh \
@@ -133,14 +164,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: userspace-ci-logs
+          name: userspace-ci-logs-${{ matrix.shard }}
           if-no-files-found: warn
           path: |
             build-userspace/configure.log
             build-userspace/build.log
             build-userspace/nano-build.log
-            build-userspace/ctest.log
-            build-userspace/ctest-run.log
+            build-userspace/ctest-shard-${{ matrix.shard }}.log
+            build-userspace/ctest-run-shard-${{ matrix.shard }}.log
             build-userspace/aarch64-virt-smoke.log
             build-userspace/Testing/
             build-userspace/**/CMakeError.log
@@ -151,3 +182,16 @@ jobs:
       - name: Report compiler cache statistics
         if: always()
         run: ccache --show-stats
+
+  userspace:
+    if: always()
+    needs: userspace-shard
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Require all userspace shards to pass
+        if: needs.userspace-shard.result != 'success'
+        run: exit 1
+      - name: Confirm userspace shards passed
+        run: echo "All userspace test shards passed."
