@@ -17,7 +17,7 @@ namespace astia::fs::filesystems {
     /// ceiling is also the eager per-file frame cost.  256 KiB is large
     /// enough for the development initrd's writable overlay to copy up
     /// scripts and small sources while keeping that eager cost modest.
-    inline constexpr usz tmpfs_max_pages = 128;
+    inline constexpr usz tmpfs_max_pages = 256;
 
     class tmpfs_fifo;
 
