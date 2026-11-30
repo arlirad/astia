@@ -157,6 +157,12 @@ target_link_libraries(libc_aio_batch_test PRIVATE astia_libc)
 add_test(NAME libc_aio_batch_test COMMAND libc_aio_batch_test)
 set_tests_properties(libc_aio_batch_test PROPERTIES TIMEOUT 30)
 
+add_executable(libc_aio_poll_test aio/aio_poll_test.c ../src/aio/backend_aio.c)
+target_compile_definitions(libc_aio_poll_test PRIVATE ASTIA_FIO_RING_TEST)
+target_link_libraries(libc_aio_poll_test PRIVATE astia_libc)
+add_test(NAME libc_aio_poll_test COMMAND libc_aio_poll_test)
+set_tests_properties(libc_aio_poll_test PROPERTIES TIMEOUT 30)
+
 add_executable(libc_aio_ring_lifecycle_test aio/aio_ring_lifecycle_test.c
   ../src/aio/backend_aio.c)
 target_compile_definitions(libc_aio_ring_lifecycle_test PRIVATE ASTIA_FIO_RING_TEST)

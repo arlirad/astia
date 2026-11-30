@@ -12,10 +12,12 @@
 #include <unistd.h>
 
 enum {
-    probe_repetitions        = 1000,
-    probe_wall_budget_ms     = 2000,
-    blocking_writer_delay_ms = 20,
-    blocking_wait_floor_ms   = 10,
+    probe_repetitions         = 1000,
+    probe_wall_budget_ms      = 2000,
+    blocking_writer_delay_ms  = 20,
+    blocking_wait_floor_ms    = 10,
+    negative_timeout_ms       = 30,
+    negative_timeout_floor_ms = 15,
 };
 
 static int closed_descriptor_fails(int set_index) {
@@ -483,6 +485,162 @@ static int writable_socket_probe_reports_out(void) {
     return result;
 }
 
+static int negative_descriptor_is_ignored(void) {
+    struct pollfd fd = {.fd = -1, .events = POLLIN};
+
+    if (poll(&fd, 1, 0) != 0 || fd.revents != 0)
+        return -1;
+
+    fd.fd      = -7;
+    fd.revents = 1;
+
+    if (poll(&fd, 1, 0) != 0 || fd.revents != 0)
+        return -1;
+
+    return 0;
+}
+
+static int negative_descriptor_beside_ready(void) {
+    struct pollfd fds[2] = {{0}};
+
+    int pipe_fds[2];
+    int result = -1;
+
+    if (pipe(pipe_fds) != 0)
+        return -1;
+
+    if (write(pipe_fds[1], "x", 1) != 1)
+        goto out;
+
+    fds[0].fd     = -1;
+    fds[0].events = POLLIN;
+
+    fds[1].fd     = pipe_fds[0];
+    fds[1].events = POLLIN;
+
+    if (poll(fds, 2, 0) == 1 && fds[0].revents == 0 && fds[1].revents == POLLIN)
+        result = 0;
+
+out:
+    close(pipe_fds[0]);
+    close(pipe_fds[1]);
+
+    return result;
+}
+
+static int negative_descriptor_in_middle(void) {
+    struct pollfd fds[3] = {{0}};
+
+    int ready_pipe[2], idle_pipe[2];
+    int result = -1;
+
+    if (pipe(ready_pipe) != 0)
+        return -1;
+
+    if (pipe(idle_pipe) != 0) {
+        close(ready_pipe[0]);
+        close(ready_pipe[1]);
+
+        return -1;
+    }
+
+    if (write(ready_pipe[1], "x", 1) != 1)
+        goto out;
+
+    fds[0].fd     = ready_pipe[0];
+    fds[0].events = POLLIN;
+
+    fds[1].fd     = -1;
+    fds[1].events = POLLIN;
+
+    fds[2].fd     = idle_pipe[0];
+    fds[2].events = POLLIN;
+
+    if (poll(fds, 3, 0) == 1 && fds[0].revents == POLLIN && fds[1].revents == 0 &&
+        fds[2].revents == 0)
+        result = 0;
+
+out:
+    close(ready_pipe[0]);
+    close(ready_pipe[1]);
+    close(idle_pipe[0]);
+    close(idle_pipe[1]);
+
+    return result;
+}
+
+static int all_negative_descriptors_sleep(void) {
+    struct pollfd   fds[2] = {{0}};
+    struct timespec start, end;
+
+    int ready;
+
+    fds[0].fd     = -1;
+    fds[0].events = POLLIN;
+
+    fds[1].fd     = -1;
+    fds[1].events = POLLOUT;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &start) != 0)
+        return -1;
+
+    ready = poll(fds, 2, negative_timeout_ms);
+
+    if (clock_gettime(CLOCK_MONOTONIC, &end) != 0)
+        return -1;
+
+    if (ready != 0 || fds[0].revents != 0 || fds[1].revents != 0)
+        return -1;
+
+    return elapsed_ms(&start, &end) >= negative_timeout_floor_ms &&
+                   elapsed_ms(&start, &end) <= probe_wall_budget_ms
+               ? 0
+               : -1;
+}
+
+static int zero_count_sleeps(void) {
+    struct timespec start, end;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &start) != 0)
+        return -1;
+
+    if (poll(NULL, 0, negative_timeout_ms) != 0)
+        return -1;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &end) != 0)
+        return -1;
+
+    return elapsed_ms(&start, &end) >= negative_timeout_floor_ms &&
+                   elapsed_ms(&start, &end) <= probe_wall_budget_ms
+               ? 0
+               : -1;
+}
+
+static int closed_descriptor_reports_nval(void) {
+    struct pollfd fd = {0};
+
+    int pipe_fds[2];
+
+    if (pipe(pipe_fds) != 0)
+        return -1;
+
+    fd.fd = pipe_fds[0];
+
+    if (close(pipe_fds[0]) != 0)
+        return -1;
+
+    fd.events  = POLLIN;
+    fd.revents = 0;
+
+    if (poll(&fd, 1, 0) != 1 || fd.revents != POLLNVAL) {
+        close(pipe_fds[1]);
+
+        return -1;
+    }
+
+    return close(pipe_fds[1]) == 0 ? 0 : -1;
+}
+
 static void delay_milliseconds(int milliseconds) {
     (void) poll(NULL, 0, milliseconds);
 }
@@ -630,6 +788,24 @@ int main(void) {
 
     if (select(0, NULL, NULL, NULL, &zero) != 0)
         return 5;
+
+    if (negative_descriptor_is_ignored() != 0)
+        return 21;
+
+    if (negative_descriptor_beside_ready() != 0)
+        return 22;
+
+    if (negative_descriptor_in_middle() != 0)
+        return 23;
+
+    if (all_negative_descriptors_sleep() != 0)
+        return 24;
+
+    if (zero_count_sleeps() != 0)
+        return 25;
+
+    if (closed_descriptor_reports_nval() != 0)
+        return 26;
 
     puts("poll/select zero-fd tests ok");
 

@@ -1107,21 +1107,27 @@ long __astia_fio_poll(struct pollfd* fds, size_t count, int timeout_ms) {
 
     size_t submitted = 0, pending_count = 0, ready_count = 0;
     size_t cancel_count = 0, cancel_submitted = 0, cancel_acks = 0;
+    size_t active        = 0;
     long   rc            = 0;
     long   wait_error    = 0;
     int    sleep_pending = 0;
     int    stop          = 0;
     int    probe         = timeout_ms == 0;
 
-    if (count > RING_ENTRIES - (timeout_ms > 0 ? 1u : 0u) ||
-        (count != 0 && fds == NULL) || timeout_ms < -1)
+    if ((count != 0 && fds == NULL) || count > IO_MAX_ENTRIES || timeout_ms < -1)
         return -EINVAL;
 
     for (size_t i = 0; i < count; ++i) {
         fds[i].revents = 0;
+
+        if (fds[i].fd >= 0)
+            ++active;
     }
 
-    if (count == 0) {
+    if (active > RING_ENTRIES - (timeout_ms > 0 ? 1u : 0u))
+        return -EINVAL;
+
+    if (active == 0) {
         if (timeout_ms == 0)
             return 0;
 
@@ -1143,7 +1149,12 @@ long __astia_fio_poll(struct pollfd* fds, size_t count, int timeout_ms) {
     r = g_ring;
 
     for (size_t i = 0; i < count; ++i) {
-        astia_sqe* s = astia_sqe_slot(r);
+        astia_sqe* s;
+
+        if (fds[i].fd < 0)
+            continue;
+
+        s = astia_sqe_slot(r);
         if (s == NULL) {
             rc = -EBUSY;
 
