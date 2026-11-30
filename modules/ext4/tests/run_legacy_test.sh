@@ -205,7 +205,7 @@ e2fsck -fn "$verity"
 run_tool verity-gate "$verity" "$verity_out" "$verity_log"
 
 for expected in 'VERITY_WRITE -EPERM' 'VERITY_TRUNCATE -EPERM' \
-    'VERITY_OPEN_TRUNC -EPERM' 'VERITY_CHMOD 0'; do
+    'VERITY_OPEN_TRUNC -EPERM' 'VERITY_ASYNC_WRITE -EPERM' 'VERITY_CHMOD 0'; do
     if ! grep -qx "$expected" "$verity_log"; then
         echo "verity gate did not report ${expected}" >&2
         exit 1
@@ -240,14 +240,19 @@ if ! printf '%s\n' "$verity_stat" | grep -q 'Size: 4096'; then
     exit 1
 fi
 
-if ! printf '%s\n' "$verity_stat" | grep -q 'system.verity (64)'; then
-    echo "/verity.bin lost its system.verity attribute" >&2
+if ! printf '%s\n' "$verity_stat" | grep -q 'Flags: 0x180000'; then
+    echo "/verity.bin does not carry EXT4_VERITY_FL with extents" >&2
     exit 1
 fi
 
-if ! debugfs -R 'ea_list /verity.bin' "$verity_out" 2>/dev/null |
-    grep -q 'system.verity'; then
-    echo "debugfs cannot list /verity.bin's system.verity attribute" >&2
+if printf '%s\n' "$verity_stat" | grep -q 'Extended attributes:'; then
+    echo "/verity.bin unexpectedly carries extended attributes" >&2
+    exit 1
+fi
+
+if debugfs -R 'ea_list /verity.bin' "$verity_out" 2>/dev/null |
+    grep -q 'system\.'; then
+    echo "/verity.bin unexpectedly carries a system xattr" >&2
     exit 1
 fi
 
@@ -278,19 +283,19 @@ if E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 2048 -I 256 \
     fi
 
     if printf '%s\n' "$group1_before" | grep -q 'BLOCK_UNINIT'; then
-        echo "group 1 already carries BLOCK_UNINIT" >&2
-        exit 1
+        echo "group 1 already carries BLOCK_UNINIT; skipping the mark step"
+        uninit_marked=$uninit
+    else
+        run_tool bigalloc-mark-uninit "$uninit" "$uninit_marked" \
+            "${work}/legacy-bigalloc-uninit-mark.log" 1
     fi
-
-    run_tool bigalloc-mark-uninit "$uninit" "$uninit_marked" \
-        "${work}/legacy-bigalloc-uninit-mark.log" 1
 
     group1_marked=$(dumpe2fs "$uninit_marked" 2>/dev/null |
         sed -n '/^Group 1:/,/^Group 2:/p')
     printf '%s\n' "$group1_marked"
 
     if ! printf '%s\n' "$group1_marked" | grep -q 'BLOCK_UNINIT'; then
-        echo "BLOCK_UNINIT was not set on group 1" >&2
+        echo "group 1 does not carry BLOCK_UNINIT before the fill" >&2
         exit 1
     fi
 

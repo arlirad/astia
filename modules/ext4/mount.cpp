@@ -1229,8 +1229,7 @@ namespace astia::ext4 {
     }
 
     bool mount::refuses_verity_write(const inode_record& node) const {
-        return (_volume.feature_ro_compat() & ro_verity) != 0 &&
-               node.has_verity_attribute();
+        return (node.flags() & inode_verity) != 0;
     }
 
     long mount::do_write_file(inode_record& node, const void* buffer, u32 length,

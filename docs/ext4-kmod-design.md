@@ -267,11 +267,13 @@ are not performed, and a read-write mount logs once when either feature is
 present; quota files are ordinary inodes that the allocator never touches, and
 `i_projid` is preserved because inode writes store the whole raw inode record.
 Project ids are therefore carried through create, chmod/chown, rename and
-truncate unchanged; new inodes start with project id 0. Reads of a verity
-inode are unverified; content changes (`write`, `truncate`, an `O_TRUNC` open)
-are refused with `-EPERM` when the inode carries `system.verity`, because the
-module cannot maintain the Merkle tree. Metadata operations (`unlink`,
-`rename`, `link`, `chmod`, `chown`) remain allowed.
+truncate unchanged; new inodes start with project id 0. Verity metadata and
+its Merkle tree live in data blocks past EOF and are neither maintained nor
+verified, so reads of a verity inode are unverified. Content changes (`write`,
+`truncate`, an `O_TRUNC` open) are refused with `-EPERM` when the inode carries
+`EXT4_VERITY_FL` (`0x00100000` in `i_flags`), because the module cannot
+maintain the tree. Metadata operations (`unlink`, `rename`, `link`, `chmod`,
+`chown`) remain allowed.
 
 Everything else is refused at open: encryption, external journal devices,
 unknown feature bits, and the read-only flag. Bigalloc mounts read-write when
@@ -402,7 +404,7 @@ is full fails.
   must leave an fsck-clean image with no inline flag; a third phase
   crafts an indirect ext4 inode with `debugfs` and
   verifies that `legacy-unlink` frees it and leaves a clean image. A verity
-  phase injects `system.verity` into an inode and asserts that content changes
+  phase sets `EXT4_VERITY_FL` on an inode and asserts that content changes
   return `-EPERM` while reads and metadata operations still work; a lazy
   `BLOCK_UNINIT` phase marks a bigalloc group uninitialised, allocates across
   into it, and checks the rebuilt bitmap, free counters and cleared flag with

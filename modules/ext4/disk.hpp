@@ -68,6 +68,7 @@ namespace astia::ext4 {
     inline constexpr u16 mmp_default_interval = 5;
 
     inline constexpr u32 inode_extents      = 0x00080000;
+    inline constexpr u32 inode_verity       = 0x00100000;
     inline constexpr u32 inode_index        = 0x00001000;
     inline constexpr u32 inode_inline_data  = 0x10000000;
     inline constexpr u32 inode_immutable    = 0x00000010;
@@ -337,11 +338,8 @@ namespace astia::ext4 {
         bool      is_directory() const;
         bool      is_regular() const;
         bool      is_inline() const;
-        bool inode_body_xattr(u8 name_index, const char* name, u8 name_len, u32& offset,
-                              u32& size) const;
-        bool inline_system_data(u32& offset, u32& size) const;
-        bool has_verity_attribute() const;
-        u32  inline_parent() const;
+        bool      inline_system_data(u32& offset, u32& size) const;
+        u32       inline_parent() const;
 
         u64       logical_block_at(u32 index) const;
         bool      set_block_pointer(u32 index, u64 block);

@@ -51,8 +51,6 @@ namespace {
     constexpr u32 bigalloc_uninit_file_size  = 64 * 1024 * 1024;
     constexpr u32 bigalloc_uninit_chunk_size = 256 * 1024;
     constexpr u32 verity_inode_flag          = 0x00100000;
-    constexpr u32 inode_xattr_magic_value    = 0xEA020000;
-    constexpr u8  inode_xattr_system_index   = 7;
 
     u8 payload[payload_size];
     u8 readback[payload_size];
@@ -242,53 +240,11 @@ namespace {
         return v.open(io, writable);
     }
 
-    bool inject_verity_attribute(astia::ext4::volume& v, u32 inode_number) {
+    bool set_verity_flag(astia::ext4::volume& v, u32 inode_number) {
         astia::ext4::inode_record node;
 
         if (!v.read_inode(inode_number, node))
             return false;
-
-        constexpr u32 header_base   = 128;
-        constexpr u32 entry_size    = 24;
-        constexpr u32 value_offset  = entry_size + 4;
-        constexpr u32 value_size    = 64;
-        constexpr u8  name_length   = 6;
-        const u32     header_offset = header_base + node.extra_isize();
-        const u32     needed        = header_offset + 4 + value_offset + value_size;
-
-        if (node.inode_size < needed)
-            return false;
-
-        astia::ext4::store32(node.raw + header_offset, inode_xattr_magic_value);
-
-        u8* entry = node.raw + header_offset + 4;
-
-        entry[0] = name_length;
-        entry[1] = inode_xattr_system_index;
-
-        astia::ext4::store16(entry + 2, value_offset);
-        astia::ext4::store32(entry + 4, 0);
-        astia::ext4::store32(entry + 8, value_size);
-
-        const char name[] = "verity";
-
-        for (u32 i = 0; i < name_length; ++i) {
-            entry[16 + i] = static_cast<u8>(name[i]);
-        }
-
-        for (u32 i = name_length; i < 8; ++i) {
-            entry[16 + i] = 0;
-        }
-
-        for (u32 i = 0; i < 4; ++i) {
-            entry[entry_size + i] = 0;
-        }
-
-        u8* value = entry + value_offset;
-
-        for (u32 i = 0; i < value_size; ++i) {
-            value[i] = static_cast<u8>(i);
-        }
 
         node.set_flags(node.flags() | verity_inode_flag);
 
@@ -1367,8 +1323,7 @@ int main(int argc, char** argv) {
         astia::ext4::volume volume;
 
         if (!check(open_volume(volume, true), "open verity fixture volume") ||
-            !check(inject_verity_attribute(volume, inode_number),
-                   "inject system.verity attribute"))
+            !check(set_verity_flag(volume, inode_number), "set verity inode flag"))
             return 1;
 
         if (!check(astia::fs::mount_type("ext4", "/tmp/ext4", "/dev/fake-ext4") == 0,
@@ -1407,6 +1362,31 @@ int main(int argc, char** argv) {
         if (!check_handle(writer, "open verity.bin for write") ||
             !check(write_result == -EPERM, "write on verity inode returns EPERM") ||
             !check(truncate_result == -EPERM, "truncate on verity inode returns EPERM"))
+            return 1;
+
+        auto* owner = static_cast<astia::ext4::mount*>(writer->mount_owner());
+
+        astia::ext4::volume       view;
+        astia::ext4::inode_record record;
+
+        if (!check(owner != nullptr, "verity mount owner") ||
+            !check(open_volume(view, false), "open verity volume for async check") ||
+            !check(view.read_inode(inode_number, record), "read verity inode record"))
+            return 1;
+
+        auto async = owner->write_file_async(record, &marker, 1, 0, {});
+
+        for (u32 i = 0; i < 64 && !async.done(); ++i) {
+            async.resume();
+        }
+
+        const long async_result =
+            async.done() && async.value() != nullptr ? *async.value() : 0;
+
+        std::printf("VERITY_ASYNC_WRITE %s\n",
+                    async_result == -EPERM ? "-EPERM" : "unexpected");
+
+        if (!check(async_result == -EPERM, "async write on verity inode returns EPERM"))
             return 1;
 
         writer = {};
