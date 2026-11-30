@@ -465,6 +465,7 @@ if(ASTIA_BUILD_TESTS)
             rtl8139_unit_target
             rtl8139_teardown_target
             rtl8139_start_target
+            pci_bar_ownership_conformance_target
             ps2_controller_unit_target
             ps2_scancode_unit_target
             ps2_keyboard_unit_target
@@ -502,6 +503,7 @@ if(ASTIA_BUILD_TESTS)
             rtl8139_unit_target
             rtl8139_teardown_target
             rtl8139_start_target
+            pci_bar_ownership_conformance_target
             ps2_controller_unit_target
             ps2_scancode_unit_target
             ps2_keyboard_unit_target
