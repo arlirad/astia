@@ -2964,6 +2964,11 @@ class LinkValidatorTest(unittest.TestCase):
         with self.assertRaises(docs_manifest.DocsValidationError):
             self._check(markdown)
 
+    def _assert_invalid_with_message(self, markdown, message):
+        with self.assertRaises(docs_manifest.DocsValidationError) as error:
+            self._check(markdown)
+        self.assertIn(message, str(error.exception))
+
     def test_reference_link_is_validated(self):
         self._target()
         self._check("# Page\n\n[API][api]\n\n[api]: target.md\n")
@@ -3147,6 +3152,85 @@ class LinkValidatorTest(unittest.TestCase):
         with self.assertRaises(docs_manifest.DocsValidationError) as missing:
             self._check("# Page\n\n[x](absent.md#details-here)\n")
         self.assertIn("link target does not exist", str(missing.exception))
+
+    def test_empty_inline_destination_is_rejected(self):
+        self._assert_invalid_with_message(
+            "# Page\n\n[broken]()\n",
+            "page.md:3: link destination is empty",
+        )
+
+    def test_whitespace_inline_destination_is_rejected(self):
+        self._assert_invalid_with_message(
+            "# Page\n\n[broken](   )\n",
+            "page.md:3: link destination is empty",
+        )
+
+    def test_empty_angle_destination_is_rejected(self):
+        self._assert_invalid_with_message(
+            "# Page\n\n[broken](<>)\n",
+            "page.md:3: link destination is empty",
+        )
+
+    def test_whitespace_angle_destination_is_rejected(self):
+        self._assert_invalid_with_message(
+            "# Page\n\n[broken](<  >)\n",
+            "page.md:3: link destination is empty",
+        )
+
+    def test_quoted_whitespace_destination_is_rejected(self):
+        self._assert_invalid_with_message(
+            "# Page\n\n[broken](\"  \")\n",
+            "page.md:3: link destination is empty",
+        )
+
+    def test_single_quoted_whitespace_destination_is_rejected(self):
+        self._assert_invalid_with_message(
+            "# Page\n\n[broken]('  ')\n",
+            "page.md:3: link destination is empty",
+        )
+
+    def test_title_only_link_is_rejected(self):
+        self._assert_invalid("# Page\n\n[broken]( \"Title\")\n")
+
+    def test_empty_image_destination_is_rejected(self):
+        self._assert_invalid_with_message(
+            "# Page\n\n![diagram]()\n",
+            "page.md:3: link destination is empty",
+        )
+
+    def test_empty_angle_image_destination_is_rejected(self):
+        self._assert_invalid_with_message(
+            "# Page\n\n![diagram](<>)\n",
+            "page.md:3: link destination is empty",
+        )
+
+    def test_empty_reference_definition_destination_is_rejected(self):
+        self._assert_invalid_with_message(
+            "# Page\n\n[broken][ref]\n\n[ref]: <>\n",
+            "page.md:5: link reference definition [ref] has an empty destination",
+        )
+
+    def test_bare_empty_reference_definition_destination_is_rejected(self):
+        self._assert_invalid_with_message(
+            "# Page\n\n[broken][ref]\n\n[ref]:\n",
+            "page.md:5: link reference definition [ref] has an empty destination",
+        )
+
+    def test_top_of_page_link_is_accepted(self):
+        self._check("# Page\n\n[top](#)\n")
+
+    def test_empty_text_top_of_page_link_is_accepted(self):
+        self._check("# Page\n\n[](#)\n")
+
+    def test_fragment_only_destination_is_accepted(self):
+        self._check("# Page\n\n## Local Section\n\n[jump](#local-section)\n")
+
+    def test_autolink_is_accepted(self):
+        self._check("# Page\n\n<https://example.test/guide>\n")
+
+    def test_destination_with_title_is_accepted(self):
+        self._target()
+        self._check('# Page\n\n[target](target.md "Target")\n')
 
 
 class DocsSynopsisFenceTest(unittest.TestCase):

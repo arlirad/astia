@@ -105,11 +105,14 @@ SECTION2_SUBSYSTEMS = ("abi", "dl", "fs", "mod", "proc")
 PROC_CATEGORIES = ("core", "ipc", "memory", "process", "signal", "thread")
 CATEGORY = re.compile(r"^[a-z0-9]+(?:[/-][a-z0-9]+)*$")
 LINK = re.compile(
-    r"!?\[[^\]]*\][ \t]*\([ \t]*(<[^<>\n]*>|[^)\s]+)"
+    r"!?\[[^\]]*\][ \t]*\([ \t]*(?P<destination><[^<>\n]*>|[^)\s]*)"
     r"(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)\n]*\)))?[ \t]*\)"
 )
+QUOTED_BLANK_LINK = re.compile(
+    r"!?\[[^\]]*\][ \t]*\([ \t]*(?P<quote>[\"'])[ \t]*(?P=quote)[ \t]*\)"
+)
 REFERENCE_DEFINITION = re.compile(
-    r"^ {0,3}\[([^\]\n]+)\]:[ \t]*(<[^<>\n]*>|[^ \t\n]+)"
+    r"^ {0,3}\[([^\]\n]+)\]:[ \t]*(<[^<>\n]*>|[^ \t\n]*)"
     r"(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)\n]*\)))?[ \t]*$",
     re.M,
 )
@@ -307,6 +310,10 @@ def _normalise_reference_label(label: str) -> str:
     return " ".join(label.split()).casefold()
 
 
+def _line_number(text: str, offset: int) -> int:
+    return text.count("\n", 0, offset) + 1
+
+
 def _definition_destination(destination: str) -> str:
     if destination.startswith("<") and destination.endswith(">"):
         return destination[1:-1]
@@ -321,7 +328,13 @@ def _reference_definitions(visible: str, source: Path) -> dict[str, str]:
             label not in definitions,
             f"{source}: duplicate link reference definition [{label}]",
         )
-        definitions[label] = _definition_destination(match.group(2))
+        destination = _definition_destination(match.group(2))
+        _require(
+            bool(destination.strip()),
+            f"{source}:{_line_number(visible, match.start())}: "
+            f"link reference definition [{label}] has an empty destination",
+        )
+        definitions[label] = destination
     return definitions
 
 
@@ -413,8 +426,13 @@ def _require_repository_file(
     return resolved
 
 
-def _check_link_target(target: str, source: Path, repo_root: Path) -> None:
+def _check_link_target(
+    target: str, source: Path, repo_root: Path, line: int | None = None
+) -> None:
     target = _definition_destination(target)
+    if not target.strip():
+        location = f"{source}:{line}" if line is not None else str(source)
+        raise DocsValidationError(f"{location}: link destination is empty")
     if target.startswith(("http://", "https://")):
         repository = GITHUB_REPOSITORY_LINK.fullmatch(target)
         if repository is not None:
@@ -471,8 +489,18 @@ def _check_reference_links(
 def _check_links(markdown: str, source: Path, repo_root: Path) -> None:
     source = source if source.is_absolute() else repo_root / source
     visible = _visible_markdown(markdown)
-    for target in LINK.findall(visible):
-        _check_link_target(target, source, repo_root)
+    for match in LINK.finditer(visible):
+        _check_link_target(
+            match.group("destination"),
+            source,
+            repo_root,
+            _line_number(visible, match.start()),
+        )
+    for match in QUOTED_BLANK_LINK.finditer(visible):
+        raise DocsValidationError(
+            f"{source}:{_line_number(visible, match.start())}: "
+            "link destination is empty"
+        )
     definitions = _reference_definitions(visible, source)
     used = _check_reference_links(visible, definitions, source, repo_root)
     unused = sorted(set(definitions) - used)
