@@ -28,9 +28,20 @@ add_compile_options(-Wall -Wextra -pedantic)
 include(${CMAKE_CURRENT_SOURCE_DIR}/sources.cmake)
 
 add_library(astia_libc_objects OBJECT ${ASTIA_LIBC_CORE_SOURCES})
+
+# Host test builds link their own file backend in front of the archive.  The
+# netlink ifreq emulation would pull the Astia AIO port and collide with it,
+# so those builds get the stub instead; the cross/freestanding archive keeps
+# the real translation unit.
+set(ASTIA_LIBC_ARCHIVE_SOURCES ${ASTIA_LIBC_ARCHIVE_EXTRA_SOURCES})
+if(ASTIA_BUILD_TESTS)
+  list(REMOVE_ITEM ASTIA_LIBC_ARCHIVE_SOURCES src/net/ifreq.c)
+  list(APPEND ASTIA_LIBC_ARCHIVE_SOURCES src/net/ifreq_host_stub.c)
+endif()
+
 add_library(astia_libc STATIC
   $<TARGET_OBJECTS:astia_libc_objects>
-  ${ASTIA_LIBC_ARCHIVE_EXTRA_SOURCES}
+  ${ASTIA_LIBC_ARCHIVE_SOURCES}
 )
 
 # libc.so for dynamically linked userspace images.  It is compiled separately
@@ -111,7 +122,11 @@ target_compile_options(astia_libc PRIVATE -fvisibility=hidden -fno-stack-protect
 target_compile_options(astia_libc_objects PRIVATE -fvisibility=hidden -fno-stack-protector)
 
 if(ASTIA_BUILD_TESTS)
-  add_library(astia_libc_host STATIC $<TARGET_OBJECTS:astia_libc_objects>)
+  # Host tests carry their own file backend and must not pull the Astia AIO
+  # port through the ifreq emulation; they get a stub instead.
+  add_library(astia_libc_host STATIC
+    $<TARGET_OBJECTS:astia_libc_objects>
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/net/ifreq_host_stub.c)
   target_include_directories(astia_libc_host PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/include
