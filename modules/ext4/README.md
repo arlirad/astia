@@ -232,7 +232,10 @@ table of 64 open inodes; opening another inode when it is full fails.
   and after journal replay on a recovered mount, so an accepted quota image
   stays fsck-clean; while mounted the quota files are not updated, and an
   unclean shutdown is reconciled at the next mount or by `e2fsck`. Limits and
-  grace times are preserved, but quota enforcement is not implemented. Verity
+  grace times are preserved, but quota enforcement is not implemented. At most
+  1024 distinct ids per quota type are reconciled; a failed reconciliation
+  aborts its transaction and leaves the filesystem dirty so the next mount
+  retries. Verity
   metadata and its Merkle tree live in data blocks past EOF and are neither
   maintained nor verified, so reads of a verity inode are unverified. Content
   changes (`write`, `truncate`, an `O_TRUNC` open) are refused with `-EPERM`

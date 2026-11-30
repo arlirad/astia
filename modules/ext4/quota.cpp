@@ -193,8 +193,12 @@ namespace astia::ext4 {
             return false;
         }
 
-        if (!mark_visited(block))
-            return true;
+        if (!mark_visited(block)) {
+            logs::error("quota tree block %u is referenced more than once",
+                        static_cast<unsigned>(block));
+
+            return false;
+        }
 
         u8 buffer[quota_block_size]{};
 
@@ -217,6 +221,8 @@ namespace astia::ext4 {
             }
 
             if (depth + 1 == tree_depth) {
+                // A leaf may legitimately serve several index slots; report
+                // its entries once and ignore the repeated reference.
                 if (!mark_visited(child))
                     continue;
 
@@ -304,17 +310,25 @@ namespace astia::ext4 {
         if (!_volume.writable() || blocks == 0 || blocks > max_quota_blocks)
             return false;
 
-        for (u32 logical = 0; logical < blocks; ++logical) {
+        const u32 block_size = _volume.block_size();
+
+        if (block_size == 0 || block_size > sector_size_max)
+            return false;
+
+        const u64 needed    = static_cast<u64>(blocks) * quota_block_size;
+        const u64 fs_blocks = (needed + block_size - 1) / block_size;
+
+        if (fs_blocks > max_quota_blocks)
+            return false;
+
+        for (u64 logical = 0; logical < fs_blocks; ++logical) {
             u64 physical = 0;
 
-            if (!map_block(logical, true, physical) || physical == 0)
+            if (!map_block(static_cast<u32>(logical), true, physical) || physical == 0)
                 return false;
         }
 
-        const u64 needed = static_cast<u64>(blocks) * quota_block_size;
-
-        if (_inode.size() < needed)
-            _inode.set_size(needed);
+        _inode.set_size(needed);
 
         return _volume.write_inode(_inode);
     }
@@ -567,7 +581,20 @@ namespace astia::ext4 {
 
         logical = _next_block++;
 
-        if (!map_block(logical, true, physical) || physical == 0) {
+        const u32 block_size = _volume.block_size();
+
+        if (block_size == 0 || block_size > sector_size_max) {
+            logs::error("cannot allocate quota block %u for inode %u",
+                        static_cast<unsigned>(logical),
+                        static_cast<unsigned>(_inode.number));
+
+            return false;
+        }
+
+        const u32 fs_logical =
+            static_cast<u32>((static_cast<u64>(logical) * quota_block_size) / block_size);
+
+        if (!map_block(fs_logical, true, physical) || physical == 0) {
             logs::error("cannot allocate quota block %u for inode %u",
                         static_cast<unsigned>(logical),
                         static_cast<unsigned>(_inode.number));

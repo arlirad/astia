@@ -9,6 +9,12 @@
 namespace astia::ext4 {
     using logs = astia::log::context<"ext4">;
 
+#if defined(ASTIA_EXT4_TEST_HOOKS)
+    namespace {
+        bool quota_reconcile_failure = false;
+    }
+#endif
+
     namespace {
         constexpr u32 inline_symlink_max = 60;
         constexpr u32 max_name_length    = 255;
@@ -228,6 +234,16 @@ namespace astia::ext4 {
         constexpr u32 quota_reconcile_capacity = 1024;
         constexpr u32 quota_reconcile_types    = 3;
         constexpr u32 quota_project_extra_size = 0x20;
+
+        struct quota_transaction_guard {
+            volume& v;
+            bool    committed = false;
+
+            ~quota_transaction_guard() {
+                if (!committed)
+                    (void) v.abort_transaction();
+            }
+        };
 
         struct quota_reconcile_set {
             quota_dquot* preserved       = nullptr;
@@ -502,9 +518,9 @@ namespace astia::ext4 {
         // mounted journal here. A simulated power loss must not write anything.
         if (_writable && !_journal.crashed()) {
             if (reconcile_quota() < 0)
-                logs::error("quota usage reconciliation failed");
-
-            if (_volume.sync())
+                logs::error("quota usage reconciliation failed; leaving the "
+                            "filesystem dirty for the next mount");
+            else if (_volume.sync())
                 (void) record_unmount(_volume);
         }
 
@@ -513,6 +529,14 @@ namespace astia::ext4 {
 
         _volume.attach_journal(nullptr);
     }
+
+#if defined(ASTIA_EXT4_TEST_HOOKS)
+    bool mount::test_set_quota_reconcile_failure(bool enabled) {
+        quota_reconcile_failure = enabled;
+
+        return true;
+    }
+#endif
 
     long mount::reconcile_quota() {
         if (!_writable)
@@ -547,6 +571,27 @@ namespace astia::ext4 {
 
         if (_journal.crashed() || _volume.failed())
             return 0;
+
+        _volume.sb().set_state(static_cast<u16>(_volume.sb().state() & ~u16{1}));
+        _volume.mark_superblock_dirty();
+
+        if (!_volume.commit()) {
+            logs::error("cannot mark the filesystem dirty for quota reconcile");
+
+            return -EIO;
+        }
+
+        quota_transaction_guard guard{_volume};
+
+#if defined(ASTIA_EXT4_TEST_HOOKS)
+        if (quota_reconcile_failure) {
+            quota_reconcile_failure = false;
+
+            logs::error("injected quota reconciliation failure");
+
+            return -EIO;
+        }
+#endif
 
         // First inode-table pass: collect the owner ids.  The second pass runs
         // after the quota files grow so their own i_blocks are charged too.
@@ -610,8 +655,6 @@ namespace astia::ext4 {
             }
         }
 
-        bool checksum_warned = false;
-
         for (u32 number = 1; number <= _volume.inodes_count(); ++number) {
             inode_record node;
 
@@ -624,19 +667,6 @@ namespace astia::ext4 {
 
             if (node.links_count() == 0)
                 continue;
-
-            if (_volume.metadata_csum() &&
-                !node.verify_checksum(_volume.checksum_seed())) {
-                if (!checksum_warned) {
-                    logs::error("inode %u has a bad checksum during quota reconcile; "
-                                "skipping damaged inodes",
-                                static_cast<unsigned>(number));
-
-                    checksum_warned = true;
-                }
-
-                continue;
-            }
 
             if (!quota_inode_charged(_volume, node))
                 continue;
@@ -755,19 +785,6 @@ namespace astia::ext4 {
             if (node.links_count() == 0)
                 continue;
 
-            if (_volume.metadata_csum() &&
-                !node.verify_checksum(_volume.checksum_seed())) {
-                if (!checksum_warned) {
-                    logs::error("inode %u has a bad checksum during quota usage scan; "
-                                "skipping damaged inodes",
-                                static_cast<unsigned>(number));
-
-                    checksum_warned = true;
-                }
-
-                continue;
-            }
-
             if (!quota_inode_charged(_volume, node))
                 continue;
 
@@ -813,15 +830,23 @@ namespace astia::ext4 {
                 logs::error("cannot rebuild quota inode %u",
                             static_cast<unsigned>(sets[i].inode_number));
 
-                _volume.abort_transaction();
-
                 return -EIO;
             }
         }
 
         if (!_volume.commit()) {
             logs::error("quota reconciliation commit failed");
-            _volume.abort_transaction();
+
+            return -EIO;
+        }
+
+        guard.committed = true;
+
+        _volume.sb().set_state(1);
+        _volume.mark_superblock_dirty();
+
+        if (!_volume.commit()) {
+            logs::error("cannot mark the filesystem clean after quota reconcile");
 
             return -EIO;
         }
@@ -860,6 +885,8 @@ namespace astia::ext4 {
 
         if (!_volume.open(io, requested_writable))
             return false;
+
+        const bool quota_dirty = (_volume.sb().state() & 1u) == 0;
 
         if (_volume.has_mmp()) {
             if (_volume.writable()) {
@@ -968,16 +995,6 @@ namespace astia::ext4 {
 
         _writable = writable;
 
-        if (_writable && quota_recovery && reconcile_quota() < 0) {
-            logs::error("quota reconciliation after recovery failed");
-
-            _writable = false;
-
-            _volume.attach_journal(nullptr);
-
-            return false;
-        }
-
         if (!writable && _volume.mmp_acquired()) {
             logs::warning("mmp acquired but the mount fell back to read-only; "
                           "releasing");
@@ -1000,6 +1017,9 @@ namespace astia::ext4 {
 
             return false;
         }
+
+        if (_writable && (quota_recovery || quota_dirty) && reconcile_quota() < 0)
+            logs::error("quota reconciliation failed; leaving the filesystem dirty");
 
         if (writable) {
             const u32 unenforced = _volume.feature_ro_compat() & (ro_quota | ro_verity);

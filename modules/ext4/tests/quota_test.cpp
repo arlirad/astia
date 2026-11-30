@@ -19,12 +19,15 @@ namespace astia::fs {
 namespace astia::log::detail {
     void prefix(record_builder&, level, const char*, astia::u32) {}
 
-    void emit(level, const char*, astia::u32) {}
+    void emit(level, const char* data, astia::u32 length) {
+        std::fwrite(data, 1, length, stderr);
+    }
 } // namespace astia::log::detail
 
 namespace {
     using astia::u32;
     using astia::u64;
+    using astia::u8;
     using astia::usz;
     using astia::ext4::device_io;
     using astia::ext4::inode_record;
@@ -252,11 +255,12 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    bool writable = std::strcmp(mode, "rebuild") == 0;
-    bool add      = false;
-    u32  add_id   = 0;
+    const bool corrupt  = std::strcmp(mode, "corrupt-ref") == 0;
+    bool       writable = std::strcmp(mode, "rebuild") == 0 || corrupt;
+    bool       add      = false;
+    u32        add_id   = 0;
 
-    if (std::strcmp(mode, "dump") != 0 && std::strcmp(mode, "rebuild") != 0) {
+    if (std::strcmp(mode, "dump") != 0 && std::strcmp(mode, "rebuild") != 0 && !corrupt) {
         std::printf("FAIL: unknown mode %s\n", mode);
 
         return 2;
@@ -336,7 +340,39 @@ int main(int argc, char** argv) {
 
     bool ok = false;
 
-    if (!writable) {
+    if (corrupt) {
+        constexpr u32 qblock = 1024;
+        u8            root[qblock]{};
+
+        ok = file.read_inode_bytes(qblock, root, sizeof root);
+
+        u32 first = 0;
+
+        if (ok) {
+            for (u32 i = 0; i < 256; ++i) {
+                if (astia::ext4::load32(root + i * 4) != 0) {
+                    first = i;
+
+                    break;
+                }
+            }
+
+            ok = astia::ext4::load32(root + first * 4) != 0;
+        }
+
+        if (ok) {
+            const u32 duplicate = first == 0 ? 1 : 0;
+
+            astia::ext4::store32(root + duplicate * 4,
+                                 astia::ext4::load32(root + first * 4));
+
+            ok = file.write_inode_bytes(qblock, root, sizeof root) && v.sync();
+        }
+
+        if (ok)
+            std::printf("QUOTA_CORRUPT_OK\n");
+    }
+    else if (!writable) {
         dump_state state{type_name(type), 0};
 
         ok = file.scan(dump_entry, &state);

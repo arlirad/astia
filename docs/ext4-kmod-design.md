@@ -268,7 +268,9 @@ not updated while mounted, so an unclean shutdown is reconciled on the next
 mount or by `e2fsck`. Reconciliation preserves user/group/project limits and
 grace times, includes the quota files' own `i_blocks`, and leaves the quota
 inodes fsck-clean. Quota enforcement and limit changes are not implemented.
-Verity metadata and its Merkle tree live in data blocks past EOF and are
+At most 1024 distinct ids per quota type are reconciled; a failed
+reconciliation aborts its transaction and leaves the filesystem dirty so the
+next mount retries. Verity metadata and its Merkle tree live in data blocks past EOF and are
 neither maintained nor verified, so reads of a verity inode are unverified.
 Content changes (`write`, `truncate`, an `O_TRUNC` open) are refused with
 `-EPERM` when the inode carries `EXT4_VERITY_FL` (`0x00100000` in `i_flags`),

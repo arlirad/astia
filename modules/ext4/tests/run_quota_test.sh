@@ -51,8 +51,9 @@ fi
 make_image() {
     image=$1
     features=$2
+    block_size=${3:-1024}
 
-    E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 1024 -I 256 \
+    E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b "$block_size" -I 256 \
         -O "$features" -d "$root" "$image" 32M
 
     # mke2fs versions differ in whether -d accounts quota usage.  Canonicalize
@@ -102,9 +103,10 @@ compare_dumps() {
     fi
 }
 
-quota_inode_size() {
+quota_inode_stat() {
     image=$1
     label=$2
+    field=$3
     inode=$(dumpe2fs -h "$image" 2>/dev/null |
         sed -n "s/^$label quota inode: *//p")
 
@@ -114,8 +116,54 @@ quota_inode_size() {
     fi
 
     debugfs -R "stat <$inode>" "$image" 2>/dev/null |
-        sed -n 's/.*Size: \([0-9][0-9]*\).*/\1/p' |
+        sed -n "s/.*$field: *\([0-9][0-9]*\).*/\1/p" |
         head -n 1
+}
+
+quota_inode_size() {
+    quota_inode_stat "$1" "$2" Size
+}
+
+quota_inode_blocks() {
+    quota_inode_stat "$1" "$2" Blockcount
+}
+
+run_block_size_case() {
+    block_size=$1
+    image=$images/quota-$block_size.img
+    output=$work/quota-$block_size-out.img
+
+    make_image "$image" quota,project "$block_size"
+    cp "$image" "$output"
+    run_vfs "$output" "$work/quota-$block_size-result.img" quota-write \
+        "$work/quota-$block_size-write.log"
+
+    check_clean_fsck "$work/quota-$block_size-result.img" \
+        "$work/quota-$block_size-fsck.log"
+
+    for pair in User:user Group:group Project:project; do
+        label=${pair%%:*}
+        type=${pair##*:}
+
+        if ! has_quota_inode "$work/quota-$block_size-result.img" "$label"; then
+            continue
+        fi
+
+        size=$(quota_inode_size "$work/quota-$block_size-result.img" "$label")
+        blocks=$(quota_inode_blocks "$work/quota-$block_size-result.img" "$label")
+        expected=$(( ((size + block_size - 1) / block_size) * (block_size / 512) ))
+
+        printf 'QUOTA_BS %s %s size %s blocks %s expected %s\n' "$block_size" \
+            "$type" "$size" "$blocks" "$expected"
+
+        if [ "$blocks" -ne "$expected" ]; then
+            echo "quota inode for $type over-allocated at ${block_size}-byte blocks" >&2
+            exit 1
+        fi
+
+        dump_matches_reconciled "$work/quota-$block_size-result.img" "$type" \
+            "bs$block_size"
+    done
 }
 
 check_clean_fsck() {
@@ -164,6 +212,103 @@ run_vfs() {
         echo "VFS quota tool did not report OK ($mode)" >&2
         exit 1
     fi
+}
+
+run_reconcile_failure_case() {
+    if [ "$chown_ok" != 1 ]; then
+        echo "quota failure case: chown unavailable; skipping" >&2
+        return 0
+    fi
+
+    tree=$(mktemp -d)
+    image=$images/quota-fail.img
+    output=$work/quota-fail-out.img
+
+    mkdir -p "$tree/etc"
+    printf 'fixture\n' >"$tree/etc/root-b.txt"
+    i=0
+
+    while [ "$i" -lt 1100 ]; do
+        path=$tree/etc/f$i
+        printf 'quota id %s\n' "$i" >"$path"
+        chown "$((i + 100)):$((i + 100))" "$path"
+        i=$((i + 1))
+    done
+
+    chown 0:0 "$tree" "$tree/etc" "$tree/etc/root-b.txt"
+
+    E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 1024 -I 256 \
+        -O quota,project -d "$tree" "$image" 32M
+    e2fsck -fy "$image" >"$work/quota-fail-prep.log" 2>&1 || true
+    e2fsck -fn "$image" >"$work/quota-fail-fixture.log" 2>&1
+
+    cp "$image" "$output"
+    run_vfs "$output" "$work/quota-fail-result.img" quota-write \
+        "$work/quota-fail-write.log"
+
+    state=$(dumpe2fs -h "$work/quota-fail-result.img" 2>/dev/null |
+        sed -n 's/^Filesystem state: *//p')
+
+    printf 'QUOTA_FAIL_STATE %s\n' "$state"
+
+    if [ "$state" = "clean" ]; then
+        echo "failed reconcile left the filesystem clean" >&2
+        exit 1
+    fi
+
+    if e2fsck -fn "$work/quota-fail-result.img" \
+        >"$work/quota-fail-result-fsck.log" 2>&1; then
+        echo "failed reconcile unexpectedly left a clean image" >&2
+        exit 1
+    fi
+
+    grep -q '\[QUOTA WARNING\]' "$work/quota-fail-result-fsck.log"
+
+    rm -rf "$tree"
+}
+
+run_reconcile_retry_case() {
+    image=$work/quota-retry.img
+    failed=$work/quota-retry-failed.img
+    recovered=$work/quota-retry-recovered.img
+
+    cp "$work/project-canon.img" "$image"
+
+    EXT4_QUOTA_FAIL_RECONCILE=1 run_vfs "$image" "$failed" quota-write \
+        "$work/quota-retry-fail.log"
+
+    state=$(dumpe2fs -h "$failed" 2>/dev/null |
+        sed -n 's/^Filesystem state: *//p')
+
+    printf 'QUOTA_RETRY_FAIL_STATE %s\n' "$state"
+
+    if [ "$state" = "clean" ]; then
+        echo "injected reconcile failure left the filesystem clean" >&2
+        exit 1
+    fi
+
+    run_vfs "$failed" "$recovered" quota-write "$work/quota-retry.log"
+
+    state=$(dumpe2fs -h "$recovered" 2>/dev/null |
+        sed -n 's/^Filesystem state: *//p')
+
+    printf 'QUOTA_RETRY_STATE %s\n' "$state"
+
+    if [ "$state" != "clean" ]; then
+        echo "retry mount did not reconcile the dirty filesystem" >&2
+        exit 1
+    fi
+
+    check_clean_fsck "$recovered" "$work/quota-retry-fsck.log"
+
+    for pair in User:user Group:group Project:project; do
+        label=${pair%%:*}
+        type=${pair##*:}
+
+        if has_quota_inode "$recovered" "$label"; then
+            dump_matches_reconciled "$recovered" "$type" retry
+        fi
+    done
 }
 
 run_type() {
@@ -232,6 +377,20 @@ if has_quota_inode "$images/project.img" Project; then
     run_type project "$images/project.img"
 else
     echo "quota fixture: no project quota inode; skipping project" >&2
+fi
+
+if has_quota_inode "$work/project-canon.img" Project; then
+    cp "$work/project-canon.img" "$work/quota-corrupt-ref.img"
+    "$tool" corrupt-ref "$work/quota-corrupt-ref.img" project \
+        >"$work/quota-corrupt-ref.log" 2>&1
+
+    if "$tool" dump "$work/quota-corrupt-ref.img" project \
+        >"$work/quota-corrupt-dump.log" 2>&1; then
+        echo "corrupt duplicate quota reference was accepted" >&2
+        exit 1
+    fi
+
+    grep -q 'referenced more than once' "$work/quota-corrupt-dump.log"
 fi
 
 if [ ! -x "$vfs" ]; then
@@ -305,4 +464,9 @@ else
             dump_matches_reconciled "$work/quota-recovered.img" "$type" recovered
         fi
     done
+
+    run_block_size_case 4096
+    run_block_size_case 2048
+    run_reconcile_failure_case
+    run_reconcile_retry_case
 fi

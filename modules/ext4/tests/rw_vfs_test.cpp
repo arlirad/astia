@@ -1594,6 +1594,9 @@ int main(int argc, char** argv) {
     }
 
     if (std::strcmp(mode, "quota-write") == 0) {
+        if (std::getenv("EXT4_QUOTA_FAIL_RECONCILE") != nullptr)
+            astia::ext4::mount::test_set_quota_reconcile_failure(true);
+
         auto large = astia::fs::open("/tmp/ext4/quota-large.bin",
                                      ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
 
@@ -1623,8 +1626,20 @@ int main(int argc, char** argv) {
 
         truncated = {};
 
-        if (!check(astia::fs::remove_path("/tmp/ext4/etc/root-b.txt", false) == 0,
-                   "unlink fixture file for quota") ||
+        auto victim = astia::fs::open("/tmp/ext4/quota-unlink.bin",
+                                      ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+
+        const u8 victim_byte = 0x51;
+
+        if (!check_handle(victim, "create quota-unlink.bin") ||
+            !check(victim.get() != nullptr && victim->write(&victim_byte, 1) == 1,
+                   "write quota-unlink.bin"))
+            return 1;
+
+        victim = {};
+
+        if (!check(astia::fs::remove_path("/tmp/ext4/quota-unlink.bin", false) == 0,
+                   "unlink quota-unlink.bin") ||
             !check(astia::fs::unmount_type("/tmp/ext4") == 0,
                    "unmount quota-write image") ||
             !check(fake_device.store(output), "store quota-write image"))
