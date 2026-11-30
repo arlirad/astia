@@ -38,6 +38,11 @@ record per signal number. A send **overwrites** the record, so:
 - A send to a target whose disposition is ignore is dropped at send time,
   except `SIGCHLD` (whose pending notification parents need) and the
   uncatchable `SIGKILL`/`SIGSTOP`.
+- Changing a disposition to `SIG_IGN` with `sigaction`/`signal` discards any
+  pending instance of that one signal, both in the process queue and in every
+  thread queue.  Installing a handler or `SIG_DFL` leaves pending instances
+  alone: a handler set after the signal became pending still receives it, and
+  a `SIG_DFL` pending signal is disposed of by the ordinary delivery rules.
 - `sigpending` returns a bitmask of `(thread pending | process pending) &
   blocked`; it reports presence, never multiplicity.
 
