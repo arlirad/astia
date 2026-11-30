@@ -182,6 +182,12 @@ int open(const char* path, int flags, ...) {
                : (flags & O_WRONLY)       ? FIO_WRITE
                                           : FIO_READ;
 
+    if ((flags & O_ACCMODE) == O_ACCMODE) {
+        errno = EINVAL;
+
+        return -1;
+    }
+
     if (flags & O_CREAT) {
         va_start(ap, flags);
 
@@ -235,6 +241,12 @@ int openat(int dirfd, const char* path, int flags, ...) {
 
     if (path == NULL) {
         errno = EFAULT;
+
+        return -1;
+    }
+
+    if ((flags & O_ACCMODE) == O_ACCMODE) {
+        errno = EINVAL;
 
         return -1;
     }

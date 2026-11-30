@@ -57,6 +57,37 @@ static long probe(const char* path, void* buf, size_t cap) {
     return r < 0 ? -1 : (long) r;
 }
 
+static void test_reserved_access_mode(void) {
+    char byte = 0;
+    int  fd;
+
+    errno = 0;
+
+    fd = open(P1, O_CREAT | O_ACCMODE, 0600);
+
+    CHECK(fd == -1);
+    CHECK(errno == EINVAL);
+    CHECK(probe(P1, &byte, 1) == -1);
+
+    errno = 0;
+
+    fd = openat(AT_FDCWD, P1, O_CREAT | O_ACCMODE, 0600);
+
+    CHECK(fd == -1);
+    CHECK(errno == EINVAL);
+    CHECK(probe(P1, &byte, 1) == -1);
+
+    fd = open(P1, O_CREAT | O_WRONLY, 0600);
+
+    CHECK(fd >= 0);
+
+    if (fd >= 0)
+        CHECK(close(fd) == 0);
+
+    CHECK(probe(P1, &byte, 1) == 0);
+    CHECK(unlink(P1) == 0);
+}
+
 static void test_roundtrip(void) {
     static unsigned char pat[10000];
     static unsigned char out[10000];
@@ -1293,6 +1324,7 @@ int main(void) {
     (void) unlink(PM);
     (void) unlink("file_test_out.dat");
 
+    test_reserved_access_mode();
     test_roundtrip();
     test_buffering_and_flush();
     test_setvbuf();
