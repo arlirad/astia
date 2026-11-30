@@ -60,7 +60,7 @@ export const NAV_LINKS: readonly NavLink[] = [
 
 export const SNAPSHOT: readonly Snapshot[] = [
   { value: 'C++20', label: 'Freestanding kernel' },
-  { value: 'x86_64 virt', label: 'Only supported target' },
+  { value: 'x86_64', label: 'Production target (virt/pc)' },
   { value: 'QEMU', label: 'PVH direct boot' },
   { value: 'MIT', label: 'Open source license' },
 ];
@@ -78,7 +78,7 @@ export const CAPABILITIES: readonly Capability[] = [
     tag: 'Storage',
     tone: 'tag-bounded',
     description:
-      'initrd, devfs, tmpfs, and bounded read-only ext4 support, with regular-file and directory reads.',
+      'initrd, devfs, tmpfs, and a loadable read-write ext2/ext3/ext4 module with journal replay and regular-file and directory mutation.',
   },
   {
     title: 'Native userspace',
@@ -99,7 +99,7 @@ export const CAPABILITIES: readonly Capability[] = [
     tag: 'Drivers',
     tone: 'tag-experimental',
     description:
-      'NVMe and VirtIO block modules, plus bounded RTL8139 and experimental xHCI/HID work for QEMU fixtures.',
+      'NVMe, VirtIO block, RTL8139, Ethernet/IPv4/UDP/TCP modules, experimental xHCI/HID, and a PS/2 keyboard.',
   },
   {
     title: 'QEMU-first workflows',
@@ -111,25 +111,27 @@ export const CAPABILITIES: readonly Capability[] = [
 ];
 
 export const SUPPORTED: readonly string[] = [
-  'x86_64 with the QEMU virt machine and PVH direct boot',
-  'Raw cpio initrds; gzip and zstd signatures are diagnosed but not opened',
-  'Read-only ext4 regular-file and directory access',
+  'x86_64 QEMU virt or pc platforms with PVH direct boot',
+  'AArch64 QEMU virt early-boot stage, not a full kernel boot',
+  'Raw cpio initrds and single-member gzip or zstd containers',
+  'Read-write ext2/ext3/ext4 regular-file and directory access',
+  'Bounded Ethernet, IPv4/ICMP/ARP, UDP, and TCP modules with AF_INET sockets',
   'Native userspace built against the Astia libc and ABI',
 ];
 
 export const NOT_GOALS: readonly string[] = [
   'A production-ready, general-purpose operating system',
   'A complete POSIX implementation',
-  'A full TCP/IP stack or end-to-end network socket API',
+  'A complete TCP/IP stack or general network conformance',
   'Portable hardware support or a general-purpose USB stack',
 ];
 
 export const ROADMAP: readonly RoadmapItem[] = [
   {
-    title: 'Compressed initrd decoding',
-    area: 'Filesystems',
+    title: 'AArch64 virt progression',
+    area: 'Platform',
     description:
-      'Move beyond raw cpio archives and open gzip- or zstd-compressed initrds.',
+      'Extend the bounded early-boot stage toward the generic kernel graph, userspace, and SMP.',
   },
   {
     title: 'Safe module-facing filesystem ownership',
@@ -139,7 +141,7 @@ export const ROADMAP: readonly RoadmapItem[] = [
   {
     title: 'Broader architecture and platform policy',
     area: 'Platform',
-    description: 'Extend policy providers beyond the single supported x86_64 virt target.',
+    description: 'Extend policy providers beyond the supported x86_64 virt and pc targets.',
   },
   {
     title: 'Tighter process, AIO, and mapping ownership',

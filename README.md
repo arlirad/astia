@@ -8,8 +8,9 @@
 > A small, freestanding operating-system project for learning, experimentation,
 > and systems programming on QEMU.
 
-Astia is an x86_64 hobby OS with a C++20 kernel, asynchronous I/O, and a
-QEMU-first development workflow.
+Astia is a hobby operating-system project with an x86_64 kernel, a bounded
+AArch64 QEMU `virt` early-boot stage, asynchronous I/O, and a QEMU-first
+development workflow.
 
 - [Build the kernel](#build-and-run)
 - [Run the interactive userspace](#userspace-and-qemu-workflows)
@@ -19,18 +20,22 @@ QEMU-first development workflow.
 
 ## What Astia is
 
-Astia is a freestanding operating-system project for x86_64. It combines a
-C++20 kernel, a native libc and ABI, loadable device modules, and small native
-userspace programs. The supported boot target is a QEMU `virt` machine loaded
-through the x86/HVM (PVH) direct-boot ABI.
+Astia is a freestanding operating-system project. Its production target is
+x86_64, with QEMU `virt` and `pc` platform selections, both loaded through the
+x86/HVM (PVH) direct-boot ABI with `BOOT=virt`. It combines a C++20 kernel, a
+native libc and ABI, loadable device modules, and small native userspace
+programs. An AArch64 `virt` target builds a bounded early-boot stage; see
+[`docs/aarch64-virt-boot.md`](docs/aarch64-virt-boot.md).
 
 The project is under active development and is not a production-ready general
-purpose operating system. The only supported boot configuration is
-`ARCH=x86_64`, `PLATFORM=virt`, `BOOT=virt`.
+purpose operating system. The supported x86_64 configurations are
+`ARCH=x86_64` with `PLATFORM=virt` or `pc` and `BOOT=virt`. The AArch64
+configuration is `ARCH=aarch64`, `PLATFORM=virt`, `BOOT=virt`; it stops at the
+early-boot stage and does not enter the generic kernel graph.
 
 ## What Astia is not
 
-Astia is not a complete POSIX implementation, a full TCP/IP stack, or a
+Astia is not a complete POSIX implementation, a complete TCP/IP stack, or a
 portable hardware platform. Several subsystems are intentionally bounded,
 experimental, or still being integrated; see
 [Current limitations and roadmap](#current-limitations-and-roadmap).
@@ -40,15 +45,19 @@ experimental, or still being integrated; see
 - **Typed kernel core**: C++20, freestanding, no exceptions or RTTI, with
   memory management, processes, signals, TTYs, UNIX sockets, and asynchronous
   I/O.
-- **VFS and filesystems**: initrd, devfs, tmpfs, and bounded read-only ext4
-  support, with regular-file and directory reads.
+- **VFS and filesystems**: initrd, devfs, tmpfs, and a loadable read-write
+  ext2/ext3/ext4 module with journal replay, legacy indirect blocks, inline
+  data, and regular-file and directory mutation.
 - **Native userspace**: Astia libc, `init`, `daemond`, and a growing set of
   coreutils are cross-built without the host C library.
 - **Typed loadable modules**: ET_REL modules use the public C++ registration
   contracts and generic device adapters.
-- **Device and network foundations**: NVMe and VirtIO block modules, plus
-  bounded RTL8139 and USB/xHCI work for QEMU fixtures.
-- **Storage**: read-only ext4 integration and initrd/newc support.
+- **Device and network foundations**: NVMe, VirtIO block, bounded RTL8139,
+  Ethernet/IP/UDP/TCP protocol modules, USB/xHCI/HID, and a PS/2 keyboard.
+- **Initrds**: raw `newc`/`crc` cpio archives and single-member gzip or zstd
+  containers.
+- **Boot paths**: x86_64 QEMU `virt`/`pc` through PVH, an AArch64 `virt`
+  early-boot stage, and an opt-in UEFI (UKI) stub.
 - **QEMU workflows**: interactive native zsh, optional GNU nano, boot tests,
   and hardware-driver fixtures.
 
@@ -57,15 +66,25 @@ experimental, or still being integrated; see
 The repository follows a layered kernel/userspace layout:
 
 - `kernel/src/` and `kernel/include/`: kernel implementation and public ABI.
-- `modules/`: loadable drivers and typed module fixtures (`nvme`, `virtio-blk`).
+- `modules/`: loadable drivers and protocol modules, including `ext4`, `eth`,
+  `ip`, `udp`, `tcp`, `rtl8139`, `usb`, `ps2-keyboard`, `nvme`, `virtio-blk`,
+  and the resident `devfs` namespace.
 - `libc/`: freestanding libc headers, implementation, and host tests.
 - `init/`, `daemond/`: native init and service management.
 - `utils/`: portable userspace utilities (`coreutils/`) and Astia-specific
   module tools (`sysutils/`).
-- `pkg/`: sandboxed host-Linux package manager prototype and static repository
-  format.
-- `toolchain/`: Clang sysroot, zsh/nano builds, initrd packaging, and QEMU
-  launchers.
+- `user/`: pinned upstream source trees for zsh, nano, gnulib, ncurses,
+  OpenSSH, curl, and wget.
+- `frontend/`: Angular static project portal with a generated documentation
+  browser.
+- `pkg/`: sandboxed host-Linux command-line package-manager prototype and
+  static repository format.
+- `pkgsrv/`: framework-independent .NET package-service prototype for package
+  registration, listing, and build requests. It is a separate service, not the
+  `pkg/` host CLI.
+- `third_party/`: vendored zstd and miniz decoder sources.
+- `toolchain/`: Clang sysroot, zsh/nano/OpenSSH builds, initrd packaging, and
+  QEMU launchers.
 - `docs/`: ABI, filesystem, synchronization, networking, and conformance notes.
 
 ## Build and run
@@ -73,8 +92,9 @@ The repository follows a layered kernel/userspace layout:
 Prerequisites include Git, CMake 3.20+, a C/C++ toolchain, Clang for
 userspace, QEMU, Python 3 for helper scripts, and the archive tools used by
 the test suite (`cpio`, `xxd`, `gzip`, and `zstd`). The repository contains
-pinned zsh, nano, gnulib, and ncurses submodules. Initialize them with
-`toolchain/init-userspace.sh` before running userspace workflows.
+pinned zsh, nano, gnulib, ncurses, OpenSSH, curl, and wget submodules.
+Initialize them with `toolchain/init-userspace.sh` before running userspace
+workflows.
 
 Build the supported kernel directly:
 
@@ -84,7 +104,10 @@ cmake -S kernel -B kernel/build \
 cmake --build kernel/build
 ```
 
-Build the production AArch64 `virt` early boot stage (not a full kernel boot;
+The x86_64 platform selection accepts `PLATFORM=virt` or `PLATFORM=pc`; `BOOT`
+remains `virt`.
+
+Build the AArch64 `virt` early-boot stage (not a full kernel boot;
 see `docs/aarch64-virt-boot.md`):
 
 ```sh
@@ -115,6 +138,22 @@ Boot the kernel in QEMU with the supported launcher:
 
 The launcher uses `-kernel`, `-serial stdio`, and no display. Stop the idle
 kernel with `Ctrl-C`.
+
+Build the opt-in UEFI (UKI) stub, which embeds the kernel and initrd in a
+PE32+ EFI application, when `clang`, `lld-link`, and `llvm-objcopy` are
+available:
+
+```sh
+cmake -S kernel -B kernel/build/uki \
+  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang \
+  -DARCH=x86_64 -DPLATFORM=virt -DBOOT=virt -DASTIA_BUILD_UKI=ON
+cmake --build kernel/build/uki --target astia_uki
+```
+
+The stub is built with the host clang driver; configure a fresh build directory
+with clang as the C and C++ compiler. The OVMF harness needs QEMU, OVMF
+firmware, and `mtools`; see
+[`kernel/src/efi/uki/run-qemu.sh`](kernel/src/efi/uki/run-qemu.sh).
 
 For a direct graphical VGA session with a GDB remote, configure the
 repository-level CMake project and build the CLion-friendly target:
@@ -206,6 +245,9 @@ resident while registered devices reference their callbacks.
 - **VirtIO block** (`modules/virtio-blk`): supports modern virtio-blk-pci,
   exposes `/dev/vblk0`, validates 512-byte geometry, and uses flush-backed
   writes. Devices without safe flush support are read-only.
+- **ext4** (`modules/ext4`): provides the loadable read-write ext-family
+  filesystem described under
+  [Filesystems and initrds](#filesystems-and-initrds).
 
 Run the deterministic QEMU fixtures independently:
 
@@ -217,35 +259,45 @@ VIRTIO_BLK_READONLY=1 modules/virtio-blk/run-qemu.sh
 
 Module implementation and ABI details are documented in
 [`modules/README.md`](modules/README.md),
-[`modules/nvme/README.md`](modules/nvme/README.md), and
-[`modules/virtio-blk/README.md`](modules/virtio-blk/README.md).
+[`modules/nvme/README.md`](modules/nvme/README.md),
+[`modules/virtio-blk/README.md`](modules/virtio-blk/README.md), and
+[`modules/ext4/README.md`](modules/ext4/README.md).
 
 ## Network and USB foundations
 
 The network subsystem exposes typed `netdev` objects and bounded ownership
-paths for driver callbacks. The RTL8139 module exercises discovery and
-transmit/reclaim fixtures, but Astia does not yet provide a TCP/IP stack or
-end-to-end packet delivery. See [`docs/7/net.md`](docs/7/net.md).
+paths for driver callbacks. Loadable Ethernet II (`eth`), IPv4/ICMP/ARP (`ip`),
+UDP, and TCP modules sit on that boundary, and the UDP and TCP modules register
+`AF_INET` `SOCK_DGRAM` and `SOCK_STREAM` socket factories. The RTL8139 module
+provides the QEMU-tested Ethernet device. This is a bounded stack, not a
+complete TCP/IP implementation: protocol and hardware coverage remain limited,
+and there is no claim of general network conformance. See
+[`docs/7/net.md`](docs/7/net.md).
 
 The USB work is an experimental, bounded xHCI/HID foundation with host tests
 and opt-in QEMU smoke coverage. It is not a general USB stack; class-driver
 coverage and hardware support remain incomplete. See
-[`modules/usb/README.md`](modules/usb/README.md).
+[`modules/usb/README.md`](modules/usb/README.md). The `ps2-keyboard` module owns
+the first 8042 port and forwards decoded set-2 input to the terminal.
 
 ## Filesystems and initrds
 
-The VFS currently includes initrd, devfs, tmpfs, and a bounded **read-only
-ext4** implementation. ext4 supports the on-disk structures needed for regular
-file and directory reads, including direct/indirect blocks and extent trees.
-The ext4 fixture is generated separately with:
+The VFS currently includes initrd, devfs, tmpfs, and a loadable **read-write
+ext2/ext3/ext4** implementation. The ext4 module supports regular-file and
+directory reads and writes, journal replay, legacy indirect-block layouts, and
+inline-data images; the first mutation de-inlines an inline inode. It opens the
+block device read-write and falls back to read-only when the source or feature
+set requires it. The ext4 fixture is generated separately with:
 
 ```sh
 kernel/tests/make_ext4_fixture.sh
 ```
 
-Production initrds are uncompressed `cpio` `newc` archives; `crc` remains
-accepted for compatibility. gzip and zstd signatures are diagnosed but
-compressed archives are not opened.
+Production initrds may be raw `cpio` `newc` or `crc` archives, or one gzip or
+zstd container wrapping such an archive. gzip supports one DEFLATE member with
+validated CRC32/ISIZE; zstd supports one standard frame with a declared content
+size and optional checksum. Concatenated members, dictionaries, skippable
+frames, and trailing bytes are rejected.
 
 ## Testing
 
@@ -318,19 +370,24 @@ are documented in [`docs/ctest.md`](docs/ctest.md).
 
 ## Current limitations and roadmap
 
-- x86-64 `virt` is the only supported production target. AArch64 is a
-  compile-only bring-up probe, not a bootable kernel target.
+- x86-64 `PLATFORM=virt` or `pc` with `BOOT=virt` is the supported production
+  target. The AArch64 `virt` target is a bounded early-boot stage with no full
+  kernel boot, userspace, modules, SMP, or generic IRQ/timer subsystem.
 - ext4 is read-write, including journal replay, legacy indirect-block
-  layouts, and inline-data images (the first mutation de-inlines an inline
-  inode). xattrs, ACLs, encryption, case folding, fsck and complete HTree
-  operations are unsupported.
-- Compressed initrds are unsupported; only raw cpio archives can be passed to
-  the kernel.
-- POSIX timers, message queues, named/process-shared semaphores, `shm_open`,
-  realtime queued-signal payloads, and `aio_fsync` remain unsupported. Some
-  larger POSIX stress cases exceed current process/thread resource limits.
-- The network layer is a driver-facing foundation only; TCP/IP and network
-  sockets are not implemented.
+  layouts, and inline-data images. xattrs, ACLs, encryption, case folding,
+  fsck, external journals, and parallel journal transactions are unsupported.
+  HTree lookup and insertion use the index, while enumeration remains a linear
+  scan.
+- Compressed initrds accept one gzip or zstd container only; concatenated
+  streams, dictionaries, skippable frames, and trailing bytes are rejected.
+- POSIX timers, message queues, and named/process-shared semaphores remain
+  unsupported, while `shm_open` is backed by the in-memory shared-memory
+  namespace. Realtime queued-signal payloads remain limited. `aio_fsync` is
+  available but completes synchronously, so the LTP `aio_fsync/5-1` case stays
+  untested. Some larger POSIX stress cases exceed current process/thread
+  resource limits.
+- The network layer is a bounded Ethernet/IPv4/ICMP/ARP/UDP/TCP stack with
+  `AF_INET` datagram and stream sockets; it is not a complete TCP/IP stack.
 - The USB xHCI/HID path is experimental and its hardware smoke coverage is
   opt-in and incomplete.
 - The module ABI is being consolidated around typed C++ contracts. The
@@ -338,12 +395,13 @@ are documented in [`docs/ctest.md`](docs/ctest.md).
   registration details are not a general source-compatibility promise; rebuild
   ET_REL modules with the matching kernel.
 
-Near-term work is tracked in [`docs/7/initrd.md`](docs/7/initrd.md),
+Near-term work is tracked in
+[`docs/aarch64-virt-boot.md`](docs/aarch64-virt-boot.md),
 [`docs/7/ext4.md`](docs/7/ext4.md), and
-[`kernel/README.md`](kernel/README.md): compressed initrd decoding, safe
-module-facing filesystem ownership and mount APIs, broader architecture and
-platform policy providers, and tighter process/AIO/mapping ownership
-boundaries.
+[`kernel/README.md`](kernel/README.md): AArch64 `virt` progression beyond the
+early-boot stage, safe module-facing filesystem ownership and mount APIs,
+broader architecture and platform policy providers, and tighter
+process/AIO/mapping ownership boundaries.
 
 ## Documentation
 
@@ -369,7 +427,7 @@ Astia project source and metadata are released under the MIT License.
 
 The complete license text is in [`LICENSE`](LICENSE). Imported and generated
 materials retain their own upstream license notices. The zsh, GNU nano,
-ncurses, and LTP workflows use external source trees; their upstream licenses
-and notices remain applicable. The vendored zstd and miniz decoder sources in
-[`third_party/`](third_party/README.md) keep their upstream BSD and MIT
-licenses, reproduced in [`docs/NOTICE`](docs/NOTICE).
+gnulib, ncurses, OpenSSH, and LTP workflows use external source trees; their
+upstream licenses and notices remain applicable. The vendored zstd and miniz
+decoder sources in [`third_party/`](third_party/README.md) keep their upstream
+BSD and MIT licenses, reproduced in [`docs/NOTICE`](docs/NOTICE).
