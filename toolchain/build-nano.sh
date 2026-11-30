@@ -11,6 +11,9 @@ crt0=${ASTIA_CRT0:-$build/astia/image/crt0.o}
 clang=${CLANG:-clang}
 target=${ASTIA_TARGET:-x86_64-unknown-elf}
 jobs=${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}
+# When set, link the real ncurses from this prefix instead of the bundled
+# minimal curses shim.
+ncurses_prefix=${NANO_NCURSES_PREFIX:-}
 clang_path=$(command -v "$clang")
 
 mkdir -p "$build"
@@ -156,6 +159,7 @@ chmod +x "$build/astia-cc"
 compiler_launcher=${TMPDIR:-/tmp}/astia-nano-cc-$(printf '%s' "$build" |
     sha256sum | awk '{print $1}')
 ln -sfn "$build/astia-cc" "$compiler_launcher"
+if [ -z "$ncurses_prefix" ]; then
 curses_key=$(
     {
         sha256sum "$root/toolchain/nano-astia/curses.c" \
@@ -177,6 +181,7 @@ if [ ! -f "$build/astia/curses.o" ] ||
         -o "$build/astia/curses.o"
     ar rcs "$build/astia/libncurses.a" "$build/astia/curses.o"
     printf '%s\n' "$curses_key" >"$build/astia/curses.key"
+fi
 fi
 
 cat > "$build/config.site" <<'EOF'
@@ -204,11 +209,28 @@ sysroot_headers_revision=$(
     find "$sysroot/include" -type f -exec sha256sum {} + | sort | sha256sum |
         awk '{print $1}'
 )
-config_key=$(printf '%s\n' "$config_compat_dir/source" "$source_revision" \
+ncurses_revision=$(
+    if [ -n "$ncurses_prefix" ] && [ -f "$ncurses_prefix/lib/libncurses.so" ]; then
+        sha256sum "$ncurses_prefix/lib/libncurses.so" | awk '{print $1}'
+    else
+        printf 'shim\n'
+    fi
+)
+config_key=$(printf '%s\n' "$config_compat_dir/source" "$source_revision" "$ncurses_prefix" "$ncurses_revision" \
     "$bootstrap_revision" "$patch_revision" "$toolchain_revision" \
     "$sysroot" "$sysroot_headers_revision" "$crt0" "$builtins" \
     "$compiler_launcher" "$config_compat_dir" |
     sha256sum | awk '{print $1}')
+if [ -n "$ncurses_prefix" ]; then
+    nano_include="-I$ncurses_prefix/include"
+    nano_rpath="-Wl,-rpath-link,$ncurses_prefix/lib"
+    nano_libs="-L$ncurses_prefix/lib -lncurses"
+else
+    nano_include="-I$config_compat_dir/nano-astia"
+    nano_rpath=""
+    nano_libs="-lncurses"
+fi
+
 if [ ! -f "$build/Makefile" ] || [ ! -f "$build/.astia-config-key" ] ||
     [ "$(cat "$build/.astia-config-key")" != "$config_key" ]; then
     CONFIG_SITE="$build/config.site" PKG_CONFIG=/bin/false NCURSESW_CONFIG=no \
@@ -217,10 +239,10 @@ if [ ! -f "$build/Makefile" ] || [ ! -f "$build/.astia-config-key" ] ||
     --disable-nls --disable-utf8 --disable-color --disable-mouse \
     --disable-browser --disable-multibuffer --disable-libmagic --enable-tiny \
     CC="$compiler_launcher" \
-    CPPFLAGS="-DGNULIB_defined_blksize_t=1 -DGNULIB_defined_blkcnt_t=1 -I$config_compat_dir/nano-astia -include $config_compat_dir/nano-astia/force-assert.h" \
+    CPPFLAGS="-DGNULIB_defined_blksize_t=1 -DGNULIB_defined_blkcnt_t=1 $nano_include -include $config_compat_dir/nano-astia/force-assert.h" \
     CFLAGS='-O0' \
-    LDFLAGS="-nostdlib -Wl,-Bdynamic -Wl,-pie -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld.astia.so -Wl,-rpath-link,$sysroot/lib -L$config_compat_dir/astia -L$config_compat_dir" \
-        LIBS="$config_compat_dir/crt0.o $config_compat_dir/libclang_rt.builtins.a -lncurses $sysroot/lib/libc.so"
+    LDFLAGS="-nostdlib -Wl,-Bdynamic -Wl,-pie -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld.astia.so -Wl,-rpath-link,$sysroot/lib $nano_rpath -L$config_compat_dir/astia -L$config_compat_dir" \
+        LIBS="$config_compat_dir/crt0.o $config_compat_dir/libclang_rt.builtins.a $nano_libs $sysroot/lib/libc.so"
     printf '%s\n' "$config_key" >"$build/.astia-config-key"
 fi
 
