@@ -3163,5 +3163,62 @@ class DocsHeadingFenceTest(unittest.TestCase):
         self.assertEqual(docs_manifest._heading_slugs(markdown), ["only"])
 
 
+class SyscallAbiParsingTest(unittest.TestCase):
+    def _header(self, text: str) -> Path:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "syscalls.h"
+        path.write_text(text)
+        return path
+
+    def test_final_entry_without_trailing_comma_is_parsed(self):
+        entries = docs_manifest.canonical_syscalls(
+            self._header("enum {\n    SYS_FIRST = 0,\n    SYS_LAST = 1\n};\n")
+        )
+        self.assertEqual(entries, [(0, "first"), (1, "last")])
+
+    def test_comments_attributes_and_line_breaks_are_parsed(self):
+        entries = docs_manifest.canonical_syscalls(
+            self._header(
+                "enum {\n"
+                "    /* SYS_GHOST = 7 */\n"
+                "    [[deprecated]] SYS_FIRST // trailing comment\n"
+                "        = 0,\n"
+                "    SYS_LAST = 1\n"
+                "};\n"
+            )
+        )
+        self.assertEqual(entries, [(0, "first"), (1, "last")])
+
+    def test_unparseable_enum_text_is_rejected(self):
+        for header in (
+            "enum {\n    SYS_FIRST = 0,\n    ???\n};\n",
+            "enum {\n    SYS_FIRST = 0,\n    SYS_LAST = next\n};\n",
+            "enum {\n    SYS_FIRST = 0,\n    SYS_LAST\n};\n",
+            "enum {\n    SYS_FIRST = 0,\n",
+            "enum {\n    FIRST = 0\n};\n",
+        ):
+            with self.subTest(header=header):
+                with self.assertRaises(docs_manifest.DocsValidationError):
+                    docs_manifest.canonical_syscalls(self._header(header))
+
+    def test_kernel_syscall_missing_from_derived_list_is_detected(self):
+        kernel = {"first": 0, "last": 1}
+        complete = {
+            name: value
+            for value, name in docs_manifest.canonical_syscalls(
+                self._header("enum {\n    SYS_FIRST = 0,\n    SYS_LAST = 1\n};\n")
+            )
+        }
+        omitted = {
+            name: value
+            for value, name in docs_manifest.canonical_syscalls(
+                self._header("enum {\n    SYS_FIRST = 0\n};\n")
+            )
+        }
+        self.assertEqual(complete, kernel)
+        self.assertEqual(sorted(set(kernel) - set(omitted)), ["last"])
+
+
 if __name__ == "__main__":
     unittest.main()

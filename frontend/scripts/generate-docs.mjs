@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseSyscallTable } from './abi-syscalls.mjs';
 import { SlugRegistry, slugOf } from './docs-slugs.mjs';
 
 const frontendRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -104,9 +105,10 @@ const requireSameIds = (label, actualIds, expectedIds) => {
   );
 };
 
-const ABI_SYSCALLS = [...readFileSync(abiHeaderPath, 'utf8').matchAll(/^\s*SYS_([A-Z0-9_]+)\s*=\s*(\d+)\s*,/gm)]
-  .map((match) => ({ id: Number(match[2]), name: match[1].toLowerCase() }))
-  .sort((left, right) => left.id - right.id);
+const ABI_SYSCALLS = parseSyscallTable(
+  readFileSync(abiHeaderPath, 'utf8'),
+  'ABI syscall table',
+).sort((left, right) => left.id - right.id);
 const CANONICAL_SYSCALL_IDS = ABI_SYSCALLS.map(({ id }) => id);
 const SYSCALL_NAMES_BY_ID = new Map(ABI_SYSCALLS.map(({ id, name }) => [id, name]));
 const DL_SYSCALL_IDS = ABI_SYSCALLS.filter(({ name }) => name.startsWith('dl')).map(({ id }) => id);
