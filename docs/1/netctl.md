@@ -70,10 +70,11 @@ addresses of that protocol.
 
 ## Legacy ioctls
 
-The kernel AIO `ioctl` fence also accepts the fixed `SIOCGIF*`/`SIOCSIF*`
-requests used by `ifconfig`-style clients.  They copy one `astia_ifreq` (the
-libc `<net/if.h>` `struct ifreq`) and call the same `net::control` operations
-as the netlink messages.  Mutation ioctls require effective UID 0.
+The fixed `SIOCGIF*`/`SIOCSIF*` requests used by `ifconfig`-style clients are
+a libc compatibility shim, not a kernel path: `ioctl()` translates the
+`struct ifreq` into the `GETLINK`/`GETADDR`/`SETLINK`/`SETADDR` messages above.
+Mutation ioctls require effective UID 0, checked by libc before the request is
+sent.
 
 ## Interface names
 

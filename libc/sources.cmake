@@ -26,6 +26,7 @@ set(ASTIA_LIBC_CORE_SOURCES
   src/io/uio.c
   src/locale/locale.c
   src/math/math.c
+  src/net/ifreq.c
   src/net/inet.c
   src/net/netdb.c
   src/net/resolv.c
