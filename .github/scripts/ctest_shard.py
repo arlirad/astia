@@ -186,6 +186,21 @@ def main() -> int:
             test_weight(dependency) for dependency in new_prerequisites
         )
 
+    # Some QEMU tests consume generated ISOs without declaring a fixture or
+    # explicit DEPENDS edge. Keep the shared artifact producer local to every
+    # QEMU shard so those tests never rely on another shard's build products.
+    qemu_prepare = "astia_qemu_prepare"
+    if qemu_prepare in by_name:
+        for names in shard_tests:
+            has_qemu_test = any(
+                "qemu" in set(as_names(property_map(by_name[name]).get("LABELS")))
+                for name in names
+                if name in by_name and name != qemu_prepare
+            )
+            if has_qemu_test:
+                names.add(qemu_prepare)
+                names.update(add_prerequisites(qemu_prepare, set()))
+
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(
         "".join(f"{name}\n" for name in sorted(shard_tests[args.shard])),
