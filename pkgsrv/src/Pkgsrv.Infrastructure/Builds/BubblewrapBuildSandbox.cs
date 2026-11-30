@@ -253,6 +253,11 @@ public sealed class BubblewrapBuildSandbox : IBuildSandbox
                     request.Policy.Timeout),
                 cancellationToken).ConfigureAwait(false);
 
+            if (processResult.Cancelled)
+            {
+                return BuildSandboxResult.Cancelled("Build was cancelled by the caller.");
+            }
+
             if (processResult.TimedOut)
             {
                 return BuildSandboxResult.Failed("Build exceeded the configured timeout.");
@@ -311,9 +316,13 @@ public sealed class BubblewrapBuildSandbox : IBuildSandbox
                 "Sandboxed build completed and artifact was stored content-addressably.",
                 stored.ContentHash);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return BuildSandboxResult.Cancelled("Build was cancelled by the caller.");
+        }
         catch (OperationCanceledException)
         {
-            return BuildSandboxResult.Failed("Build cancellation was requested.");
+            return BuildSandboxResult.Failed("Build was cancelled by an internal deadline.");
         }
         catch (Exception exception)
         {
@@ -367,6 +376,10 @@ public sealed class BubblewrapBuildSandbox : IBuildSandbox
             }
 
             return OutputReadResult.FromBytes(bytes);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (OperationCanceledException)
         {

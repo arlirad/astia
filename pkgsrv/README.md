@@ -284,6 +284,8 @@ derive authorization from local token contents or client headers.
   the source allowlist, and removes the temporary workspace.
 - Build network access is denied by default and enabled only by the registered
   build policy; timeouts kill the process tree.
+- Build cancellation from the caller or service shutdown kills the process tree
+  and returns `Cancelled`, distinct from a timeout's `Failed` result.
 - `NonExecutingBuildSandbox` remains the default when build execution is not
   explicitly configured.
 - `VerifyingPackagePublisher` requires a signed, verifiable manifest and matching
@@ -575,7 +577,8 @@ The executor:
   directory inside the capped workspace and binds that to `/tmp`, so sandbox temp
   data is backed by the same bounded workspace and is removed with it;
 - omits network access unless the registered `allowNetwork` policy is true;
-- enforces the registered timeout and kills the process tree on timeout;
+- enforces the registered timeout and kills the process tree on timeout, and kills
+  the process tree for caller or service cancellation without reporting a timeout;
 - validates every output path component for symlink/reparse escapes, opens the
   output with `O_NOFOLLOW | O_NONBLOCK` and `fstat`, and requires a regular file;
   FIFOs, devices, and symlinks are rejected before any read;
@@ -595,6 +598,15 @@ host/IP egress policy; the source-host allowlist alone does not prevent DNS
 rebinding to a private or internal address. If the runtime, profile, isolation
 mode, source, workspace root, quota, egress proxy, or operator acknowledgement is
 not valid, the result is `NotExecuted` and no process is started.
+
+Build responses use a four-value `status`: `NotExecuted` means no process was
+started because admission failed; `Completed` means the sandboxed process ran and
+the verified artifact was stored; `Cancelled` means the caller or service stopped
+the build before completion; `Failed` means the build ran but failed, including
+non-zero exits, artifact validation failures, and build timeouts. A timeout keeps
+its own `Failed` detail ("Build exceeded the configured timeout."), while a
+cancellation returns `Cancelled` with a cancellation detail and is never reported
+as a timeout. Cancellation and timeout both kill the process tree promptly.
 
 The default workspace root is a private runtime path and must be provisioned by
 systemd/tmpfiles or an equivalent operator action. The application never creates
@@ -1155,7 +1167,7 @@ reverse_proxy unix//run/pkgsrv/pkgsrv.sock
 | `POST` | `/packages` | `201` registered package; `400`/`401`/`403`/`409`/`422`/`503` on failure |
 | `GET` | `/packages` | `200` package summaries; `401`/`403`/`503` on authorization failure |
 | `GET` | `/packages/{name}/{version}` | `200` package details; `401`/`403`/`404`/`503` |
-| `POST` | `/packages/{name}/{version}/build` | `202` with `NotExecuted`/build result; `401`/`403`/`404`/`409`/`503` |
+| `POST` | `/packages/{name}/{version}/build` | `202` with `NotExecuted`/`Completed`/`Cancelled`/`Failed` build result; `401`/`403`/`404`/`409`/`503` |
 | `POST` | `/packages/{name}/{version}/publish` | `200` published signature/hash; `401`/`403`/`404`/`409`/`503` |
 | `GET` | `/packages/{name}/{version}/download` | `200` verified artifact bytes; `401`/`403`/`404`/`409`/`503` |
 

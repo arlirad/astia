@@ -52,6 +52,64 @@ public sealed class BuildProcessRunnerTests
     }
 
     [Fact]
+    public async Task CallerCancellationReturnsCancelledPromptly()
+    {
+        if (!File.Exists("/bin/sleep"))
+        {
+            return;
+        }
+
+        using var cancellation = new CancellationTokenSource();
+        var run = new SystemBuildProcessRunner().RunAsync(
+            new BuildProcessRequest(
+                "/bin/sleep",
+                ["60"],
+                Path.GetTempPath(),
+                new Dictionary<string, string>
+                {
+                    ["PATH"] = "/usr/bin:/bin",
+                    ["LC_ALL"] = "C"
+                },
+                TimeSpan.FromSeconds(30)),
+            cancellation.Token);
+
+        await Task.Delay(TimeSpan.FromMilliseconds(250), CancellationToken.None);
+        cancellation.Cancel();
+
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(result.Cancelled);
+        Assert.False(result.TimedOut);
+        Assert.Equal(-1, result.ExitCode);
+    }
+
+    [Fact]
+    public async Task InternalTimeoutReturnsTimedOutNotCancelled()
+    {
+        if (!File.Exists("/bin/sleep"))
+        {
+            return;
+        }
+
+        var result = await new SystemBuildProcessRunner().RunAsync(
+            new BuildProcessRequest(
+                "/bin/sleep",
+                ["60"],
+                Path.GetTempPath(),
+                new Dictionary<string, string>
+                {
+                    ["PATH"] = "/usr/bin:/bin",
+                    ["LC_ALL"] = "C"
+                },
+                TimeSpan.FromMilliseconds(250)),
+            CancellationToken.None);
+
+        Assert.True(result.TimedOut);
+        Assert.False(result.Cancelled);
+        Assert.Equal(-1, result.ExitCode);
+    }
+
+    [Fact]
     public async Task SmallOutputCompletesWithoutTruncation()
     {
         if (!File.Exists("/bin/cat"))

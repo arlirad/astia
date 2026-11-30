@@ -99,16 +99,87 @@ public sealed class GitSourceCheckoutTests
         }
     }
 
+    [Fact]
+    public async Task Checkout_PropagatesCallerCancellationAsCancellation()
+    {
+        var runner = new RecordingProcessRunner
+        {
+            ResultFactory = _ =>
+                new BuildProcessResult(-1, string.Empty, string.Empty, BuildProcessOutcome.Cancelled)
+        };
+        var checkout = new GitSourceCheckout(runner, "http://127.0.0.1:3128");
+        var source = TestPackages.CreateManifest().Source;
+        var root = Path.Combine(Path.GetTempPath(), $"pkgsrv-checkout-tests-{Guid.NewGuid():N}");
+        var workspace = Path.Combine(root, "workspace");
+        Directory.CreateDirectory(root);
+
+        try
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                checkout.CheckoutAsync(
+                    source,
+                    workspace,
+                    TimeSpan.FromSeconds(10),
+                    CancellationToken.None));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Checkout_PropagatesTimeoutAsTimeout()
+    {
+        var runner = new RecordingProcessRunner
+        {
+            ResultFactory = _ =>
+                new BuildProcessResult(-1, string.Empty, string.Empty, BuildProcessOutcome.TimedOut)
+        };
+        var checkout = new GitSourceCheckout(runner, "http://127.0.0.1:3128");
+        var source = TestPackages.CreateManifest().Source;
+        var root = Path.Combine(Path.GetTempPath(), $"pkgsrv-checkout-tests-{Guid.NewGuid():N}");
+        var workspace = Path.Combine(root, "workspace");
+        Directory.CreateDirectory(root);
+
+        try
+        {
+            await Assert.ThrowsAsync<TimeoutException>(() =>
+                checkout.CheckoutAsync(
+                    source,
+                    workspace,
+                    TimeSpan.FromSeconds(10),
+                    CancellationToken.None));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
     private sealed class RecordingProcessRunner : IBuildProcessRunner
     {
         public List<BuildProcessRequest> Requests { get; } = new();
+
+        public Func<BuildProcessRequest, BuildProcessResult> ResultFactory { get; set; } =
+            request => new BuildProcessResult(
+                0,
+                string.Empty,
+                string.Empty,
+                BuildProcessOutcome.Completed);
 
         public Task<BuildProcessResult> RunAsync(
             BuildProcessRequest request,
             CancellationToken cancellationToken)
         {
             Requests.Add(request);
-            return Task.FromResult(new BuildProcessResult(0, string.Empty, string.Empty, false));
+            return Task.FromResult(ResultFactory(request));
         }
     }
 }
