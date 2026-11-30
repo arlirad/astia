@@ -36,7 +36,9 @@ add_library(astia_libc_objects OBJECT ${ASTIA_LIBC_CORE_SOURCES})
 set(ASTIA_LIBC_ARCHIVE_SOURCES ${ASTIA_LIBC_ARCHIVE_EXTRA_SOURCES})
 if(ASTIA_BUILD_TESTS)
   list(REMOVE_ITEM ASTIA_LIBC_ARCHIVE_SOURCES src/net/ifreq.c)
+  list(REMOVE_ITEM ASTIA_LIBC_ARCHIVE_SOURCES src/net/resolv.c)
   list(APPEND ASTIA_LIBC_ARCHIVE_SOURCES src/net/ifreq_host_stub.c)
+  list(APPEND ASTIA_LIBC_ARCHIVE_SOURCES src/net/resolv_host_stub.c)
 endif()
 
 add_library(astia_libc STATIC
@@ -126,7 +128,8 @@ if(ASTIA_BUILD_TESTS)
   # port through the ifreq emulation; they get a stub instead.
   add_library(astia_libc_host STATIC
     $<TARGET_OBJECTS:astia_libc_objects>
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/net/ifreq_host_stub.c)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/net/ifreq_host_stub.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/net/resolv_host_stub.c)
   target_include_directories(astia_libc_host PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/include

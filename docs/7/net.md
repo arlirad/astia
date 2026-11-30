@@ -49,6 +49,26 @@ part of the kernel: libc translates them into the netlink messages above.  The
 kernel has one network control plane, and `struct ifreq` stays a userspace
 ABI.
 
+## Resolver
+
+The libc stub resolver reads `/etc/resolv.yaml` first:
+
+```yaml
+servers:
+  - 1.1.1.1
+  - 1.0.0.1
+```
+
+When the file is absent or has no servers, legacy `/etc/resolv.conf`
+`nameserver` lines are used (dhcpcd writes them when the root is writable).
+With neither source the defaults are `1.1.1.1` and `1.0.0.1`.
+
+`getaddrinfo()` and `gethostbyname()` resolve A records over UDP port 53: two
+seconds per server, two passes over the list, CNAME chains and compressed
+names handled.  `res_query()` and `dn_expand()` expose the same transport for
+SSHFP and other record types.  AAAA records and TCP fallback for truncated
+answers are not implemented yet.
+
 ## Packet ownership
 
 An RX `packet_view` is borrowed. Its segments and recycle token are valid only
