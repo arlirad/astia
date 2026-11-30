@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prove that tools/check_string_naming.sh enforces every name docs/strings.md
+# Prove that tools/check_string_naming.sh enforces every name docs/7/strings.md
 # forbids, and that it parses those names out of the document rather than
 # carrying a second list.
 set -Eeuo pipefail
@@ -12,14 +12,14 @@ die() {
 repo_root="$(git rev-parse --show-toplevel)" ||
     die 'not inside a Git repository'
 checker="$repo_root/tools/check_string_naming.sh"
-doc="$repo_root/docs/strings.md"
+doc="$repo_root/docs/7/strings.md"
 
 test_root="$(mktemp -d)"
 trap 'rm -rf "$test_root"' EXIT
 
 fixture="$test_root/repo"
-mkdir -p "$fixture/docs" "$fixture/tools" "$fixture/kernel/include/astia"
-cp "$doc" "$fixture/docs/strings.md"
+mkdir -p "$fixture/docs/7" "$fixture/tools" "$fixture/kernel/include/astia"
+cp "$doc" "$fixture/docs/7/strings.md"
 cp "$checker" "$fixture/tools/check_string_naming.sh"
 chmod +x "$fixture/tools/check_string_naming.sh"
 
@@ -126,7 +126,7 @@ assert_list() {
     if [[ "$sorted_actual" != "$sorted_expected" ]]; then
         printf 'actual:\n%s\nexpected:\n%s\n' \
             "$sorted_actual" "$sorted_expected" >&2
-        die "$label: derived list does not match docs/strings.md"
+        die "$label: derived list does not match docs/7/strings.md"
     fi
 }
 
@@ -200,14 +200,14 @@ set_probe 'using mystring = astia::strings::string;'
 expect_pass 'undocumented alias before doc mutation'
 
 sed -i 's/`using str = ...`/`using str = ...`, `using mystring = ...`/' \
-    "$fixture/docs/strings.md"
-grep -q 'using mystring' "$fixture/docs/strings.md" ||
+    "$fixture/docs/7/strings.md"
+grep -q 'using mystring' "$fixture/docs/7/strings.md" ||
     die 'doc mutation fixture did not apply'
 git -C "$fixture" add -A
-expect_fail 'alias added to docs/strings.md' 'mystring'
+expect_fail 'alias added to docs/7/strings.md' 'mystring'
 
-sed -i 's/^## Forbidden$/## Renamed/' "$fixture/docs/strings.md"
-grep -q '^## Renamed$' "$fixture/docs/strings.md" ||
+sed -i 's/^## Forbidden$/## Renamed/' "$fixture/docs/7/strings.md"
+grep -q '^## Renamed$' "$fixture/docs/7/strings.md" ||
     die 'missing-section fixture did not apply'
 git -C "$fixture" add -A
 expect_fail 'missing Forbidden section' 'no forbidden aliases parsed'

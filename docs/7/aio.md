@@ -1,4 +1,4 @@
-# Asynchronous I/O
+# aio(7)
 
 ## NAME
 
@@ -8,9 +8,15 @@ Astia AIO - shared submission and completion rings.
 ## SYNOPSIS
 
 ```cpp
-core::task<i64> read(const mm::shptr<open_file>&, span<u8>, u64 offset);
-core::task<i64> write(const mm::shptr<open_file>&, span<const u8>, u64 offset);
-core::task<i64> read_exact(const mm::shptr<open_file>&, span<u8>, u64 offset);
+core::task<i64> fs::open_file::read(span<u8> buffer,
+                                    u64 offset = offset_current,
+                                    core::cltoken token = {});
+core::task<i64> fs::open_file::write(span<const u8> buffer,
+                                     u64 offset = offset_current,
+                                     core::cltoken token = {});
+core::task<i64> fs::open_file::read_exact(span<u8> buffer,
+                                          u64 offset = offset_current,
+                                          core::cltoken token = {});
 ```
 
 ```c
@@ -108,8 +114,9 @@ count, descriptor, process ID, or readiness mask, and negative on `-errno`.
 Cancellation completes the `core::completion<T>` with `error_t::eagain`.
 
 A short read is a normal result for `read()` but is `error_t::eio` from
-`read_exact()`. A full owner-CPU resume queue can lose the wakeup and must be
-treated as a deferred-completion resource failure by the owning path.
+`read_exact()`. A full owner-CPU resume queue does not lose the wakeup:
+`wake_deferred()` falls back to an inline resume after clearing its in-flight
+flag.
 
 ## NOTES
 
@@ -120,6 +127,31 @@ acquire ordering. `SIGAIO` only notifies the owning process that CQEs may be
 available. Drain the CQ promptly, then advance its head with release ordering;
 consuming at least one CQE acknowledges the notification generation and CQ
 draining requires no syscall.
+
+## RESUME QUEUE AND CANCELLATION
+
+`completion::wake_deferred()` publishes the result, records the awaiter
+generation, exchanges the continuation, and calls
+`schedule_resume(handle, generation)`. If scheduling fails, it clears the
+deferred in-flight flag and resumes the continuation inline; the awaiter and
+the completion may be destroyed by that call, so the completion is not touched
+again. No live continuation is dropped on queue exhaustion.
+
+The owner-CPU resume queue holds 256 ready slots and 256 overflow slots, and
+each slot records its continuation, generation, and state. The scheduler drain
+skips canceled and stale-generation slots; task destruction detaches its
+completion and invalidates the generation before the coroutine frame is
+destroyed. The queue therefore rejects stale handles instead of resuming a
+freed frame.
+
+AIO full-CQ handling stores an inline SQE result in the fixed park slot and
+retries publication through `io_submit(ring, 0)` after userspace advances the
+CQ head. A parked request owns its operation, device reference, and
+cancellation handshake; task destruction cancels the flight and releases only
+the owner reference, and the device must acknowledge before request and
+completion storage are reclaimed. This supersedes the earlier async audit at
+`5a3a317`, whose deferred-wake and stale-handle findings described an older
+implementation.
 
 ## CAPACITY CONTRACT
 

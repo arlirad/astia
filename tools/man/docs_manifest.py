@@ -44,17 +44,57 @@ SECTION1_NAMES = (
 )
 SECTION1_SLUGS = {name: f"docs-{name}-1" for name in SECTION1_NAMES}
 SECTION1_ALIASES = {name: f"docs-1-{name}" for name in SECTION1_NAMES}
-SECTION7_NAMES = ("aio", "alarm", "exec", "rcu", "sigtimedwait", "spawnve", "task")
-SECTION7_SLUGS = {
-    "aio": "docs-aio-7",
-    "alarm": "docs-alarm-7",
-    "exec": "docs-exec-7",
-    "rcu": "docs-rcu-7",
-    "sigtimedwait": "docs-sigtimedwait-7",
-    "spawnve": "docs-spawnve-7",
-    "task": "docs-task-7",
+SECTION7_NAMES = (
+    "aio",
+    "alarm",
+    "exec",
+    "rcu",
+    "sigtimedwait",
+    "spawnve",
+    "task",
+    "acpi",
+    "architecture",
+    "limits",
+    "ext4",
+    "initrd",
+    "module",
+    "net",
+    "pci",
+    "semaphore",
+    "signals",
+    "strings",
+    "syscall",
+    "tty",
+    "versioning",
+)
+SECTION7_SLUGS = {name: f"docs-{name}-7" for name in SECTION7_NAMES}
+SECTION7_ALIASES = {
+    "aio": ("docs-7-aio", "docs-async-audit"),
+    "alarm": ("docs-7-alarm",),
+    "exec": ("docs-7-exec",),
+    "rcu": ("docs-7-rcu",),
+    "sigtimedwait": ("docs-7-sigtimedwait",),
+    "spawnve": ("docs-7-spawnve",),
+    "task": ("docs-7-task",),
+    "acpi": ("docs-7-acpi", "docs-acpi"),
+    "architecture": (
+        "docs-7-architecture",
+        "docs-architecture-boundaries",
+        "docs-architecture-includes",
+    ),
+    "limits": ("docs-7-limits", "docs-constant-audit"),
+    "ext4": ("docs-7-ext4", "docs-ext4-kmod-design"),
+    "initrd": ("docs-7-initrd", "docs-initrd-format"),
+    "module": ("docs-7-module", "docs-module-abi", "docs-module-abi-inventory"),
+    "net": ("docs-7-net", "docs-net-subsystem"),
+    "pci": ("docs-7-pci", "docs-pci-mmio"),
+    "semaphore": ("docs-7-semaphore", "docs-semaphore"),
+    "signals": ("docs-7-signals", "docs-signals"),
+    "strings": ("docs-7-strings", "docs-strings"),
+    "syscall": ("docs-7-syscall", "docs-syscall-handler-prototype"),
+    "tty": ("docs-7-tty", "docs-tty-tiocsti", "docs-virtual-ttv0"),
+    "versioning": ("docs-7-versioning", "docs-versioning"),
 }
-SECTION7_ALIASES = {name: f"docs-7-{name}" for name in SECTION7_NAMES}
 RAW_SYNOPSIS = "Raw kernel ABI. No public C wrapper declaration is provided for this syscall."
 SECTION2_SUBSYSTEMS = ("abi", "dl", "fs", "mod", "proc")
 PROC_CATEGORIES = ("core", "ipc", "memory", "process", "signal", "thread")
@@ -589,7 +629,10 @@ def _load_section7(repo_root: Path, docs_root: Path, manifest: dict[str, Any], s
     _require(isinstance(section, dict), "manifest.section7 must be an object")
     pages = section.get("pages")
     _require(isinstance(pages, list), "manifest.section7.pages must be a list")
-    _require(len(pages) == len(SECTION7_NAMES), "manifest must contain exactly 7 overview pages")
+    _require(
+        len(pages) == len(SECTION7_NAMES),
+        f"manifest must contain exactly {len(SECTION7_NAMES)} overview pages",
+    )
 
     records: list[dict[str, Any]] = []
     names: set[str] = set()
@@ -600,20 +643,26 @@ def _load_section7(repo_root: Path, docs_root: Path, manifest: dict[str, Any], s
         _require(name in SECTION7_NAMES, f"unexpected section7 name {name!r}")
         _require(name not in names, f"duplicate section7 name {name}")
         names.add(name)
+        _require(page.get("section") == 7, f"{name}: section must be 7")
+        _require(page.get("kind") == "overview", f"{name}: kind must be overview")
         _require(page.get("slug") == SECTION7_SLUGS[name], f"{name}: stable slug changed")
         _require(page.get("slug") not in slugs, f"{name}: duplicate route slug")
         slugs.add(page["slug"])
         aliases = page.get("aliases")
-        _require(isinstance(aliases, list) and aliases == [SECTION7_ALIASES[name]], f"{name}: explicit alias missing")
+        expected_aliases = list(SECTION7_ALIASES[name])
+        _require(
+            isinstance(aliases, list) and aliases == expected_aliases,
+            f"{name}: aliases must be {expected_aliases}",
+        )
         for alias in aliases:
             _require(alias not in slugs, f"{name}: duplicate route alias {alias}")
             slugs.add(alias)
-        _require(bool(page.get("title")), f"{name}: missing title")
-        source = _safe_relative(page.get("source"), f"{name}.source")
+        _require(page.get("title") == f"{name}(7)", f"{name}: title must be {name}(7)")
+        source = _safe_relative(page.get("sourcePath"), f"{name}.sourcePath")
         expected_source = (docs_root / "7" / f"{name}.md").relative_to(repo_root)
-        _require(source == expected_source, f"{name}: source must be {expected_source}")
+        _require(source == expected_source, f"{name}: sourcePath must be {expected_source}")
         markdown = _read(repo_root / source)
-        _require(_plain(_h1(markdown, name)) == _plain(page["title"]), f"{name}: title and heading differ")
+        _require(_plain(_h1(markdown, name)) == f"{name}(7)", f"{name}: heading must be {name}(7)")
         headings = _heading_slugs(markdown)
         _require(len(headings) == len(set(headings)), f"{name}: duplicate heading anchors")
         _check_links(markdown, source, repo_root)
@@ -622,7 +671,7 @@ def _load_section7(repo_root: Path, docs_root: Path, manifest: dict[str, Any], s
     _require(
         {(docs_root / "7" / f"{name}.md").resolve() for name in names}
         == {path.resolve() for path in (docs_root / "7").glob("*.md")},
-        "docs/7 must contain exactly the seven overview pages",
+        f"docs/7 must contain exactly the {len(SECTION7_NAMES)} overview pages",
     )
     return tuple(records)
 

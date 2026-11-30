@@ -225,7 +225,7 @@ Module implementation and ABI details are documented in
 The network subsystem exposes typed `netdev` objects and bounded ownership
 paths for driver callbacks. The RTL8139 module exercises discovery and
 transmit/reclaim fixtures, but Astia does not yet provide a TCP/IP stack or
-end-to-end packet delivery. See [`docs/net-subsystem.md`](docs/net-subsystem.md).
+end-to-end packet delivery. See [`docs/7/net.md`](docs/7/net.md).
 
 The USB work is an experimental, bounded xHCI/HID foundation with host tests
 and opt-in QEMU smoke coverage. It is not a general USB stack; class-driver
@@ -338,8 +338,8 @@ are documented in [`docs/ctest.md`](docs/ctest.md).
   registration details are not a general source-compatibility promise; rebuild
   ET_REL modules with the matching kernel.
 
-Near-term work is tracked in [`docs/initrd-format.md`](docs/initrd-format.md),
-[`docs/ext4-kmod-design.md`](docs/ext4-kmod-design.md), and
+Near-term work is tracked in [`docs/7/initrd.md`](docs/7/initrd.md),
+[`docs/7/ext4.md`](docs/7/ext4.md), and
 [`kernel/README.md`](kernel/README.md): compressed initrd decoding, safe
 module-facing filesystem ownership and mount APIs, broader architecture and
 platform policy providers, and tighter process/AIO/mapping ownership
@@ -348,9 +348,9 @@ boundaries.
 ## Documentation
 
 - [Kernel guide](kernel/README.md)
-- [Module ABI](docs/module-abi.md)
-- [Versioning](docs/versioning.md)
-- [Signal semantics](docs/signals.md)
+- [Module ABI](docs/7/module.md)
+- [Versioning](docs/7/versioning.md)
+- [Signal semantics](docs/7/signals.md)
 - [CTest suites](docs/ctest.md)
 - [Toolchain and userspace](toolchain/README.md)
 - [Userspace tool documentation](docs/1/)

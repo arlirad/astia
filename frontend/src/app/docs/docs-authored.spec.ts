@@ -8,23 +8,43 @@ import {
 } from './docs.repository';
 
 const SECTION7 = {
-  aio: ['docs-aio-7', 'docs-7-aio', 'docs/7/aio.md', 'Asynchronous I/O'],
-  alarm: ['docs-alarm-7', 'docs-7-alarm', 'docs/7/alarm.md', 'Process alarm'],
-  exec: ['docs-exec-7', 'docs-7-exec', 'docs/7/exec.md', 'Asynchronous ELF loading and execve'],
-  rcu: ['docs-rcu-7', 'docs-7-rcu', 'docs/7/rcu.md', 'RCU and lockless constraints'],
-  sigtimedwait: [
-    'docs-sigtimedwait-7',
-    'docs-7-sigtimedwait',
-    'docs/7/sigtimedwait.md',
-    'sigtimedwait(2)',
+  aio: ['docs-aio-7', ['docs-7-aio', 'docs-async-audit'], 'docs/7/aio.md'],
+  alarm: ['docs-alarm-7', ['docs-7-alarm'], 'docs/7/alarm.md'],
+  exec: ['docs-exec-7', ['docs-7-exec'], 'docs/7/exec.md'],
+  rcu: ['docs-rcu-7', ['docs-7-rcu'], 'docs/7/rcu.md'],
+  sigtimedwait: ['docs-sigtimedwait-7', ['docs-7-sigtimedwait'], 'docs/7/sigtimedwait.md'],
+  spawnve: ['docs-spawnve-7', ['docs-7-spawnve'], 'docs/7/spawnve.md'],
+  task: ['docs-task-7', ['docs-7-task'], 'docs/7/task.md'],
+  acpi: ['docs-acpi-7', ['docs-7-acpi', 'docs-acpi'], 'docs/7/acpi.md'],
+  architecture: [
+    'docs-architecture-7',
+    ['docs-7-architecture', 'docs-architecture-boundaries', 'docs-architecture-includes'],
+    'docs/7/architecture.md',
   ],
-  spawnve: [
-    'docs-spawnve-7',
-    'docs-7-spawnve',
-    'docs/7/spawnve.md',
-    'Asynchronous process spawn and spawnve',
+  limits: ['docs-limits-7', ['docs-7-limits', 'docs-constant-audit'], 'docs/7/limits.md'],
+  ext4: ['docs-ext4-7', ['docs-7-ext4', 'docs-ext4-kmod-design'], 'docs/7/ext4.md'],
+  initrd: ['docs-initrd-7', ['docs-7-initrd', 'docs-initrd-format'], 'docs/7/initrd.md'],
+  module: [
+    'docs-module-7',
+    ['docs-7-module', 'docs-module-abi', 'docs-module-abi-inventory'],
+    'docs/7/module.md',
   ],
-  task: ['docs-task-7', 'docs-7-task', 'docs/7/task.md', 'Kernel coroutine tasks'],
+  net: ['docs-net-7', ['docs-7-net', 'docs-net-subsystem'], 'docs/7/net.md'],
+  pci: ['docs-pci-7', ['docs-7-pci', 'docs-pci-mmio'], 'docs/7/pci.md'],
+  semaphore: ['docs-semaphore-7', ['docs-7-semaphore', 'docs-semaphore'], 'docs/7/semaphore.md'],
+  signals: ['docs-signals-7', ['docs-7-signals', 'docs-signals'], 'docs/7/signals.md'],
+  strings: ['docs-strings-7', ['docs-7-strings', 'docs-strings'], 'docs/7/strings.md'],
+  syscall: [
+    'docs-syscall-7',
+    ['docs-7-syscall', 'docs-syscall-handler-prototype'],
+    'docs/7/syscall.md',
+  ],
+  tty: ['docs-tty-7', ['docs-7-tty', 'docs-tty-tiocsti', 'docs-virtual-ttv0'], 'docs/7/tty.md'],
+  versioning: [
+    'docs-versioning-7',
+    ['docs-7-versioning', 'docs-versioning'],
+    'docs/7/versioning.md',
+  ],
 } as const;
 
 const SOURCE = new GitHubDocsSource(DEFAULT_DOCS_REPOSITORY_CONFIG);
@@ -57,25 +77,33 @@ const fetchMock = (
 ): typeof fetch => handler as typeof fetch;
 
 describe('Authored documentation sources', () => {
-  it('keeps exactly seven overview pages on stable slugs with aliases', () => {
+  it('keeps twenty-one technical overview pages on stable slugs with aliases', () => {
     const overviews = DOC_PAGES.filter((page) => page.group === 'Manual page');
-    expect(overviews.length).toBe(7);
+    expect(overviews.length).toBe(21);
     for (const page of overviews) {
       const expected = SECTION7[page.slug.replace('docs-', '').replace('-7', '') as keyof typeof SECTION7];
       expect(expected).withContext(page.slug).toBeDefined();
       expect(page.slug).toBe(expected[0]);
-      expect(page.aliases).toEqual([expected[1]]);
+      expect(page.aliases).toEqual(expected[1]);
       expect(page.sourcePath).toBe(expected[2]);
-      expect(page.title).toBe(expected[3]);
+      expect(page.title).toBe(`${page.slug.replace('docs-', '').replace('-7', '')}(7)`);
       expect(docGroupLabel(page.group)).toBe('Design (7)');
       expect(page.contentKind).toBe('markdown');
     }
   });
 
-  it('does not migrate design notes or the aarch64 drift', () => {
+  it('keeps operational design notes and the aarch64 drift outside section 7', () => {
     expect(DOC_PAGES.some((page) => page.slug === 'docs-aarch64-virt-boot')).toBeFalse();
     expect(DOC_PAGES.some((page) => page.sourcePath === 'docs/aarch64-virt-boot.md')).toBeFalse();
-    expect(DOC_PAGES.filter((page) => page.group === 'Manual page').length).toBe(7);
+    expect(DOC_PAGES.filter((page) => page.group === 'Manual page').length).toBe(21);
+    expect(
+      DOC_PAGES.filter((page) => page.group === 'Design note').map((page) => page.sourcePath).sort(),
+    ).toEqual([
+      'docs/ctest.md',
+      'docs/openssh-port.md',
+      'docs/sanitizer-ci.md',
+      'docs/zsh-vga.md',
+    ]);
 
     const syscalls = DOC_PAGES.filter((page) => page.group === 'Syscall (2)');
     expect(syscalls.length).toBe(CANONICAL_SYSCALL_IDS.length);

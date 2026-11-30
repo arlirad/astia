@@ -1,4 +1,8 @@
-# ACPI and orderly shutdown
+# acpi(7)
+
+## NAME
+
+`acpi - ACPI table discovery, S5 shutdown, and reset`
 
 This kernel subsystem discovers ACPI tables, validates them, interprets the AML
 needed to build a namespace and evaluate `\_S5`, and enters S5 through the FADT

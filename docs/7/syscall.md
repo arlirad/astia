@@ -1,4 +1,8 @@
-# Syscall handler dispatch
+# syscall(7)
+
+## NAME
+
+`syscall - syscall entry, dispatch, and handler contract`
 
 The x86-64 `SYSCALL` entry takes the call number in `%rax` and up to six
 arguments, in ABI order, in `%rdi`, `%rsi`, `%rdx`, `%r10`, `%r8`, and `%r9`;
@@ -16,15 +20,19 @@ return `core::task<i64>`. Separate CRTP specializations enforce these contracts
 at compile time. The descriptor records which entry is set: dispatch calls a
 sync entry directly and returns its `i64`, or obtains the task from an async
 entry and runs the process task runner, which parks the calling thread until
-the task completes. `execve` and `spawnve` are the production async
-handlers. Each
-handler emits its descriptor into a link section; `sys::validate_registry()`
-rejects duplicate, out-of-range, or empty entries at boot. Unhandled numbers
-return `-ENOSYS`.
+the task completes. Blocking syscalls use `syscall_mode::async`; current async
+handlers include `dlmap`, `mount`, `unmount`, `modopen`, `modclose`, `futex`,
+`shm_open`, `shm_unlink`, `mmap`, `mprotect`, `msync`, `munmap`, `chdir`,
+`fchdir`, `execve`, `fork`, `spawnve`, `waitpid`, `sigwait`, `sigtimedwait`,
+`sigsuspend`, and `thread_join`. Each handler emits its descriptor into a link
+section; `sys::validate_registry()` rejects duplicate, out-of-range, or empty
+entries at boot. Unhandled numbers return `-ENOSYS`.
 
 The production `kernel/src/` tree contains one handler file for every public
-ABI syscall number. Files are grouped under their owning subsystem (`fs`, `mm`,
-`ipc`, `proc`, or `sys`) and use explicit snake_case declarations, for example:
+ABI syscall number. Files are grouped under their owning subsystem (`dl`, `fs`,
+`mod`, `proc`, or `sys`); proc handlers use the categories `core`, `ipc`,
+`memory`, `process`, `signal`, and `thread`, and use explicit snake_case
+declarations, for example:
 
 ```cpp
 struct getpid
@@ -70,13 +78,13 @@ header. The kernel linker brackets the section with
 `sys::validate_registry()` (called once at boot) rejects duplicate,
 out-of-range, or null entries. The section is statically initialized, so the
 freestanding kernel still runs no dynamic initializers. Public IDs are
-contiguous 0–85 — 86 numbers, one per public syscall. `uname` is ID 70; the
+contiguous 0-85  -  86 numbers, one per public syscall. `uname` is ID 70; the
 append-only tail resumes at 71 (`dlmap`) and ends at 85 (`getitimer`), so 86
 is the next available public ID. The numbers are defined once in
 `sys::syscall_id` in `kernel/src/sys/syscall.hpp` and mirrored by the `SYS_*`
 constants in `kernel/include/astia/api/syscalls.h`. An earlier migration moved
 `uname` from the former identity ID 82 to 70 and removed the private socket
-syscall stubs that had occupied 70–81; 82 is now `setresgid`. There is no
+syscall stubs that had occupied 70-81; 82 is now `setresgid`. There is no
 legacy alias and no dual ABI. `API_VERSION` is unchanged: it versions the AIO
 ring layout, not the syscall table. Rebuild userspace, initrds, and generated
 syscall assets against this tree; stale objects produced before the migration
@@ -92,7 +100,7 @@ pointers where required or delegate to the existing `sys::io_*` boundary;
 implementation was changed.
 
 Socket AIO operations live under `kernel/src/net/aio/` and register through
-their own link section; the former prototype-only syscall descriptors 70–81
+their own link section; the former prototype-only syscall descriptors 70-81
 have been removed and never entered the public ABI. `fs` owns AIO ring
 submission and delegates I/O execution through the existing `io` boundary.
 There is intentionally no synchronous `read` or public `write` syscall. A

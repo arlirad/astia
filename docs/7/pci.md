@@ -1,9 +1,13 @@
-# PCI BAR MMIO mapping
+# pci(7)
+
+## NAME
+
+`pci - PCI BAR MMIO mapping policy`
 
 The PCI configuration backend prefers ACPI MCFG/ECAM when a validated segment 0
 window covers the target bus, and otherwise uses the architecture's legacy
 mechanism. MCFG parsing and ECAM addressing are described in
-[`acpi.md`](acpi.md#pci-mcfg-and-ecam); ECAM windows are mapped through the same
+[ACPI MCFG and ECAM](acpi.md#pci-mcfg-and-ecam); ECAM windows are mapped through the same
 owning PCI MMIO mapper and reservation table as BARs, so a BAR cannot overlap an
 active ECAM window.
 
@@ -102,8 +106,8 @@ when the arch ownership table no longer holds the matching generic
 reservation (it still references the range), and in that case the range stays
 allocated and the mapping object stays intact for a retry instead of being
 recycled while it may still be reachable. Every failure path in
-`mmio_mapping::map` — reserve busy/full/invalid and a partial `map_4k`
-rollback — returns the allocated range before reporting the error.
+`mmio_mapping::map`  -  reserve busy/full/invalid and a partial `map_4k`
+rollback  -  returns the allocated range before reporting the error.
 
 Generic allocation queries ownership and reserves under `mmio_lock` and then
 the shared reservation lock, so the ownership decision and transition are

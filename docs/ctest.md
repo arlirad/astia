@@ -54,8 +54,8 @@ tests are omitted when their host tools are unavailable. Set
 repository smoke tests without compiling the host test tree.
 
 With `ASTIA_BUILD_TESTS=ON`, `ASTIA_CROSS_USERSPACE=ON`, and both external and
-manual suites disabled, the current tree discovers 226 tests: 215 enabled and
-11 intentionally disabled. The eleven disabled entries are
+manual suites disabled, the discovered test count depends on the configured
+host tools and optional fixtures. Disabled entries include
 `astia_ncurses_qemu_smoke`, `astia_zsh_pty_regression`,
 `astia_zsh_signal_regression`, `astia_zsh_interactive_manual`,
 `astia_nano_pty_smoke`, `astia_curl_https_qemu`, `openssh_sshd_qemu`,

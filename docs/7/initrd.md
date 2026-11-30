@@ -1,4 +1,8 @@
-# Initrd archive formats
+# initrd(7)
+
+## NAME
+
+`initrd - boot archive containers, decoding, and limits`
 
 The boot initrd is an outer container around a cpio archive. The kernel
 accepts:

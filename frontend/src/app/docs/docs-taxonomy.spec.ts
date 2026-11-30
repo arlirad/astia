@@ -7,8 +7,9 @@ import { DOC_SYSCALLS_KEY } from './docs-tree';
 
 const SYSCALL_PAGES = DOC_PAGES.filter((page) => page.group === 'Syscall (2)');
 
+// origin/main docs/manifest.json already reports proc=48 and core=13 (IDs 84/85 included).
 const SUBSYSTEM_COUNTS: Readonly<Record<string, number>> = {
-  proc: 46,
+  proc: 48,
   fs: 6,
   abi: 26,
   dl: 2,
@@ -16,7 +17,7 @@ const SUBSYSTEM_COUNTS: Readonly<Record<string, number>> = {
 };
 
 const CATEGORY_COUNTS: Readonly<Record<string, number>> = {
-  core: 11,
+  core: 13,
   ipc: 1,
   memory: 2,
   process: 22,
@@ -129,7 +130,7 @@ describe('DocsBrowser taxonomy', () => {
     );
   });
 
-  it('filters the seven section-7 overview pages by their displayed group label', async () => {
+  it('filters the twenty-one section-7 overview pages by their displayed group label', async () => {
     const { fixture, element } = render();
     const input = element.querySelector<HTMLInputElement>('.docs-filter input');
 
@@ -141,10 +142,10 @@ describe('DocsBrowser taxonomy', () => {
 
     expect(element.querySelectorAll('[role="treeitem"][aria-level="1"]').length).toBe(1);
     expect(rowLabel(row(element, 'group:Manual page')!)).toBe('Design (7)');
-    expect(rowCount(row(element, 'group:Manual page')!)).toBe('7');
+    expect(rowCount(row(element, 'group:Manual page')!)).toBe('21');
     expect(row(element, 'group:Manual page')?.getAttribute('aria-expanded')).toBe('true');
-    expect(element.querySelectorAll('.docs-index-link').length).toBe(7);
-    expect(element.querySelector('.docs-count')?.textContent).toContain('7 pages');
+    expect(element.querySelectorAll('.docs-index-link').length).toBe(21);
+    expect(element.querySelector('.docs-count')?.textContent).toContain('21 pages');
     expect(row(element, 'group:Design note')).toBeNull();
   });
 

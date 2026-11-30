@@ -1,4 +1,8 @@
-# Strings
+# strings(7)
+
+## NAME
+
+`strings - kernel string_view and owning string contract`
 
 `astia` has exactly two string types, both declared in
 `kernel/include/astia/strings.hpp`. `string_view` sits directly in

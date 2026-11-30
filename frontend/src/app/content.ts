@@ -186,7 +186,7 @@ export const RESOURCES: readonly ResourceLink[] = [
   {
     title: 'Module ABI',
     description: 'Typed module contracts and loader details.',
-    href: repoBlob('docs/module-abi.md'),
+    href: repoBlob('docs/7/module.md'),
   },
   {
     title: 'CTest suites',

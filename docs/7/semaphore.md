@@ -1,4 +1,8 @@
-# Semaphore support
+# semaphore(7)
+
+## NAME
+
+`semaphore - process-private semaphore support`
 
 The libc implements unnamed, process-private semaphores through the futex ABI.
 `sem_timedwait` accepts an absolute `CLOCK_REALTIME` deadline, returns

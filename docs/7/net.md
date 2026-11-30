@@ -1,4 +1,8 @@
-# Network subsystem contract
+# net(7)
+
+## NAME
+
+`net - network device, packet, route, and control-plane contracts`
 
 Astia network interfaces are first-class `net` devices. They are not
 filesystem nodes, do not inherit `fs::file`, and are never passed to
@@ -20,8 +24,8 @@ accessors in its protocol header.
 ## Route selection
 
 TCP and UDP ask `net::select_route()` for the egress link, source address and
-next hop. Installed routes win — longest prefix first, then the lowest metric,
-then the lowest interface index — and a route with a gateway makes neighbour
+next hop. Installed routes win - longest prefix first, then the lowest metric,
+then the lowest interface index - and a route with a gateway makes neighbour
 discovery resolve that gateway instead of the final destination; a route
 without one is on-link. Reject and blackhole routes stop before discovery with
 `-ENETUNREACH`. When no route matches, the stack keeps the historical fallback

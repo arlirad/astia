@@ -62,9 +62,9 @@ Follow-ups #N
 - Security:
 - Compatibility and versioning:
 
-- [ ] `docs/module-abi.md` was updated if the module contract changed, and
+- [ ] `docs/7/module.md` was updated if the module contract changed, and
   ET_REL modules were rebuilt.
-- [ ] Version derivation follows `docs/versioning.md`; no hard-coded version
+- [ ] Version derivation follows `docs/7/versioning.md`; no hard-coded version
   was added.
 
 ## Deployment, configuration, and privacy

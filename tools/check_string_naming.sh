@@ -1,19 +1,19 @@
 #!/bin/sh
-# Enforce the astia::strings rules from docs/strings.md.
+# Enforce the astia::strings rules from docs/7/strings.md.
 #
 # The only string types are astia::strings::string and astia::string_view. The
 # string_*-prefixed free functions are retired, and freestanding kernel and
 # module translation units must not reach for the C++ standard library.
 #
 # The forbidden alias, macro, and alternative-type names are parsed out of the
-# "Forbidden" section of docs/strings.md, so the documentation is the single
+# "Forbidden" section of docs/7/strings.md, so the documentation is the single
 # source of truth and the guard cannot drift from it. The namespace pairing
 # rule is structural rather than a name list, so it is matched directly. Pass
 # --print-derived to print the parsed lists instead of checking.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 
-doc=docs/strings.md
+doc=docs/7/strings.md
 
 status=0
 
@@ -83,7 +83,7 @@ fi
 
 if matches=$(git grep -nE '\bstring_\b|\bstring_(starts_with|compare|before_nul)\b' -- \
         kernel modules libc); then
-    fail "string_-prefixed vocabulary is retired (docs/strings.md):" "$matches"
+    fail "string_-prefixed vocabulary is retired (docs/7/strings.md):" "$matches"
 fi
 
 if matches=$(git grep -nE '#[[:space:]]*include[[:space:]]*<(string|string_view)>|std::string' -- \
@@ -102,20 +102,20 @@ std_namespace_files=$(git grep -lE "${std_namespace_pattern}" -- kernel modules 
 namespace_pairs=$(printf '%s\n%s\n' "${astia_namespace_files}" "${std_namespace_files}" |
     sed '/^$/d' | sort | uniq -d)
 if [ -n "${namespace_pairs}" ]; then
-    fail "namespace pairing rule violated (docs/strings.md): a file must not contain both 'using namespace astia;' and 'using namespace std;':" \
+    fail "namespace pairing rule violated (docs/7/strings.md): a file must not contain both 'using namespace astia;' and 'using namespace std;':" \
         "${namespace_pairs}"
 fi
 
 if matches=$(git grep -nE "${alias_pattern}" -- kernel modules libc); then
-    fail "forbidden string aliases (docs/strings.md):" "$matches"
+    fail "forbidden string aliases (docs/7/strings.md):" "$matches"
 fi
 
 if matches=$(git grep -nE "${macro_pattern}" -- kernel modules libc); then
-    fail "forbidden string macro aliases (docs/strings.md):" "$matches"
+    fail "forbidden string macro aliases (docs/7/strings.md):" "$matches"
 fi
 
 if matches=$(git grep -nE "${second_type_pattern}" -- kernel modules libc); then
-    fail "second owning string types are forbidden (docs/strings.md):" "$matches"
+    fail "second owning string types are forbidden (docs/7/strings.md):" "$matches"
 fi
 
 if [ "${status}" -ne 0 ]; then

@@ -222,15 +222,21 @@ const readAuthoredManifest = () => {
     requireValue(existsSync(join(repoRoot, page.sourcePath)), `missing authored command page: ${page.sourcePath}`);
     requireValue(existsSync(join(repoRoot, page.source)), `missing command source: ${page.source}`);
   }
-  requireValue(manifest?.section7?.pages?.length === 7, 'authored manifest must contain 7 overview pages');
+  requireValue(manifest?.section7?.pages?.length === 21, 'authored manifest must contain 21 overview pages');
+  for (const page of manifest.section7.pages) {
+    requireValue(page.section === 7, `${page.name}: section-7 metadata must declare section 7`);
+    requireValue(page.kind === 'overview', `${page.name}: section-7 metadata must declare the overview kind`);
+    requireValue(page.title === `${page.name}(7)`, `${page.name}: section-7 title must be ${page.name}(7)`);
+    requireValue(page.sourcePath === `docs/7/${page.name}.md`, `${page.name}: section-7 sourcePath must be docs/7`);
+    requireValue(Array.isArray(page.aliases) && page.aliases.length > 0, `${page.name}: section-7 aliases are missing`);
+    requireValue(!('content' in page), 'authored overview metadata must not embed Markdown bodies');
+    requireValue(existsSync(join(repoRoot, page.sourcePath)), `missing overview page: ${page.sourcePath}`);
+  }
   for (const page of manifest.section2.pages) {
     requireValue(!('content' in page), 'authored syscall metadata must not embed Markdown bodies');
     requireValue(typeof page.sourcePath === 'string' && page.sourcePath.startsWith('docs/2/'), `${page.name}: missing authored sourcePath`);
     requireValue(typeof page.subsystem === 'string' && page.subsystem.length > 0, `${page.name}: missing subsystem`);
     requireValue(typeof page.category === 'string' && page.category.length > 0, `${page.name}: missing category`);
-  }
-  for (const page of manifest.section7.pages) {
-    requireValue(!('content' in page), 'authored overview metadata must not embed Markdown bodies');
   }
   return manifest;
 };
@@ -269,13 +275,13 @@ for (const name of authoredSection7.keys()) {
 }
 
 const overviewPages = [...authoredSection7.values()].map((page) => {
-  const content = normalize(readFileSync(join(repoRoot, page.source), 'utf8'));
+  const content = normalize(readFileSync(join(repoRoot, page.sourcePath), 'utf8'));
   const result = {
     slug: page.slug,
     title: page.title,
     group: 'Manual page',
     summary: summaryOf(content),
-    sourcePath: page.source,
+    sourcePath: page.sourcePath,
     contentKind: 'markdown',
   };
   if (page.aliases?.length) {

@@ -38,7 +38,7 @@ docs/2/abi/<canonical>.md    public ABI pages
 docs/2/dl/<canonical>.md     dynamic-loader pages
 docs/2/fs/<canonical>.md     filesystem pages
 docs/2/mod/<canonical>.md    module-management pages
-docs/7/<name>.md             seven subsystem overviews
+docs/7/<name>.md             twenty-one subsystem overviews
 docs/manifest.json           section 1 command metadata and section 2/7 documentation metadata
 ```
 
@@ -64,14 +64,28 @@ the per-command pages replace it. Section 3 remains a separate,
 generator-owned `LIBC_PAGES` inventory and must not be copied into `docs/1`,
 `docs/2`, or `docs/7`.
 
-Section 7 keeps its existing route slugs (`docs-aio-7`, `docs-alarm-7`,
-`docs-exec-7`, `docs-rcu-7`, `docs-sigtimedwait-7`, `docs-spawnve-7`,
-`docs-task-7`) and `docs-7-<name>` aliases. Keep existing heading anchors
-stable when editing those pages.
+Section 7 overview entries are metadata-only and record `section: 7`,
+`kind: "overview"`, a canonical `docs-<name>-7` slug, a `docs-7-<name>` alias,
+any legacy design-note aliases, an `<name>(7)` title, and an authored
+`docs/7/<name>.md` `sourcePath`. The first seven canonical slugs remain
+`docs-aio-7`, `docs-alarm-7`, `docs-exec-7`, `docs-rcu-7`,
+`docs-sigtimedwait-7`, `docs-spawnve-7`, and `docs-task-7`. Keep existing
+heading anchors stable when editing those pages.
 
-Design notes, README pages, section 3 pages, and `docs/aarch64-virt-boot.md`
-are outside this migration. The existing AArch64 manifest drift is a separate
-known issue and must not be folded into this change.
+The twenty-one section 7 overviews are the seven original pages plus the
+stable technical overviews migrated from the old root design notes:
+
+```text
+aio(7) alarm(7) exec(7) rcu(7) sigtimedwait(7) spawnve(7) task(7)
+acpi(7) architecture(7) limits(7) ext4(7) initrd(7) module(7) net(7)
+pci(7) semaphore(7) signals(7) strings(7) syscall(7) tty(7) versioning(7)
+```
+
+The operational pages `docs/ctest.md`, `docs/sanitizer-ci.md`,
+`docs/openssh-port.md`, and `docs/zsh-vga.md` remain outside section 7. They
+keep their authored root paths and frontend Design note group. The existing
+AArch64 manifest drift in `docs/aarch64-virt-boot.md` is a separate known
+issue and must not be folded into this change.
 
 ## Required man-page sections
 
@@ -166,7 +180,10 @@ the code block in the authored page.
 - stable slugs of the form `syscall-<id>-<name-with-dashes>`;
 - source handler paths, including expected shared paths;
 - category and `public`/`raw` synopsis kind;
-- the exact synopsis and section 7 alias metadata.
+- the exact synopsis and section 7 metadata: `section: 7`, `kind:
+  "overview"`, `<name>(7)` title, `docs/7/<name>.md` source path, canonical
+  `docs-<name>-7` slug, `docs-7-<name>` alias, and any legacy design-note
+  aliases.
 
 The generator validates every authored page against the manifest and the
 public ABI header. It also checks the H1, `SYNOPSIS`, and `DESCRIPTION`
@@ -203,6 +220,10 @@ The generator:
   `MAN 3 - LIBC APIs`, and `MAN 7 - OVERVIEWS`;
 - renders section 1 and section 2 pages from authored Markdown and section 3
   pages from the separate `LIBC_PAGES` inventory;
+- emits stable heading IDs on rendered section headings;
+- rewrites section 7 `docs/7/<name>.md` links to generated `<name>.7.html`
+  pages, and other relative `.md` links to repository GitHub blob URLs, while
+  preserving fragments;
 - copies the Nodivia-derived theme CSS;
 - writes one HTML page per section 1, section 2, and section 7 entry;
 - exports section-2 metadata plus verbatim authored Markdown for the frontend.
@@ -324,7 +345,7 @@ After changing documentation, verify:
 python3 tools/man/generate.py kernel/src dist/man7 --docs docs
 grep -R "<h2>" dist/man7/index.html
 find dist/man7 -name '*.7.html' -print
-test "$(find dist/man7 -maxdepth 1 -name '*.7.html' | wc -l)" -eq 7
+test "$(find dist/man7 -maxdepth 1 -name '*.7.html' | wc -l)" -eq 21
 curl -fsS https://arlia.nodivia.pl/kill.html
 ```
 
@@ -357,11 +378,25 @@ en dashes, or non-breaking hyphens in authored documentation.
 The current overview pages are:
 
 ```text
-docs/7/task.md
 docs/7/aio.md
 docs/7/alarm.md
 docs/7/exec.md
 docs/7/rcu.md
 docs/7/sigtimedwait.md
 docs/7/spawnve.md
+docs/7/task.md
+docs/7/acpi.md
+docs/7/architecture.md
+docs/7/limits.md
+docs/7/ext4.md
+docs/7/initrd.md
+docs/7/module.md
+docs/7/net.md
+docs/7/pci.md
+docs/7/semaphore.md
+docs/7/signals.md
+docs/7/strings.md
+docs/7/syscall.md
+docs/7/tty.md
+docs/7/versioning.md
 ```

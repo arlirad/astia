@@ -1,4 +1,8 @@
-# Versioning
+# versioning(7)
+
+## NAME
+
+`versioning - project version derivation and exposure`
 
 Astia derives its project version from Git metadata with
 `tools/astia_version.py`. The generated artifact contains no timestamps and no
