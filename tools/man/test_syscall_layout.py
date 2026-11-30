@@ -98,6 +98,7 @@ def check_production_layout(repository: Path) -> None:
         "proc/syscalls/itimer_common.hpp",
         "proc/syscalls/process/argv.hpp",
         "proc/syscalls/process/path_staging.hpp",
+        "proc/syscalls/signal/signal_mask_guard.hpp",
         "proc/syscalls/signal/signal_park.hpp",
         "proc/syscalls/thread/thread_create_common.hpp",
     }
