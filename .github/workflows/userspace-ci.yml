@@ -144,6 +144,15 @@ jobs:
             --parallel 2 \
             2>&1 | tee "build-userspace/ctest-run-shard-${{ matrix.shard }}.log"
 
+      - name: Upload failed boot serial logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: userspace-boot-serial-${{ matrix.shard }}
+          if-no-files-found: ignore
+          path: |
+            build-userspace/**/astia_boot_serial_*.log
+
       - name: Save CTest timing data
         if: always()
         run: |
