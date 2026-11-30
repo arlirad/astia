@@ -181,6 +181,75 @@ describe('GitHubDocsSource', () => {
     );
   });
 
+  it('pins authored self-repository links to the configured revision', () => {
+    const source = new GitHubDocsSource({
+      ...DEFAULT_DOCS_REPOSITORY_CONFIG,
+      ref: 'v1.2.0',
+    });
+
+    expect(
+      source.resolveLink(
+        'https://github.com/arlirad/astia/blob/main/docs/x.md?plain=1#section',
+        'README.md',
+      ),
+    ).toBe('https://github.com/arlirad/astia/blob/v1.2.0/docs/x.md?plain=1#section');
+    expect(
+      source.resolveLink('https://github.com/arlirad/astia/tree/main/docs/7', 'README.md'),
+    ).toBe('https://github.com/arlirad/astia/tree/v1.2.0/docs/7');
+    expect(
+      source.resolveLink('https://github.com/arlirad/astia/blob/v9.9.9/docs/x.md', 'README.md'),
+    ).toBe('https://github.com/arlirad/astia/blob/v1.2.0/docs/x.md');
+    expect(
+      source.resolveLink(
+        'https://github.com/arlirad/astia/blob/main/kernel/src/x.cpp',
+        'README.md',
+      ),
+    ).toBe('https://github.com/arlirad/astia/blob/v1.2.0/kernel/src/x.cpp');
+  });
+
+  it('keeps authored links pinned to a full commit object ID', () => {
+    const source = new GitHubDocsSource({
+      ...DEFAULT_DOCS_REPOSITORY_CONFIG,
+      ref: 'v1.2.0',
+    });
+    const commit = '0123456789abcdef0123456789abcdef01234567';
+
+    expect(
+      source.resolveLink(
+        `https://github.com/arlirad/astia/blob/${commit}/docs/x.md#section`,
+        'README.md',
+      ),
+    ).toBe(`https://github.com/arlirad/astia/blob/${commit}/docs/x.md#section`);
+  });
+
+  it('leaves pull request, issue, and external repository links untouched', () => {
+    const source = new GitHubDocsSource({
+      ...DEFAULT_DOCS_REPOSITORY_CONFIG,
+      ref: 'v1.2.0',
+    });
+
+    expect(source.resolveLink('https://github.com/arlirad/astia/pull/1248', 'README.md')).toBe(
+      'https://github.com/arlirad/astia/pull/1248',
+    );
+    expect(source.resolveLink('https://github.com/arlirad/astia/issues/1248', 'README.md')).toBe(
+      'https://github.com/arlirad/astia/issues/1248',
+    );
+    expect(
+      source.resolveLink('https://github.com/other/astia/blob/main/docs/x.md', 'README.md'),
+    ).toBe('https://github.com/other/astia/blob/main/docs/x.md');
+  });
+
+  it('keeps slash-separated pinned refs as path segments for authored links', () => {
+    const source = new GitHubDocsSource({
+      ...DEFAULT_DOCS_REPOSITORY_CONFIG,
+      ref: 'release/v1',
+    });
+
+    expect(
+      source.resolveLink('https://github.com/arlirad/astia/blob/main/docs/x.md', 'README.md'),
+    ).toBe('https://github.com/arlirad/astia/blob/release/v1/docs/x.md');
+  });
+
   it('classifies every known extensionless file as a blob URL', () => {
     const source = new GitHubDocsSource(DEFAULT_DOCS_REPOSITORY_CONFIG);
 
