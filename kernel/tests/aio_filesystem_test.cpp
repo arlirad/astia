@@ -374,6 +374,7 @@ namespace {
 
     bool swap_armed       = false;
     bool chown_swap_armed = false;
+    bool chmod_swap_armed = false;
 
     bool same_text(const char* left, const char* right) {
         while (*left != '\0' && *left == *right) {
@@ -479,6 +480,20 @@ namespace {
         return core::hook::outcome::pass;
     }
 
+    core::hook::outcome swap_chmod_target(const char* path) {
+        if (!chmod_swap_armed || path == nullptr || !same_text(path, "/tmp/slot"))
+            return core::hook::outcome::pass;
+
+        chmod_swap_armed = false;
+
+        aio::test_support::set_node_owner(path, uid_t{0}, gid_t{0});
+        aio::test_support::set_node_identity(path, 7, 99);
+        aio::test_support::set_node_mode(
+            path, fs::file_mode(fs::file_type::regular, fs::file_permissions(0777)));
+
+        return core::hook::outcome::pass;
+    }
+
     void check_device_access_mode(astia::fs::file_type type) {
         using namespace aio::test_support;
 
@@ -538,6 +553,87 @@ ASTIA_TEST(aio_filesystem_openat_installs_production_descriptor) {
     ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
     ASTIA_CHECK(capture.result(0) == 3);
     ASTIA_CHECK(descriptor_present(3));
+}
+
+ASTIA_TEST(aio_filesystem_openat_rejects_reserved_access_mode) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_file("/tmp/aio", 0644, uid_t{0}, gid_t{0});
+    set_open_file(aio_test::make_open_file(new aio_test::fake_file));
+
+    char path[] = "/tmp/aio";
+
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_ACCMODE) == -EINVAL);
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_CLOEXEC | ASTIA_AIO_O_ACCMODE) ==
+                -EINVAL);
+}
+
+ASTIA_TEST(aio_filesystem_openat_reserved_access_mode_create_is_einval) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_node_mode(fs::file_mode{});
+    set_directory("/shared", 0777, uid_t{0}, gid_t{0});
+    set_open_file(aio_test::make_open_file(new aio_test::fake_file));
+
+    char path[] = "/shared/reserved";
+
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_CREAT | ASTIA_AIO_O_ACCMODE, 0666) ==
+                -EINVAL);
+    ASTIA_CHECK(!last_creation().called);
+    ASTIA_CHECK(!descriptor_present(3));
+
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_openat_reserved_access_mode_directory_is_einval) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_directory("/shared", 0755, uid_t{0}, gid_t{0});
+    set_open_file(aio_test::make_open_file(new aio_test::fake_file));
+
+    char path[] = "/shared";
+
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_ACCMODE) == -EINVAL);
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_DIRECTORY | ASTIA_AIO_O_ACCMODE) ==
+                -EINVAL);
+}
+
+ASTIA_TEST(aio_filesystem_openat_accepts_defined_access_modes) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_file("/tmp/aio", 0666, uid_t{0}, gid_t{0});
+    set_open_file(aio_test::make_open_file(new aio_test::fake_file));
+
+    char path[] = "/tmp/aio";
+
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_RDONLY) == 3);
+    clear_descriptor(3);
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_WRONLY) == 3);
+    clear_descriptor(3);
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_RDWR) == 3);
+    clear_descriptor(3);
+}
+
+ASTIA_TEST(aio_filesystem_open_file_access_helpers_reserve_mode_three) {
+    ASTIA_CHECK(fs::open_file_readable(ASTIA_AIO_O_RDONLY));
+    ASTIA_CHECK(!fs::open_file_readable(ASTIA_AIO_O_WRONLY));
+    ASTIA_CHECK(fs::open_file_readable(ASTIA_AIO_O_RDWR));
+    ASTIA_CHECK(!fs::open_file_readable(ASTIA_AIO_O_ACCMODE));
+    ASTIA_CHECK(!fs::open_file_writable(ASTIA_AIO_O_RDONLY));
+    ASTIA_CHECK(fs::open_file_writable(ASTIA_AIO_O_WRONLY));
+    ASTIA_CHECK(fs::open_file_writable(ASTIA_AIO_O_RDWR));
+    ASTIA_CHECK(!fs::open_file_writable(ASTIA_AIO_O_ACCMODE));
+    ASTIA_CHECK(fs::open_file_readable(fs::pipe_read_endpoint_flag));
+    ASTIA_CHECK(fs::open_file_writable(fs::pipe_write_endpoint_flag));
 }
 
 ASTIA_TEST(aio_filesystem_character_device_access_mode_matches_open) {
@@ -1021,6 +1117,10 @@ ASTIA_TEST(aio_filesystem_openat_write_directory_is_eisdir) {
     char path[] = "/shared";
 
     ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_WRONLY) == -EISDIR);
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_DIRECTORY) ==
+                -EISDIR);
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_RDWR) == -EISDIR);
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_RDWR | ASTIA_AIO_O_DIRECTORY) == -EISDIR);
 }
 
 ASTIA_TEST(aio_filesystem_openat_non_directory_component_is_enotdir) {
@@ -2312,6 +2412,114 @@ ASTIA_TEST(aio_filesystem_chmod_root_bypasses_search) {
     restore_credentials();
 }
 
+ASTIA_TEST(aio_filesystem_chmod_changes_the_checked_target) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_file("/tmp/slot", 0644, uid_t{1000}, gid_t{1000});
+    set_node_identity("/tmp/slot", 7, 42);
+
+    char path[] = "/tmp/slot";
+
+    ASTIA_CHECK(submit_chmod_path(path, 0600) == 0);
+
+    const chmod_record& call = last_chmod_path();
+
+    ASTIA_CHECK(call.called);
+    ASTIA_CHECK(same_text(call.path, path));
+    ASTIA_CHECK(call.permissions.raw() == 0600);
+
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_chmod_rejects_target_swapped_after_check) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_file("/tmp/slot", 0644, uid_t{1000}, gid_t{1000});
+    set_node_identity("/tmp/slot", 7, 42);
+    set_file("/tmp/original", 0644, uid_t{1000}, gid_t{1000});
+    set_node_identity("/tmp/original", 7, 42);
+
+    chmod_swap_armed = true;
+
+    ASTIA_CHECK(fs::events::chmod_checked::add("issue1266", core::hook::priority::normal,
+                                               &swap_chmod_target));
+
+    char path[] = "/tmp/slot";
+
+    ASTIA_CHECK(submit_chmod_path(path, 0666) == -EAGAIN);
+    ASTIA_CHECK(!last_chmod_path().called);
+
+    ASTIA_CHECK(fs::node_mode("/tmp/original").permissions().raw() == 0644);
+    ASTIA_CHECK(fs::node_mode("/tmp/slot").permissions().raw() == 0777);
+
+    ASTIA_CHECK(fs::events::chmod_checked::remove("issue1266"));
+
+    chmod_swap_armed = false;
+
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_chmod_denies_non_owner) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_file("/tmp/slot", 0644, uid_t{2000}, gid_t{2000});
+    set_node_identity("/tmp/slot", 7, 42);
+
+    char path[] = "/tmp/slot";
+
+    ASTIA_CHECK(submit_chmod_path(path, 0666) == -EPERM);
+    ASTIA_CHECK(!last_chmod_path().called);
+
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_chmod_follows_final_symlink) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_node_mode("/tmp/link",
+                  fs::file_mode(fs::file_type::symlink, fs::file_permissions(0777)));
+    set_node_owner("/tmp/link", uid_t{1000}, gid_t{1000});
+    set_node_identity("/tmp/link", 7, 42);
+
+    char path[] = "/tmp/link";
+
+    ASTIA_CHECK(submit_chmod_path(path, 0600) == 0);
+    ASTIA_CHECK(last_resolve_follow_final());
+    ASTIA_CHECK(last_chmod_path().called);
+
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_chmod_changes_directory_mode) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_directory("/tmp/dir", 0755, uid_t{1000}, gid_t{1000});
+    set_node_identity("/tmp/dir", 7, 42);
+
+    char path[] = "/tmp/dir";
+
+    ASTIA_CHECK(submit_chmod_path(path, 0700) == 0);
+    ASTIA_CHECK(last_chmod_path().called);
+    ASTIA_CHECK(last_chmod_path().permissions.raw() == 0700);
+
+    restore_credentials();
+}
+
 ASTIA_TEST(aio_filesystem_fchmod_ignores_search_on_path) {
     using namespace aio::test_support;
 
@@ -2643,13 +2851,83 @@ ASTIA_TEST(aio_filesystem_statx_reports_device_rdev) {
     ASTIA_CHECK(regular.rdev == 0);
 }
 
+ASTIA_TEST(aio_filesystem_readdir_descriptor_requires_read_access) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    astia_dirent entry{};
+
+    const i32 write_only = install_descriptor(aio_test::make_open_file(
+        new aio_test::fake_file(fs::file_type::directory), ASTIA_AIO_O_WRONLY));
+
+    ASTIA_CHECK(submit_readdir(write_only, &entry, 0) == -EBADF);
+
+    clear_descriptor(write_only);
+
+    const i32 read_only = install_descriptor(aio_test::make_open_file(
+        new aio_test::fake_file(fs::file_type::directory), ASTIA_AIO_O_RDONLY));
+
+    ASTIA_CHECK(submit_readdir(read_only, &entry, 0) == 1);
+    ASTIA_CHECK(entry.namelen == 1);
+    ASTIA_CHECK(entry.name[0] == 'x');
+
+    clear_descriptor(read_only);
+
+    const i32 read_write = install_descriptor(aio_test::make_open_file(
+        new aio_test::fake_file(fs::file_type::directory), ASTIA_AIO_O_RDWR));
+
+    ASTIA_CHECK(submit_readdir(read_write, &entry, 0) == 1);
+
+    clear_descriptor(read_write);
+
+    const i32 regular = install_descriptor(aio_test::make_open_file(
+        new aio_test::fake_file(fs::file_type::regular), ASTIA_AIO_O_RDONLY));
+
+    ASTIA_CHECK(submit_readdir(regular, &entry, 0) == -ENOTDIR);
+
+    clear_descriptor(regular);
+
+    const i32 write_regular = install_descriptor(aio_test::make_open_file(
+        new aio_test::fake_file(fs::file_type::regular), ASTIA_AIO_O_WRONLY));
+
+    ASTIA_CHECK(submit_readdir(write_regular, &entry, 0) == -ENOTDIR);
+
+    clear_descriptor(write_regular);
+
+    ASTIA_CHECK(submit_readdir(regular, &entry, 0) == -EBADF);
+}
+
+ASTIA_TEST(aio_filesystem_openat_directory_read_only_readdir) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_node_mode(fs::file_mode(fs::file_type::directory, fs::file_permissions(0755)));
+    set_directory("/shared", 0755, uid_t{0}, gid_t{0});
+    set_open_file(aio_test::make_open_file(
+        new aio_test::fake_file(fs::file_type::directory), ASTIA_AIO_O_RDONLY));
+
+    char path[] = "/shared";
+
+    const i32 fd = submit_openat(path, ASTIA_AIO_O_RDONLY | ASTIA_AIO_O_DIRECTORY);
+
+    ASTIA_CHECK(fd >= 3);
+
+    astia_dirent entry{};
+
+    ASTIA_CHECK(submit_readdir(fd, &entry, 0) == 1);
+}
+
 ASTIA_TEST(aio_filesystem_readdir_reports_posix_d_type_values) {
     using namespace aio::test_support;
 
     reset_environment();
     install_current_process();
 
-    const i32 fd = install_descriptor(aio_test::make_open_file(new aio_test::fake_file));
+    const i32 fd = install_descriptor(
+        aio_test::make_open_file(new aio_test::fake_file(fs::file_type::directory)));
 
     struct type_case {
         fs::file_type type;

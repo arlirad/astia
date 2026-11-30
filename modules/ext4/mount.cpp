@@ -1698,6 +1698,10 @@ namespace astia::ext4 {
         return rc;
     }
 
+    bool mount::refuses_verity_write(const inode_record& node) const {
+        return (node.flags() & inode_verity) != 0;
+    }
+
     long mount::do_write_file(inode_record& node, const void* buffer, u32 length,
                               u64 offset) {
         if (!_writable)
@@ -1705,6 +1709,9 @@ namespace astia::ext4 {
 
         if (node.is_directory())
             return -EISDIR;
+
+        if (refuses_verity_write(node))
+            return -EPERM;
 
         if (buffer == nullptr && length != 0)
             return -EINVAL;
@@ -1916,6 +1923,13 @@ namespace astia::ext4 {
         if (node.is_directory())
             co_return static_cast<i64>(-EISDIR);
 
+        {
+            core::spinlock_guard guard(_lock);
+
+            if (refuses_verity_write(node))
+                co_return static_cast<i64>(-EPERM);
+        }
+
         if (buffer == nullptr && length != 0)
             co_return static_cast<i64>(-EINVAL);
 
@@ -2089,6 +2103,9 @@ namespace astia::ext4 {
 
         if (node.is_directory())
             return -EISDIR;
+
+        if (refuses_verity_write(node))
+            return -EPERM;
 
         const u32 block_size = _volume.block_size();
         const u64 max_blocks = extent::max_blocks(_volume, node);
@@ -2389,8 +2406,13 @@ namespace astia::ext4 {
                 if (!_writable)
                     return {};
 
-                if (do_truncate_file(node, 0) < 0 || !_volume.commit()) {
+                const long truncate_result = do_truncate_file(node, 0);
+
+                if (truncate_result < 0 || !_volume.commit()) {
                     (void) _volume.abort_transaction();
+
+                    if (error != nullptr && truncate_result < 0)
+                        *error = truncate_result;
 
                     return {};
                 }
