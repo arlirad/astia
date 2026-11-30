@@ -1,6 +1,8 @@
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
+#include <sys/time.h>
 #include <sys/uio.h>
 #include <sys/un.h>
 
@@ -453,6 +455,322 @@ static void recvfrom_matches_recvmsg_datagram_source(void) {
     close(fds[1]);
 }
 
+static void setsockopt_validates_descriptor(void) {
+    int value = 1;
+    int fd    = socket(AF_INET, SOCK_DGRAM, 0);
+
+    CHECK(fd >= 0);
+
+    if (fd < 0)
+        return;
+
+    close(fd);
+
+    errno = 0;
+
+    CHECK(setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &value, sizeof value) == -1);
+    CHECK(errno == EBADF);
+
+    errno = 0;
+
+    CHECK(setsockopt(-1, SOL_SOCKET, SO_REUSEADDR, &value, sizeof value) == -1);
+    CHECK(errno == EBADF);
+
+    fd = open("/dev/null", O_RDONLY);
+    if (fd >= 0) {
+        errno = 0;
+
+        CHECK(setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &value, sizeof value) == -1);
+        CHECK(errno == ENOTSOCK);
+
+        close(fd);
+    }
+}
+
+static void setsockopt_rejects_wrong_sizes(void) {
+    struct linger  linger  = {1, 0};
+    struct timeval timeout = {1, 0};
+
+    int value  = 1;
+    int fd     = socket(AF_INET, SOCK_DGRAM, 0);
+    int stream = socket(AF_INET, SOCK_STREAM, 0);
+
+    CHECK(fd >= 0);
+    CHECK(stream >= 0);
+
+    if (fd >= 0) {
+        errno = 0;
+
+        CHECK(setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &linger, sizeof linger) == -1);
+        CHECK(errno == EINVAL);
+
+        errno = 0;
+
+        CHECK(setsockopt(fd, SOL_SOCKET, SO_LINGER, &value, sizeof value) == -1);
+        CHECK(errno == EINVAL);
+
+        errno = 0;
+
+        CHECK(setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &value, sizeof value) == -1);
+        CHECK(errno == EINVAL);
+
+        errno = 0;
+
+        CHECK(setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &value, sizeof value) == -1);
+        CHECK(errno == EINVAL);
+
+        errno = 0;
+
+        CHECK(setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &value, 0) == -1);
+        CHECK(errno == EINVAL);
+
+        errno = 0;
+
+        CHECK(setsockopt(fd, SOL_SOCKET, SO_SNDBUF, NULL, sizeof value) == -1);
+        CHECK(errno == EFAULT);
+
+        CHECK(setsockopt(fd, SOL_SOCKET, SO_LINGER, &linger, sizeof linger) == 0);
+        CHECK(setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) == 0);
+        CHECK(setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout) == 0);
+
+        close(fd);
+    }
+
+    if (stream >= 0) {
+        errno = 0;
+
+        CHECK(setsockopt(stream, IPPROTO_TCP, TCP_NODELAY, &value, 1) == -1);
+        CHECK(errno == EINVAL);
+
+        close(stream);
+    }
+}
+
+static void setsockopt_int_options_round_trip(void) {
+    int value  = 0;
+    int one    = 1;
+    int buffer = 65536;
+    int fd     = socket(AF_INET, SOCK_DGRAM, 0);
+
+    socklen_t length;
+
+    CHECK(fd >= 0);
+
+    if (fd < 0)
+        return;
+
+    CHECK(setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one) == 0);
+
+    length = sizeof value;
+
+    CHECK(getsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &value, &length) == 0);
+    CHECK(length == sizeof value);
+    CHECK(value == 1);
+
+    CHECK(setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof one) == 0);
+
+    length = sizeof value;
+
+    CHECK(getsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &value, &length) == 0);
+    CHECK(length == sizeof value);
+    CHECK(value == 1);
+
+    CHECK(setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &one, sizeof one) == 0);
+
+    length = sizeof value;
+
+    CHECK(getsockopt(fd, SOL_SOCKET, SO_BROADCAST, &value, &length) == 0);
+    CHECK(length == sizeof value);
+    CHECK(value == 1);
+
+    CHECK(setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof one) == 0);
+
+    length = sizeof value;
+
+    CHECK(getsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &value, &length) == 0);
+    CHECK(length == sizeof value);
+    CHECK(value == 1);
+
+    CHECK(setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buffer, sizeof buffer) == 0);
+
+    length = sizeof value;
+
+    CHECK(getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &value, &length) == 0);
+    CHECK(length == sizeof value);
+    CHECK(value >= buffer);
+
+    CHECK(setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &buffer, sizeof buffer) == 0);
+
+    length = sizeof value;
+
+    CHECK(getsockopt(fd, SOL_SOCKET, SO_SNDBUF, &value, &length) == 0);
+    CHECK(length == sizeof value);
+    CHECK(value >= buffer);
+
+    close(fd);
+}
+
+static void setsockopt_structured_options_round_trip(void) {
+    struct linger  linger;
+    struct timeval timeout;
+    struct linger  set_linger  = {1, 4};
+    struct timeval set_timeout = {2, 0};
+
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+
+    socklen_t length;
+
+    CHECK(fd >= 0);
+
+    if (fd < 0)
+        return;
+
+    __builtin_memset(&linger, 0, sizeof linger);
+    __builtin_memset(&timeout, 0, sizeof timeout);
+
+    CHECK(setsockopt(fd, SOL_SOCKET, SO_LINGER, &set_linger, sizeof set_linger) == 0);
+
+    length = sizeof linger;
+
+    CHECK(getsockopt(fd, SOL_SOCKET, SO_LINGER, &linger, &length) == 0);
+    CHECK(length == sizeof linger);
+    CHECK(linger.l_onoff == 1);
+    CHECK(linger.l_linger == 4);
+
+    CHECK(setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &set_timeout, sizeof set_timeout) == 0);
+
+    length = sizeof timeout;
+
+    CHECK(getsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, &length) == 0);
+    CHECK(length == sizeof timeout);
+    CHECK(timeout.tv_sec == set_timeout.tv_sec);
+    CHECK(timeout.tv_usec == set_timeout.tv_usec);
+
+    set_timeout.tv_sec  = 1;
+    set_timeout.tv_usec = 0;
+
+    CHECK(setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &set_timeout, sizeof set_timeout) == 0);
+
+    length = sizeof timeout;
+
+    CHECK(getsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, &length) == 0);
+    CHECK(length == sizeof timeout);
+    CHECK(timeout.tv_sec == set_timeout.tv_sec);
+    CHECK(timeout.tv_usec == set_timeout.tv_usec);
+
+    close(fd);
+}
+
+static void setsockopt_tcp_options_round_trip(void) {
+    int fd    = socket(AF_INET, SOCK_STREAM, 0);
+    int one   = 1;
+    int idle  = 60;
+    int inter = 30;
+    int count = 5;
+    int value = 0;
+
+    socklen_t length;
+
+    CHECK(fd >= 0);
+
+    if (fd < 0)
+        return;
+
+    CHECK(setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one) == 0);
+
+    length = sizeof value;
+
+    CHECK(getsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &value, &length) == 0);
+    CHECK(length == sizeof value);
+    CHECK(value == 1);
+
+    CHECK(setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof idle) == 0);
+
+    length = sizeof value;
+
+    CHECK(getsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &value, &length) == 0);
+    CHECK(length == sizeof value);
+    CHECK(value == idle);
+
+    CHECK(setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &inter, sizeof inter) == 0);
+
+    length = sizeof value;
+
+    CHECK(getsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &value, &length) == 0);
+    CHECK(length == sizeof value);
+    CHECK(value == inter);
+
+    CHECK(setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof count) == 0);
+
+    length = sizeof value;
+
+    CHECK(getsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &value, &length) == 0);
+    CHECK(length == sizeof value);
+    CHECK(value == count);
+
+    close(fd);
+}
+
+static void setsockopt_reuseaddr_allows_rebind(void) {
+    int first  = socket(AF_INET, SOCK_DGRAM, 0);
+    int second = socket(AF_INET, SOCK_DGRAM, 0);
+    int third  = socket(AF_INET, SOCK_DGRAM, 0);
+    int one    = 1;
+
+    struct sockaddr_in address;
+
+    CHECK(first >= 0);
+    CHECK(second >= 0);
+    CHECK(third >= 0);
+
+    if (first < 0 || second < 0 || third < 0)
+        goto out;
+
+    CHECK(setsockopt(first, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one) == 0);
+    CHECK(setsockopt(second, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one) == 0);
+
+    if (bind_loopback_ephemeral(first, &address) != 0) {
+        CHECK(0);
+
+        goto out;
+    }
+
+    CHECK(bind(second, (struct sockaddr*) &address, sizeof address) == 0);
+
+    errno = 0;
+
+    CHECK(bind(third, (struct sockaddr*) &address, sizeof address) == -1);
+    CHECK(errno == EADDRINUSE);
+
+out:
+
+    if (first >= 0)
+        close(first);
+
+    if (second >= 0)
+        close(second);
+
+    if (third >= 0)
+        close(third);
+}
+
+static void setsockopt_unsupported_option(void) {
+    int value = 1;
+    int fd    = socket(AF_INET, SOCK_DGRAM, 0);
+
+    CHECK(fd >= 0);
+
+    if (fd < 0)
+        return;
+
+    errno = 0;
+
+    CHECK(setsockopt(fd, SOL_SOCKET, 0x7fff, &value, sizeof value) == -1);
+    CHECK(errno == ENOPROTOOPT);
+
+    close(fd);
+}
+
 int main(void) {
     int fds[2] = {-1, -1};
     int value  = 0;
@@ -460,6 +778,14 @@ int main(void) {
     socklen_t length;
 
     int regular;
+
+    setsockopt_validates_descriptor();
+    setsockopt_rejects_wrong_sizes();
+    setsockopt_int_options_round_trip();
+    setsockopt_structured_options_round_trip();
+    setsockopt_tcp_options_round_trip();
+    setsockopt_reuseaddr_allows_rebind();
+    setsockopt_unsupported_option();
 
     sendto_null_destination_connected();
     sendto_null_destination_unconnected();
