@@ -21,7 +21,11 @@ static int start_daemond(void) {
 int main(void) {
     const int daemond = start_daemond();
 
-    char* argv[] = {(char*) "/bin/zsh", (char*) "-f", (char*) "-i", NULL};
+    /* Monitor mode off: a parked AIO console read is resumed in another
+     * process's context, so zsh's foreground pgrp check would fail and the
+     * read would return EIO.  Keep the shell in the inherited process group
+     * until the AIO context is fixed. */
+    char* argv[] = {(char*) "/bin/zsh", (char*) "-f", (char*) "-i", (char*) "+m", NULL};
     char* envp[] = {(char*) "HOME=/", (char*) "PATH=/bin", (char*) "TERM=xterm", NULL};
 
     const int child = spawnve("/bin/zsh", argv, envp);
