@@ -2,6 +2,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/uio.h>
 #include <sys/un.h>
 
@@ -80,57 +81,57 @@ int getsockopt(int fd, int level, int option, void* value, socklen_t* length) {
     return 0;
 }
 
-/*
- * The AF_INET transport owns socket options in the TCP/UDP modules.  Until
- * that path grows an AIO op, accept the options the HTTP clients set and
- * reject the rest; returning failure here would only produce noisy logs.
- */
-int setsockopt(int fd, int level, int option, const void* value, socklen_t length) {
-    if (fd < 0 || value == NULL) {
-        errno = value == NULL ? EFAULT : EBADF;
-
-        return -1;
-    }
-
-    if (length != sizeof(int)) {
-        errno = EINVAL;
-
-        return -1;
-    }
-
+static socklen_t socket_option_size(int level, int option) {
     if (level == SOL_SOCKET) {
         switch (option) {
+        case SO_LINGER:
+            return sizeof(struct linger);
+        case SO_RCVTIMEO:
+        case SO_SNDTIMEO:
+            return sizeof(struct timeval);
         case SO_KEEPALIVE:
-            return r(__astia_fio_setsockopt(fd, level, option, value, sizeof(int)));
         case SO_REUSEADDR:
         case SO_REUSEPORT:
         case SO_BROADCAST:
         case SO_RCVBUF:
         case SO_SNDBUF:
-        case SO_LINGER:
-        case SO_RCVTIMEO:
-        case SO_SNDTIMEO:
-            return 0;
+            return sizeof(int);
         default:
-            break;
+            return 0;
         }
     }
-    else if (level == IPPROTO_TCP) {
+
+    if (level == IPPROTO_TCP) {
         switch (option) {
+        case TCP_NODELAY:
         case TCP_KEEPIDLE:
         case TCP_KEEPINTVL:
         case TCP_KEEPCNT:
-            return r(__astia_fio_setsockopt(fd, level, option, value, sizeof(int)));
-        case TCP_NODELAY:
-            return 0;
+            return sizeof(int);
         default:
-            break;
+            return 0;
         }
     }
 
-    errno = ENOPROTOOPT;
+    return 0;
+}
 
-    return -1;
+int setsockopt(int fd, int level, int option, const void* value, socklen_t length) {
+    const socklen_t expected = socket_option_size(level, option);
+
+    if (value == NULL) {
+        errno = EFAULT;
+
+        return -1;
+    }
+
+    if (expected != 0 && length != expected) {
+        errno = EINVAL;
+
+        return -1;
+    }
+
+    return r(__astia_fio_setsockopt(fd, level, option, value, length));
 }
 
 static unsigned int fill_address(const astia_sockaddr* in, struct sockaddr* out,
@@ -263,7 +264,6 @@ static unsigned int fill_address(const astia_sockaddr* in, struct sockaddr* out,
 
         if (out != NULL && capacity > 0) {
             unsigned int copied = sizeof address;
-
             if (copied > capacity)
                 copied = capacity;
 
