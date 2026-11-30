@@ -852,6 +852,16 @@ transitions.
   `pg_notify(@channel, @payload)` SQL, JSON payload limited to
   scope/name/version, background listener with bounded exponential backoff and
   clean cancellation, and no startup database connection in InMemory mode.
+- Publication deadline: the publisher links the caller token with a 2-second
+  deadline but keeps the two causes distinct. Caller cancellation rethrows
+  `OperationCanceledException` before any deadline mapping. A deadline expiry is
+  a timeout: it is logged at warning, the `pg_notify` is retried once with a
+  fresh 2-second deadline, and a second expiry logs a warning and throws
+  `PackageCacheInvalidationPublishTimeoutException` instead of surfacing as
+  cancellation. A timed-out invalidation can leave other instances serving stale
+  entries until their cache TTL expires, so the failure is never silent. The
+  notifier still contains it after the local invalidation so a successful package
+  write is not turned into a failure.
 - InMemory: process-local invalidation only; the absolute TTL remains the
   bounded staleness fallback, and no external cache dependency is added.
 - Tests: two cache instances invalidate through an injectable bus seam; local
@@ -859,7 +869,9 @@ transitions.
   concurrent, and out-of-order events are harmless; an unavailable publisher
   does not break the write path; a deterministic delayed publisher proves
   signature notification completes before external publication and publication
-  notification follows it; Postgres payload/channel unit tests; and an opt-in
+  notification follows it; publisher tests prove caller cancellation returns
+  promptly as cancellation while a deadline expiry retries once and surfaces a
+  distinct timeout; Postgres payload/channel unit tests; and an opt-in
   live PostgreSQL integration test skipped unless
   `PKGSRV_TEST_POSTGRES_CONNECTION` is set.
 - Package domain events now use the durable transactional outbox from

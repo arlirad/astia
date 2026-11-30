@@ -19,7 +19,9 @@ public sealed class PostgresPackageCacheInvalidationIntegrationTests
             dataSource,
             invalidator,
             NullLogger<PostgresPackageCacheInvalidationListener>.Instance);
-        var publisher = new PostgresPackageCacheInvalidationPublisher(dataSource);
+        var publisher = new PostgresPackageCacheInvalidationPublisher(
+            dataSource,
+            NullLogger<PostgresPackageCacheInvalidationPublisher>.Instance);
 
         await listener.StartAsync(CancellationToken.None);
 
