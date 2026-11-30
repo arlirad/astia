@@ -32,6 +32,19 @@ The table itself is published through `rcu::vector`: packet paths pin a
 snapshot and never take the writer lock, while control-plane writers
 clone-and-swap under the writer lock.
 
+Family rules are not compiled into the core. Each protocol module registers a
+`net::address_helper` for the families it owns (`ip::inet_address_helper` in
+`ip.km` for IPv4): address width, the protocol id that carries the family, and
+whether the all-ones and all-zero forms mean limited broadcast and wildcard.
+Route lookup, `select_route()` and the netlink family translation ask the
+registry, so a new family is a new module plus one registration rather than an
+edit to the routing core.
+
+The legacy `<net/if.h>` ioctls (`SIOCGIFADDR`, `SIOCSIFFLAGS`, ...) are not
+part of the kernel: libc translates them into the netlink messages above.  The
+kernel has one network control plane, and `struct ifreq` stays a userspace
+ABI.
+
 ## Packet ownership
 
 An RX `packet_view` is borrowed. Its segments and recycle token are valid only
@@ -84,10 +97,10 @@ uses the net registry only and has no device-file adapter.
 `astia::net::control` is the single mutation and snapshot surface for live
 interface state.  The kernel registers an `AF_NETLINK` datagram factory in the
 generic `fs::socketer` table; `netctl` sends fixed Astia messages and receives
-one reply per record from a dump.  The AIO `ioctl` fence accepts the legacy
-`SIOCGIF*`/`SIOCSIF*` requests and calls the same control operations, so
-`ifconfig`-style clients do not need a second implementation.  Mutations
-require effective UID 0.
+one reply per record from a dump.  Mutations require effective UID 0.  The
+legacy `<net/if.h>` ioctls (`SIOCGIF*`/`SIOCSIF*`) are a libc compatibility
+shim over those messages, not a kernel path: `ifconfig`-style clients keep
+working without a second control plane.
 
 Network devices name themselves through `netdev::set_name`, exactly like the
 other `dev::device` objects.  The RTL8139 driver uses the typed shared
