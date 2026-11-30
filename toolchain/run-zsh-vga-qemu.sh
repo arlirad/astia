@@ -275,11 +275,12 @@ test -x "$work/root/bin/zsh"
 test -f "$work/root/etc/zshenv"
 (cd "$work/root" && find mod sbin bin etc -print |
     "$cpio" -o --format=newc --quiet) >"$work/initrd.cpio"
+initrd=$("$root/toolchain/compress-initrd.sh" "$work/initrd.cpio")
 
 rm -rf "$work/grub"
 mkdir -p "$work/grub/boot/grub"
 cp "$kernel" "$work/grub/boot/astiakrn"
-cp "$work/initrd.cpio" "$work/grub/boot/initrd.cpio"
+cp "$initrd" "$work/grub/boot/initrd.cpio"
 cat >"$work/grub/boot/grub/grub.cfg" <<'EOF'
 set timeout=0
 set default=0
@@ -332,7 +333,7 @@ if [ "$nano_enabled" = 1 ] || [ -n "$nano_binary" ]; then
     fi
 fi
 if [ "$fallback" = serial ]; then
-    set -- "$@" --kernel "$kernel" --initrd "$work/initrd.cpio"
+    set -- "$@" --kernel "$kernel" --initrd "$initrd"
 fi
 exec python3 "$root/toolchain/zsh-vga-harness.py" \
     --qemu "$qemu" --iso "$iso" --display "$display" \
