@@ -173,7 +173,9 @@ def main():
         command = [
             args.qemu, "-m", "128M", "-kernel", args.kernel,
             "-initrd", args.initrd, "-serial", "pty", "-display", "none",
-            "-monitor", "none", "-device", "isa-debug-exit", "-no-reboot",
+            "-monitor", "none", "-device", "rtl8139,netdev=net0",
+            "-netdev", "user,id=net0", "-device", "isa-debug-exit",
+            "-no-reboot",
         ]
         process = subprocess.Popen(command, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT)

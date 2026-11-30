@@ -332,6 +332,22 @@ compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
     -o "$work/pty-test" "$zsh_build/astia/image/crt0.o" "$work/pty-test.o" \
     "$sysroot/lib/libastia_libc.a" "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
 
+daemond_objects=
+for daemond_source in daemond.c units.c stop.c reply.c; do
+    daemond_object=$work/daemond-${daemond_source%.c}.o
+
+    compile_flags -fno-builtin -nostdinc \
+        -isystem "$resource_dir/include" -isystem "$sysroot/include" \
+        -I "$root/daemond" \
+        -c -o "$daemond_object" "$root/daemond/$daemond_source"
+    daemond_objects="$daemond_objects $daemond_object"
+done
+# shellcheck disable=SC2086
+compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
+    -Wl,-e,_start -Wl,-Ttext-segment=0x40000000 \
+    -o "$work/daemond" "$zsh_build/astia/image/crt0.o" $daemond_objects \
+    "$sysroot/lib/libastia_libc.a" "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
+
 for runtime in "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"; do
     if [ ! -f "$runtime" ]; then
         echo "dev initrd is missing the dynamic runtime: $runtime" >&2
@@ -340,6 +356,7 @@ for runtime in "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"; do
     fi
 done
 
+cp "$work/daemond" "$work/root/sbin/daemond"
 cp "$work/runner" "$work/root/sbin/init"
 if [ "$line_reader" = 1 ]; then
     cp "$work/line-reader-runner" "$work/root/sbin/init"
@@ -358,8 +375,19 @@ fi
 if [ -n "$wget_binary" ]; then
     cp "$wget_binary" "$work/root/bin/wget"
 fi
+mkdir -p "$work/root/etc/daemond"
 cat > "$work/root/etc/zshenv" <<'EOF'
 PS1='ASTIA_READY> '
+EOF
+cat > "$work/root/etc/dhcpcd.yaml" <<'EOF'
+interfaces:
+  eth0:
+    auto: yes
+EOF
+cat > "$work/root/etc/daemond/dhcpcd.yaml" <<'EOF'
+description: DHCP client
+exec: /bin/dhcpcd
+restart: on-failure
 EOF
 
 if [ -n "$dev_initrd_build_root" ]; then
@@ -368,6 +396,7 @@ if [ -n "$dev_initrd_build_root" ]; then
         "$work/root/etc/ssl/certs/ca-certificates.crt"
 fi
 test -x "$work/root/sbin/init"
+test -x "$work/root/sbin/daemond"
 test -x "$work/root/bin/zsh"
 test -f "$work/root/etc/zshenv"
 if command -v readelf >/dev/null 2>&1; then
@@ -405,5 +434,10 @@ if [ "$harness" = 1 ]; then
 fi
 
 echo "Starting Astia zsh interactive session; type exit to stop QEMU." >&2
+if [ ! -t 0 ]; then
+    echo "run-zsh-qemu.sh: stdin is not a terminal; zsh will see a console hangup." >&2
+    echo "Use a real terminal (ssh -t), -serial pty, or toolchain/zsh-pty-harness.py." >&2
+fi
 exec "$qemu" -m 128M -kernel "$kernel" -initrd "$work/initrd.cpio" \
+    -device rtl8139,netdev=net0 -netdev user,id=net0 \
     -serial stdio -display none -monitor none -no-reboot
