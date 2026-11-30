@@ -59,6 +59,8 @@ extern FILE* stdout;
 extern FILE* stderr;
 
 #define EOF (-1)
+#define P_tmpdir "/tmp"
+
 #define BUFSIZ 4096
 
 #define SEEK_SET 0
