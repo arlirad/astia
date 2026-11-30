@@ -103,7 +103,8 @@ In `kernel/`, `modules/`, and `libc/`:
 - `<string>` or `<string_view>` in kernel/module production translation units
 - free functions named `string_*` other than the documented C-string
   `string_equal(const char*, const char*)`
-- introducing a `using namespace astia;` next to `using namespace std;`
+- the namespace pairing rule: introducing both `using namespace astia;` and
+  `using namespace std;` in the same file, even in different scopes
 
 ## Guard
 
@@ -114,8 +115,10 @@ list. It fails on the retired `string_*` view helpers, on the forbidden
 aliases (`using` declarations, `#define` macros, and alternative owning
 types), on `<string>`/`std::string` in kernel and module production sources,
 and on any `astia::string` qualifier, so the owning type can only be named
-through `astia::strings`. `tools/test_check_string_naming.sh` proves each
-forbidden name is caught and that adding one here makes the guard fail.
+through `astia::strings`. The namespace pairing rule is structural rather
+than a list of names, so the checker tests for it directly. The self-test
+proves each forbidden name is caught, exercises both halves of the namespace
+pairing rule, and shows that adding a name here makes the guard fail.
 
 ## Example
 

@@ -50,6 +50,8 @@ git -C "$fixture" add .
 git -C "$fixture" commit --quiet -m fixture
 
 probe="$fixture/kernel/include/astia/probe.hpp"
+probe_second="$fixture/kernel/include/astia/probe_second.hpp"
+cases=0
 
 run_fixture() {
     ( cd "$fixture" && tools/check_string_naming.sh )
@@ -60,14 +62,25 @@ set_probe() {
     git -C "$fixture" add -A
 }
 
+set_probe_second() {
+    printf '%s\n' "$1" >"$probe_second"
+    git -C "$fixture" add -A
+}
+
 clear_probe() {
     rm -f "$probe"
+    git -C "$fixture" add -A
+}
+
+clear_probe_second() {
+    rm -f "$probe_second"
     git -C "$fixture" add -A
 }
 
 expect_pass() {
     local label="$1"
     local output
+    cases=$((cases + 1))
     if ! output="$(run_fixture 2>&1)"; then
         printf '%s\n' "$output" >&2
         die "$label: checker rejected a compliant tree"
@@ -78,6 +91,7 @@ expect_fail() {
     local label="$1"
     local needle="$2"
     local output
+    cases=$((cases + 1))
     if output="$(run_fixture 2>&1)"; then
         die "$label: checker accepted a forbidden name"
     fi
@@ -148,6 +162,38 @@ for alternative in basic_string small_string text string_buffer; do
     clear_probe
 done
 
+set_probe 'using namespace astia;
+using namespace std;'
+expect_fail 'namespace pairing rule in one file' 'namespace pairing rule'
+clear_probe
+
+set_probe 'namespace astia {
+using namespace std;
+}
+namespace detail {
+using namespace astia;
+}'
+expect_fail 'namespace pairing rule across scopes' 'namespace pairing rule'
+clear_probe
+
+set_probe 'using namespace astia;'
+expect_pass 'using namespace astia alone'
+clear_probe
+
+set_probe 'using namespace std;'
+expect_pass 'using namespace std alone'
+clear_probe
+
+set_probe 'using namespace astia;'
+set_probe_second 'using namespace std;'
+expect_pass 'namespace directives in separate files'
+clear_probe_second
+clear_probe
+
+set_probe 'using wrong_namespace = astia::string;'
+expect_fail 'owning type in the wrong namespace' 'astia::strings'
+clear_probe
+
 expect_pass 'compliant fixture after probes'
 
 set_probe 'using mystring = astia::strings::string;'
@@ -169,4 +215,4 @@ expect_fail 'missing Forbidden section' 'no forbidden aliases parsed'
 ( cd "$repo_root" && tools/check_string_naming.sh ) >/dev/null ||
     die 'checker rejects the current tree'
 
-printf 'string naming check tests: passed\n'
+printf 'string naming check tests: passed (%s cases)\n' "$cases"
