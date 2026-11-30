@@ -8,7 +8,9 @@
 # The forbidden alias, macro, and alternative-type names are parsed out of the
 # "Forbidden" section of docs/7/strings.md, so the documentation is the single
 # source of truth and the guard cannot drift from it. The namespace pairing
-# rule is structural rather than a name list, so it is matched directly. Pass
+# rule is structural rather than a name list, so it is matched directly. Every
+# C and C++ function declarator named string_* is discovered from the sources
+# and headers, and the permitted names are parsed from the same section. Pass
 # --print-derived to print the parsed lists instead of checking.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
@@ -58,9 +60,17 @@ second_types=$(printf '%s\n' "$forbidden" |
     grep -o '`[A-Za-z_][A-Za-z0-9_]*`' |
     tr -d '`' || :)
 
+# Function names permitted by the "functions named `string_*`" bullet, such as
+# `string_equal(const char*, const char*)`.
+functions=$(printf '%s\n' "$forbidden" |
+    grep -F 'functions named' |
+    grep -o '`string_[A-Za-z0-9_]*(' |
+    tr -d '`(' || :)
+
 [ -n "${aliases}" ] || die "no forbidden aliases parsed from ${doc}"
 [ -n "${macros}" ] || die "no forbidden macros parsed from ${doc}"
 [ -n "${second_types}" ] || die "no alternative string types parsed from ${doc}"
+[ -n "${functions}" ] || die "no permitted string_ functions parsed from ${doc}"
 
 alternation() {
     awk 'NR > 1 { printf "|" } { printf "%s", $0 }'
@@ -78,12 +88,167 @@ if [ "${1:-}" = "--print-derived" ]; then
     printf '%s\n' "${aliases}" | sed 's/^/alias: /'
     printf '%s\n' "${macros}" | sed 's/^/macro: /'
     printf '%s\n' "${second_types}" | sed 's/^/second-type: /'
+    printf '%s\n' "${functions}" | sed 's/^/function: /'
     exit 0
 fi
 
-if matches=$(git grep -nE '\bstring_\b|\bstring_(starts_with|compare|before_nul)\b' -- \
-        kernel modules libc); then
-    fail "string_-prefixed vocabulary is retired (docs/7/strings.md):" "$matches"
+# Discover every C and C++ function declarator named string_* in the sources
+# and headers. Comments, string and character literals, preprocessing
+# directives, and identifiers that are not followed by a parameter list are
+# skipped, so types, variables, enumerators, and macros are not candidates. A
+# declarator is recognised by the type-like token before the name.
+function_name_files=$(git grep -l -F 'string_' -- kernel modules libc 2>/dev/null |
+    grep -E '\.(c|h|cc|cpp|cxx|hpp|hxx|hh|inl|ipp)$' || :)
+if [ -n "${function_name_files}" ]; then
+    matches=$(printf '%s\n' "${function_name_files}" |
+        xargs awk -v allow="${functions}" '
+            BEGIN {
+                n = split(allow, names, "\n")
+                for (i = 1; i <= n; i++)
+                    allowed[names[i]] = 1
+                n = split("return else case throw new delete sizeof alignof if while for switch do goto co_return co_await co_yield and or not xor requires operator", bad, " ")
+                for (i = 1; i <= n; i++)
+                    badword[bad[i]] = 1
+            }
+
+            FNR == 1 {
+                in_comment = 0
+                in_directive = 0
+                prev1 = ""
+                prev2 = ""
+                prev1_line = 0
+            }
+
+            function note(tok, ln) {
+                prev2 = prev1
+                prev1 = tok
+                prev1_line = ln
+            }
+
+            function candidate() {
+                if (prev1 !~ /^string_[A-Za-z0-9_]+$/)
+                    return
+                if (prev1 in allowed)
+                    return
+                if (prev2 == "" || (prev2 in badword))
+                    return
+                if (prev2 ~ /^[A-Za-z_][A-Za-z0-9_]*$/ || prev2 == "*" ||
+                    prev2 == "&" || prev2 == ">")
+                    printf "%s:%d: %s\n", FILENAME, prev1_line, prev1
+            }
+
+            {
+                line = FNR
+                text = $0
+
+                if (!in_comment && text ~ /^[[:space:]]*#/) {
+                    if (text ~ /\\[[:space:]]*$/)
+                        in_directive = 1
+                    next
+                }
+
+                if (in_directive) {
+                    if (text !~ /\\[[:space:]]*$/)
+                        in_directive = 0
+                    next
+                }
+
+                n = length(text)
+                i = 1
+                pchar = ""
+                while (i <= n) {
+                    c = substr(text, i, 1)
+                    two = substr(text, i, 2)
+
+                    if (in_comment) {
+                        if (two == "*/") {
+                            in_comment = 0
+                            i += 2
+                        } else {
+                            i++
+                        }
+                        continue
+                    }
+
+                    if (two == "/*") {
+                        in_comment = 1
+                        i += 2
+                        continue
+                    }
+
+                    if (two == "//")
+                        break
+
+                    if (c == "\"") {
+                        i++
+                        while (i <= n) {
+                            d = substr(text, i, 1)
+                            if (d == "\\") {
+                                i += 2
+                                continue
+                            }
+                            i++
+                            if (d == "\"")
+                                break
+                        }
+                        note("\"", line)
+                        pchar = "\""
+                        continue
+                    }
+
+                    if (c == "\047" && !(pchar ~ /[A-Za-z0-9_]/)) {
+                        i++
+                        while (i <= n) {
+                            d = substr(text, i, 1)
+                            if (d == "\\") {
+                                i += 2
+                                continue
+                            }
+                            i++
+                            if (d == "\047")
+                                break
+                        }
+                        note("\047", line)
+                        pchar = "\047"
+                        continue
+                    }
+
+                    if (c ~ /[A-Za-z0-9_]/) {
+                        j = i
+                        while (j <= n && substr(text, j, 1) ~ /[A-Za-z0-9_]/)
+                            j++
+                        note(substr(text, i, j - i), line)
+                        pchar = substr(text, j - 1, 1)
+                        i = j
+                        continue
+                    }
+
+                    if (c ~ /[[:space:]]/) {
+                        i++
+                        continue
+                    }
+
+                    if (two == "->" || two == "::" || two == "&&" ||
+                        two == "||" || two == "<<" || two == ">>") {
+                        note(two, line)
+                        pchar = substr(two, 2, 1)
+                        i += 2
+                        continue
+                    }
+
+                    if (c == "(")
+                        candidate()
+
+                    note(c, line)
+                    pchar = c
+                    i++
+                }
+            }
+        ')
+    if [ -n "${matches}" ]; then
+        fail "string_-prefixed functions are retired except ${functions} (docs/7/strings.md):" \
+            "${matches}"
+    fi
 fi
 
 if matches=$(git grep -nE '#[[:space:]]*include[[:space:]]*<(string|string_view)>|std::string' -- \

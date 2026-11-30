@@ -105,7 +105,7 @@ In `kernel/`, `modules/`, and `libc/`:
 - a second owning string type in namespace astia: `basic_string`,
   `small_string`, `text`, `string_buffer`
 - `<string>` or `<string_view>` in kernel/module production translation units
-- free functions named `string_*` other than the documented C-string
+- functions named `string_*` other than the documented C-string
   `string_equal(const char*, const char*)`
 - the namespace pairing rule: introducing both `using namespace astia;` and
   `using namespace std;` in the same file, even in different scopes
@@ -115,14 +115,27 @@ In `kernel/`, `modules/`, and `libc/`:
 `tools/check_string_naming.sh` enforces the rules above and runs in
 `.github/workflows/kernel-ci.yml`. It parses the forbidden alias, macro, and
 second-owning-type names out of this section, so this file remains the only
-list. It fails on the retired `string_*` view helpers, on the forbidden
-aliases (`using` declarations, `#define` macros, and alternative owning
-types), on `<string>`/`std::string` in kernel and module production sources,
-and on any `astia::string` qualifier, so the owning type can only be named
-through `astia::strings`. The namespace pairing rule is structural rather
-than a list of names, so the checker tests for it directly. The self-test
-proves each forbidden name is caught, exercises both halves of the namespace
-pairing rule, and shows that adding a name here makes the guard fail.
+list. It fails on the forbidden aliases (`using` declarations, `#define`
+macros, and alternative owning types), on `<string>`/`std::string` in kernel
+and module production sources, and on any `astia::string` qualifier, so the
+owning type can only be named through `astia::strings`.
+
+Function-candidate discovery is declared rather than left to a bare grep: every
+C or C++ function declarator whose name matches `string_[A-Za-z0-9_]*` in a
+source or header under `kernel/`, `modules/`, or `libc/` is a candidate.
+Sources and headers are the `.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hpp`, `.hxx`,
+`.hh`, `.inl`, and `.ipp` files tracked in those trees. Comments, string and
+character literals, preprocessing directives, and identifiers that are not
+followed by a parameter list are not candidates, so a local variable, a macro,
+a type such as `string_view`, or an enumerator never trips the check. The
+permitted candidate names are parsed out of the `string_*` bullet above, so
+only `string_equal` passes until another name is documented there. The
+namespace pairing rule is structural rather than a list of names, so the
+checker tests for it directly. The self-test proves each forbidden name is
+caught, exercises the function discovery in headers, sources, and C files,
+shows that comments, literals, macros, variables, other prefixes, and the
+documented `string_equal` do not trip it, exercises both halves of the
+namespace pairing rule, and shows that adding a name here makes the guard fail.
 
 ## Example
 

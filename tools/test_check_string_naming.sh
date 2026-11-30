@@ -77,6 +77,19 @@ clear_probe_second() {
     git -C "$fixture" add -A
 }
 
+write_fixture_file() {
+    local path="$1"
+    local content="$2"
+    mkdir -p "$(dirname "$path")"
+    printf '%s\n' "$content" >"$path"
+    git -C "$fixture" add -A
+}
+
+remove_fixture_file() {
+    rm -f "$1"
+    git -C "$fixture" add -A
+}
+
 expect_pass() {
     local label="$1"
     local output
@@ -89,19 +102,22 @@ expect_pass() {
 
 expect_fail() {
     local label="$1"
-    local needle="$2"
-    local output
+    shift
+    local output needle
+    local -a needles=("$@")
     cases=$((cases + 1))
     if output="$(run_fixture 2>&1)"; then
         die "$label: checker accepted a forbidden name"
     fi
-    case "$output" in
-        *"$needle"*) ;;
-        *)
-            printf '%s\n' "$output" >&2
-            die "$label: failure did not mention $needle"
-            ;;
-    esac
+    for needle in "${needles[@]}"; do
+        case "$output" in
+            *"$needle"*) ;;
+            *)
+                printf '%s\n' "$output" >&2
+                die "$label: failure did not mention $needle"
+                ;;
+        esac
+    done
 }
 
 sorted_lines() {
@@ -136,6 +152,8 @@ assert_list 'macros' "$(derived_list macro)" \
     'string string_'
 assert_list 'alternative types' "$(derived_list second-type)" \
     'basic_string small_string string_buffer text'
+assert_list 'permitted functions' "$(derived_list function)" \
+    'string_equal'
 
 for alias in String str astia_string string_; do
     set_probe "using ${alias} = astia::strings::string;"
@@ -188,6 +206,92 @@ set_probe 'using namespace astia;'
 set_probe_second 'using namespace std;'
 expect_pass 'namespace directives in separate files'
 clear_probe_second
+clear_probe
+
+# Function discovery: every string_* function declarator is a candidate, in
+# headers and sources, C and C++, static or not, across line breaks, and with
+# attributes.
+rule='string_-prefixed functions are retired'
+
+set_probe 'void string_append();'
+expect_fail 'undocumented function declaration in a header' "$rule" 'string_append'
+clear_probe
+
+write_fixture_file "$fixture/kernel/src/probe.cpp" \
+'namespace probe {
+
+bool string_copy(const char* input) {
+    return input != nullptr;
+}
+
+}'
+expect_fail 'undocumented function definition in a source' "$rule" 'string_copy'
+remove_fixture_file "$fixture/kernel/src/probe.cpp"
+
+write_fixture_file "$fixture/kernel/src/probe.cpp" \
+'static int string_cmp(const char* lhs, const char* rhs) {
+    return lhs == rhs;
+}'
+expect_fail 'undocumented static function' "$rule" 'string_cmp'
+remove_fixture_file "$fixture/kernel/src/probe.cpp"
+
+write_fixture_file "$fixture/libc/src/probe.c" \
+'int string_hash(const char* input);'
+expect_fail 'undocumented function in a C source' "$rule" 'string_hash'
+remove_fixture_file "$fixture/libc/src/probe.c"
+
+write_fixture_file "$fixture/modules/probe/probe.cpp" \
+'void string_module_helper();'
+expect_fail 'undocumented function in a module' "$rule" 'string_module_helper'
+remove_fixture_file "$fixture/modules/probe/probe.cpp"
+
+set_probe '[[nodiscard]] char* string_dup(const char* input);'
+expect_fail 'undocumented function with an attribute' "$rule" 'string_dup'
+clear_probe
+
+set_probe 'bool
+string_trim(const char* input);'
+expect_fail 'undocumented function split across lines' "$rule" 'string_trim'
+clear_probe
+
+# False-positive controls: only function declarators are candidates.
+set_probe 'void probe() {
+    int string_count = 0;
+    const char* local_string_name = nullptr;
+    (void)string_count;
+    (void)local_string_name;
+}'
+expect_pass 'local variables containing string_'
+clear_probe
+
+set_probe '#define string_buf_size 16
+#define string_helper(x) ((x) + string_buf_size)'
+expect_pass 'macros containing string_'
+clear_probe
+
+set_probe '// void string_append();
+/* bool string_copy(const char*); */'
+expect_pass 'comments containing string_'
+clear_probe
+
+set_probe 'const char* text = "void string_hash(const char*);";'
+expect_pass 'string literals containing string_'
+clear_probe
+
+set_probe 'bool string_equal(const char* lhs, const char* rhs);'
+expect_pass 'the documented string_equal function'
+clear_probe
+
+set_probe 'bool my_string_foo(int value);
+bool astia_string_bar(int value);
+bool xstring_baz(int value);'
+expect_pass 'functions with another prefix'
+clear_probe
+
+set_probe 'string_view view{nullptr, 0};
+auto cast = string_view(nullptr, 0);
+astia::strings::string value;'
+expect_pass 'string_view type usage'
 clear_probe
 
 set_probe 'using wrong_namespace = astia::string;'
