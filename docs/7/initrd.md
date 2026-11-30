@@ -90,3 +90,30 @@ container and the compressed/normalized byte counts, never raw addresses.
 
 Host fixtures are generated with `gzip` and `zstd`; those host tools are test
 and packaging dependencies only, never kernel runtime dependencies.
+
+## Writable development root
+
+A development image can boot with a writable `/` without giving up the
+immutable archive.  When the archive contains the non-empty regular file
+`etc/astia/dev-root`, `kernel/src/fs/initrd_init.cpp` mounts the `overlay`
+filesystem at `/` instead of mounting the `initrd` filesystem directly:
+
+- the initrd stays the lower, read-only layer;
+- a private tmpfs mount is the upper layer, owned by the overlay mount;
+- the first write to an existing file copies its bytes and metadata into the
+  upper layer, then operates there;
+- deleting a lower node records a whiteout, so the name disappears while the
+  archive is untouched;
+- creating, renaming, linking, chmod and chown all publish into the upper
+  layer, and a path that only exists in the lower layer is copied up first.
+
+The model is deliberately shallow.  Directory renames that would have to
+merge lower children fail with `-EXDEV` (the same policy as overlayfs without
+redirect directories).  Copy-up is bounded by the tmpfs per-file capacity
+(`tmpfs_max_pages`, currently 64 pages = 256 KiB); larger lower files cannot
+be opened for writing.  `/tmp` remains its own tmpfs mount, so ordinary
+scratch files do not consume overlay capacity.
+
+Production and test archives do not ship the marker, so their root keeps
+reporting `-EROFS` for every mutation.  `toolchain/run-zsh-qemu.sh` writes the
+marker only into the image it packs for `dev_initrd`.
