@@ -26,7 +26,7 @@ gateway carries it as `via GW`:
 
 ```text
 1:	eth0	ethernet	1500	admin-up,up	52:54:00:12:34:56
-	inet:	192.168.0.77/24 via 192.168.0.1
+	inet:	192.0.2.10/24 via 192.0.2.1
 ```
 
 `link` prints the interface lines only; `addr` prints the same nested tree.
