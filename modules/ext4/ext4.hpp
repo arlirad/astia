@@ -116,7 +116,7 @@ namespace astia::ext4 {
         static bool test_set_quota_reconcile_failure(bool enabled);
 #endif
 
-        long mkdir(const char* path, fs::file_mode mode) override;
+        long mkdir(const char* path, const fs::creation_attributes& attributes) override;
         long unlink(const char* path, bool directory) override;
         long rename(const char* old_path, const char* new_path) override;
         long link(const char* old_path, const char* new_path) override;
