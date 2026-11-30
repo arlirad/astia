@@ -27,7 +27,7 @@ struct string_input {
     const unsigned char* p;
 };
 
-static int string_get(void* data) {
+static int input_get(void* data) {
     struct string_input* in = data;
 
     if (*in->p == '\0')
@@ -709,7 +709,7 @@ int vsscanf(const char* input, const char* format, va_list ap) {
     struct string_input data = {(const unsigned char*) input};
     struct scan_input   in   = {0};
 
-    in.get  = string_get;
+    in.get  = input_get;
     in.data = &data;
 
     return scan_engine(&in, format, ap);
