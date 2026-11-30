@@ -1,6 +1,7 @@
 #include "socket.hpp"
 
 #include <astia/api/errno.h>
+#include <astia/core/timeout.hpp>
 #include <astia/fs/ready.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/net/address_helper.hpp>
@@ -118,13 +119,18 @@ namespace astia::udp {
                 return ready & (events | POLLERR | POLLHUP);
             }
 
-            long setsockopt(u32 level, u32 name, u32 value) override {
+            long setsockopt(u32 level, u32 name, span<const u8> value) override {
+                u32 setting = 0;
+
                 if (level != SOL_SOCKET)
                     return -ENOPROTOOPT;
 
                 switch (name) {
                 case SO_BROADCAST:
-                    _broadcast = value != 0;
+                    if (fs::read_option_word(value, setting) < 0)
+                        return -EINVAL;
+
+                    _broadcast = setting != 0;
 
                     return 0;
                 default:
@@ -144,28 +150,19 @@ namespace astia::udp {
                 return fs::file_mode(fs::file_type::socket, fs::default_file_permissions);
             }
 
-            long getsockopt(u32 level, u32 name, u32* value) override {
-                if (value == nullptr)
-                    return -EINVAL;
-
+            long getsockopt(u32 level, u32 name, span<u8> value, u32& length) override {
                 if (level != SOL_SOCKET)
                     return -ENOPROTOOPT;
 
                 switch (name) {
                 case SO_ERROR:
-                    *value = 0;
-
-                    return 0;
+                    return fs::write_option_word(value, 0, length);
                 case SO_TYPE:
-                    *value = SOCK_DGRAM;
-
-                    return 0;
+                    return fs::write_option_word(value, SOCK_DGRAM, length);
                 case SO_BROADCAST:
-                    *value = _broadcast ? 1 : 0;
-
-                    return 0;
+                    return fs::write_option_word(value, _broadcast ? 1 : 0, length);
                 default:
-                    return -ENOPROTOOPT;
+                    return fs::socket::getsockopt(level, name, value, length);
                 }
             }
 
@@ -212,16 +209,19 @@ namespace astia::udp {
                 if (!to_endpoint(destination, remote))
                     co_return -EINVAL;
 
+                core::timeout_source timeout(token, send_timeout_ns());
+
                 route      path{};
-                const auto resolved = co_await resolve(remote, path, token, nonblock);
+                const auto resolved =
+                    co_await resolve(remote, path, timeout.token(), nonblock);
 
                 if (!resolved)
-                    co_return error_errno(resolved.error);
+                    co_return timeout.expired() ? -EAGAIN : error_errno(resolved.error);
 
                 if (resolved.value < 0)
                     co_return resolved.value;
 
-                path.token = token;
+                path.token = timeout.token();
 
                 if (net::is_limited_broadcast(remote.host) &&
                     net::is_unspecified(_socket.local().host)) {
@@ -239,7 +239,8 @@ namespace astia::udp {
 
                 const auto sent = co_await _socket.send(builder, data, remote, path);
 
-                co_return sent ? sent.value : error_errno(sent.error);
+                co_return sent ? sent.value
+                               : (timeout.expired() ? -EAGAIN : error_errno(sent.error));
             }
 
             core::task<fs::message> recvfrom(span<u8>      data,
@@ -248,7 +249,8 @@ namespace astia::udp {
 
                 endpoint source{};
 
-                const auto received = co_await _socket.receive(data, source, token);
+                const auto received =
+                    co_await _socket.receive(data, source, token, receive_timeout_ns());
 
                 if (!received) {
                     result.length = error_errno(received.error);

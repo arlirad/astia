@@ -118,7 +118,8 @@ namespace astia::fs {
                       const char*           canonical = nullptr) override;
             long connect(const astia_sockaddr& address,
                          const char*           canonical = nullptr) override;
-            long getsockopt(u32 level, u32 name, u32* value) override;
+            long getsockopt(u32 level, u32 name, span<u8> value, u32& length) override;
+            long setsockopt(u32 level, u32 name, span<const u8> value) override;
 
             core::task<i64> sendto(span<const u8> data, const astia_sockaddr& destination,
                                    core::cltoken token    = {},
@@ -161,7 +162,8 @@ namespace astia::fs {
             long                 connect(const astia_sockaddr& address,
                                          const char*           canonical = nullptr) override;
             long                 shutdown(u32 how) override;
-            long                 getsockopt(u32 level, u32 name, u32* value) override;
+            long getsockopt(u32 level, u32 name, span<u8> value, u32& length) override;
+            long setsockopt(u32 level, u32 name, span<const u8> value) override;
 
             core::task<i64>     sendmsg(span<const u8>                 data,
                                         const mm::shptr<unix_control>& control,
@@ -951,23 +953,6 @@ namespace astia::fs {
                 return 0;
             }
 
-            long getsockopt(u32 level, u32 name, u32* value) {
-                if (value == nullptr)
-                    return -ENOTSOCK;
-
-                const state current = kind();
-
-                if (current != state::connected && current != state::dgram)
-                    return -ENOTSOCK;
-
-                if (level != SOL_SOCKET || name != SO_SNDBUF)
-                    return -ENOPROTOOPT;
-
-                *value = socket_stream_capacity_bytes;
-
-                return 0;
-            }
-
             core::task<i64> sendto_async(span<const u8>        data,
                                          const astia_sockaddr& destination,
                                          core::cltoken token, bool nonblock = false) {
@@ -1645,8 +1630,19 @@ namespace astia::fs {
             return _owner.connect_address(address, canonical);
         }
 
-        long unix_dgram_view::getsockopt(u32 level, u32 name, u32* value) {
-            return _owner.getsockopt(level, name, value);
+        long unix_dgram_view::setsockopt(u32 level, u32 name, span<const u8> value) {
+            if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO))
+                return -ENOPROTOOPT;
+
+            return fs::socket::setsockopt(level, name, value);
+        }
+
+        long unix_dgram_view::getsockopt(u32 level, u32 name, span<u8> value,
+                                         u32& length) {
+            if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO))
+                return -ENOPROTOOPT;
+
+            return fs::socket::getsockopt(level, name, value, length);
         }
 
         core::task<i64> unix_dgram_view::sendto(span<const u8>        data,
@@ -1701,8 +1697,19 @@ namespace astia::fs {
             return _owner.shutdown(how);
         }
 
-        long unix_stream_view::getsockopt(u32 level, u32 name, u32* value) {
-            return _owner.getsockopt(level, name, value);
+        long unix_stream_view::setsockopt(u32 level, u32 name, span<const u8> value) {
+            if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO))
+                return -ENOPROTOOPT;
+
+            return fs::socket::setsockopt(level, name, value);
+        }
+
+        long unix_stream_view::getsockopt(u32 level, u32 name, span<u8> value,
+                                          u32& length) {
+            if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO))
+                return -ENOPROTOOPT;
+
+            return fs::socket::getsockopt(level, name, value, length);
         }
 
         core::task<i64> unix_stream_view::sendmsg(span<const u8>                 data,
