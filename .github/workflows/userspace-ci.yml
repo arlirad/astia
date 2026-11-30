@@ -141,7 +141,7 @@ jobs:
             --output-on-failure \
             --output-log "build-userspace/ctest-shard-${{ matrix.shard }}.log" \
             --test-timeout 900 \
-            --parallel 4 \
+            --parallel 2 \
             2>&1 | tee "build-userspace/ctest-run-shard-${{ matrix.shard }}.log"
 
       - name: Save CTest timing data
