@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SlugRegistry, slugOf } from './docs-slugs.mjs';
 
 const frontendRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(frontendRoot, '..');
@@ -163,13 +164,6 @@ const synopsisOf = (content) => {
   return (match?.[1] ?? match?.[2] ?? '').trim();
 };
 
-const slugOf = (path) =>
-  path
-    .replace(/\.md$/i, '')
-    .replace(/[^a-z0-9]+/gi, '-')
-    .replace(/^-+|-+$/g, '')
-    .toLowerCase();
-
 const readAuthoredManifest = () => {
   requireValue(existsSync(authoredManifestPath), `missing authored docs manifest: ${authoredManifestPath}`);
   const manifest = JSON.parse(readFileSync(authoredManifestPath, 'utf8'));
@@ -327,25 +321,24 @@ for (const page of manifest.pages) {
   );
 }
 
-const seenSlugs = new Set(basePages.map((page) => page.slug));
+const slugRegistry = new SlugRegistry();
+for (const page of basePages) {
+  slugRegistry.claim(page.slug, page.sourcePath, 'base document');
+}
 const seenSourcePaths = new Set(basePages.map((page) => page.sourcePath));
 for (const page of overviewPages) {
-  requireValue(!seenSlugs.has(page.slug), `duplicate overview slug: ${page.slug}`);
-  seenSlugs.add(page.slug);
+  slugRegistry.claim(page.slug, page.sourcePath, 'overview page');
   for (const alias of page.aliases ?? []) {
-    requireValue(!seenSlugs.has(alias), `duplicate overview alias: ${alias}`);
-    seenSlugs.add(alias);
+    slugRegistry.claim(alias, page.sourcePath, 'overview alias');
   }
   requireValue(!seenSourcePaths.has(page.sourcePath), `duplicate overview source: ${page.sourcePath}`);
   seenSourcePaths.add(page.sourcePath);
 }
 
 for (const page of commandPages) {
-  requireValue(!seenSlugs.has(page.slug), `duplicate command slug: ${page.slug}`);
-  seenSlugs.add(page.slug);
+  slugRegistry.claim(page.slug, page.sourcePath, 'command page');
   for (const alias of page.aliases ?? []) {
-    requireValue(!seenSlugs.has(alias), `duplicate command alias: ${alias}`);
-    seenSlugs.add(alias);
+    slugRegistry.claim(alias, page.sourcePath, 'command alias');
   }
   requireValue(!seenSourcePaths.has(page.sourcePath), `duplicate command source: ${page.sourcePath}`);
   seenSourcePaths.add(page.sourcePath);
@@ -362,8 +355,7 @@ const syscallPages = manifest.pages.map((entry) => {
   requireValue(authored.category === entry.category, `${entry.name}: exported category differs from the authored manifest`);
   requireValue(authored.synopsisKind === entry.synopsis_kind, `${entry.name}: exported synopsis kind differs from the authored manifest`);
   requireValue(authored.synopsis === entry.synopsis, `${entry.name}: exported synopsis differs from the authored manifest`);
-  requireValue(!seenSlugs.has(entry.slug), `duplicate syscall slug: ${entry.slug}`);
-  seenSlugs.add(entry.slug);
+  slugRegistry.claim(entry.slug, entry.source_path, 'syscall page');
   const sourcePath = entry.source_path;
   requireValue(!seenSourcePaths.has(sourcePath), `duplicate syscall source: ${sourcePath}`);
   seenSourcePaths.add(sourcePath);
