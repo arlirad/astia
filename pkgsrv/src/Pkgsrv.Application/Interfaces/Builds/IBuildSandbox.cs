@@ -6,7 +6,8 @@ public enum BuildExecutionStatus
 {
     NotExecuted = 0,
     Completed = 1,
-    Failed = 2
+    Failed = 2,
+    Cancelled = 3
 }
 
 public sealed record BuildSandboxRequest(
@@ -26,6 +27,9 @@ public sealed record BuildSandboxResult(
 
     public static BuildSandboxResult Failed(string detail) =>
         new(BuildExecutionStatus.Failed, detail);
+
+    public static BuildSandboxResult Cancelled(string detail) =>
+        new(BuildExecutionStatus.Cancelled, detail);
 }
 
 public interface IBuildSandbox

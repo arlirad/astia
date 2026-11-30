@@ -9,12 +9,24 @@ public sealed record BuildProcessRequest(
     IReadOnlyDictionary<string, string> Environment,
     TimeSpan Timeout);
 
+public enum BuildProcessOutcome
+{
+    Completed = 0,
+    TimedOut = 1,
+    Cancelled = 2
+}
+
 public sealed record BuildProcessResult(
     int ExitCode,
     string StandardOutput,
     string StandardError,
-    bool TimedOut,
-    bool OutputTruncated = false);
+    BuildProcessOutcome Outcome,
+    bool OutputTruncated = false)
+{
+    public bool TimedOut => Outcome == BuildProcessOutcome.TimedOut;
+
+    public bool Cancelled => Outcome == BuildProcessOutcome.Cancelled;
+}
 
 public interface IBuildProcessRunner
 {
@@ -65,7 +77,7 @@ public sealed class SystemBuildProcessRunner : IBuildProcessRunner
 
         var stdoutTask = ReadBoundedAsync(process.StandardOutput.BaseStream);
         var stderrTask = ReadBoundedAsync(process.StandardError.BaseStream);
-        var timedOut = false;
+        var outcome = BuildProcessOutcome.Completed;
 
         try
         {
@@ -73,18 +85,20 @@ public sealed class SystemBuildProcessRunner : IBuildProcessRunner
         }
         catch (OperationCanceledException)
         {
-            timedOut = true;
             TryKill(process);
+            outcome = cancellationToken.IsCancellationRequested
+                ? BuildProcessOutcome.Cancelled
+                : BuildProcessOutcome.TimedOut;
         }
 
         var stdout = await stdoutTask.ConfigureAwait(false);
         var stderr = await stderrTask.ConfigureAwait(false);
 
         return new BuildProcessResult(
-            timedOut ? -1 : process.ExitCode,
+            outcome == BuildProcessOutcome.Completed ? process.ExitCode : -1,
             stdout.Text,
             stderr.Text,
-            timedOut,
+            outcome,
             stdout.Truncated || stderr.Truncated);
     }
 

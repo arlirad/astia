@@ -1,3 +1,4 @@
+using Pkgsrv.Application.Interfaces.Builds;
 using Pkgsrv.Application.Interfaces.Security;
 using Pkgsrv.Application.Errors;
 using Pkgsrv.Application.Features.Packages.RequestBuild;
@@ -44,6 +45,33 @@ public sealed class RequestPackageBuildCommandHandlerTests
         Assert.Equal(PackageState.BuildRequested, stored!.State);
         Assert.Empty(stored.DomainEvents);
         Assert.Single(repository.Acknowledgements);
+    }
+
+    [Fact]
+    public async Task Build_ReturnsCancelledStatusDistinctFromTimeout()
+    {
+        var repository = new TestRepository();
+        var sandbox = new TestBuildSandbox
+        {
+            Result = BuildSandboxResult.Cancelled("Build was cancelled by the caller.")
+        };
+        var package = TestPackages.CreatePackage();
+        await repository.TryAddAsync(package, CancellationToken.None);
+        package.AcknowledgeDomainEvents(package.PeekDomainEvents());
+        var handler = new RequestPackageBuildCommandHandler(
+            repository,
+            sandbox,
+            new TestAuthorization(),
+            new TestEventPublisher(),
+            new TestClock());
+
+        var result = await handler.Handle(
+            new RequestPackageBuildCommand("widget", "1.2.3", TestPackages.Actor),
+            CancellationToken.None);
+
+        Assert.Equal("Cancelled", result.Status);
+        Assert.True(result.Executed);
+        Assert.DoesNotContain("timeout", result.Detail, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

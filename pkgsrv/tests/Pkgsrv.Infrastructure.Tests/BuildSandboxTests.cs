@@ -309,7 +309,8 @@ public sealed class BuildSandboxTests
     public async Task TimeoutFromRunner_ReturnsFailed()
     {
         using var harness = new SandboxHarness();
-        harness.Runner.ResultFactory = _ => new BuildProcessResult(-1, string.Empty, string.Empty, true);
+        harness.Runner.ResultFactory = _ =>
+            new BuildProcessResult(-1, string.Empty, string.Empty, BuildProcessOutcome.TimedOut);
 
         var result = await harness.Sandbox.ExecuteAsync(
             harness.CreateRequest(),
@@ -317,6 +318,38 @@ public sealed class BuildSandboxTests
 
         Assert.Equal(BuildExecutionStatus.Failed, result.Status);
         Assert.Contains("timeout", result.Detail, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task CancellationMidBuild_ReturnsCancelledNotTimeout()
+    {
+        using var harness = new SandboxHarness();
+        using var cancellation = new CancellationTokenSource();
+        harness.Runner.AfterOutputWrite = _ => cancellation.Cancel();
+
+        var result = await harness.Sandbox.ExecuteAsync(
+            harness.CreateRequest(),
+            cancellation.Token);
+
+        Assert.Equal(BuildExecutionStatus.Cancelled, result.Status);
+        Assert.Contains("cancel", result.Detail, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("timeout", result.Detail, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task CancelledProcessResult_ReturnsCancelledNotTimeout()
+    {
+        using var harness = new SandboxHarness();
+        harness.Runner.ResultFactory = _ =>
+            new BuildProcessResult(-1, string.Empty, string.Empty, BuildProcessOutcome.Cancelled);
+
+        var result = await harness.Sandbox.ExecuteAsync(
+            harness.CreateRequest(),
+            CancellationToken.None);
+
+        Assert.Equal(BuildExecutionStatus.Cancelled, result.Status);
+        Assert.Contains("cancel", result.Detail, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("timeout", result.Detail, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -837,7 +870,11 @@ public sealed class BuildSandboxTests
         public bool CreateFifoOutput { get; set; }
 
         public Func<BuildProcessRequest, BuildProcessResult> ResultFactory { get; set; } =
-            request => new BuildProcessResult(0, string.Empty, string.Empty, false);
+            request => new BuildProcessResult(
+                0,
+                string.Empty,
+                string.Empty,
+                BuildProcessOutcome.Completed);
 
         public Task<BuildProcessResult> RunAsync(
             BuildProcessRequest request,
@@ -865,6 +902,7 @@ public sealed class BuildSandboxTests
             }
 
             AfterOutputWrite?.Invoke(workspace);
+            cancellationToken.ThrowIfCancellationRequested();
             return Task.FromResult(ResultFactory(request));
         }
 

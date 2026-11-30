@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Pkgsrv.Domain.Packages;
 
 namespace Pkgsrv.Infrastructure.Builds;
@@ -67,35 +68,38 @@ public sealed class GitSourceCheckout : ISourceCheckout
             gitConfigHome,
             gitTemp,
             _egressProxy);
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(timeout);
+        var stopwatch = Stopwatch.StartNew();
 
         await RunGitAsync(
             ["init", "--template=/dev/null", "--quiet", workspace],
             Path.GetDirectoryName(workspace) ?? workspace,
             timeout,
-            deadline.Token,
+            stopwatch,
+            cancellationToken,
             environment).ConfigureAwait(false);
 
         await RunGitAsync(
             ["-C", workspace, "remote", "add", "origin", source.RepositoryUri.ToString()],
             Path.GetDirectoryName(workspace) ?? workspace,
             timeout,
-            deadline.Token,
+            stopwatch,
+            cancellationToken,
             environment).ConfigureAwait(false);
 
         await RunGitAsync(
             ["-C", workspace, "fetch", "--depth", "1", "origin", source.CommitSha],
             Path.GetDirectoryName(workspace) ?? workspace,
             timeout,
-            deadline.Token,
+            stopwatch,
+            cancellationToken,
             environment).ConfigureAwait(false);
 
         await RunGitAsync(
             ["-C", workspace, "checkout", "--detach", source.CommitSha],
             Path.GetDirectoryName(workspace) ?? workspace,
             timeout,
-            deadline.Token,
+            stopwatch,
+            cancellationToken,
             environment).ConfigureAwait(false);
     }
 
@@ -103,9 +107,17 @@ public sealed class GitSourceCheckout : ISourceCheckout
         IReadOnlyList<string> arguments,
         string workingDirectory,
         TimeSpan timeout,
+        Stopwatch stopwatch,
         CancellationToken cancellationToken,
         IReadOnlyDictionary<string, string> environment)
     {
+        var remaining = timeout - stopwatch.Elapsed;
+
+        if (remaining <= TimeSpan.Zero)
+        {
+            throw new TimeoutException("Git source checkout timed out.");
+        }
+
         var isolatedArguments = new List<string>
         {
             "-c", "core.hooksPath=/dev/null",
@@ -120,8 +132,15 @@ public sealed class GitSourceCheckout : ISourceCheckout
                 isolatedArguments,
                 workingDirectory,
                 environment,
-                timeout),
+                remaining),
             cancellationToken).ConfigureAwait(false);
+
+        if (result.Cancelled)
+        {
+            throw new OperationCanceledException(
+                "Git source checkout was cancelled.",
+                cancellationToken);
+        }
 
         if (result.TimedOut)
         {

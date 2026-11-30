@@ -309,6 +309,33 @@ public sealed class PackageEndpointHandlerTests
     }
 
     [Fact]
+    public async Task Build_MapsCancelledStatusDistinctFromTimeout()
+    {
+        var mediator = new StubMediator
+        {
+            Handler = (_, _) => ValueTask.FromResult<object>(
+                new RequestBuildResult(
+                    "widget",
+                    "1.2.3",
+                    "Cancelled",
+                    "Build was cancelled by the caller.",
+                    true))
+        };
+
+        var result = await PackageEndpointHandlers.RequestBuildAsync(
+            "widget",
+            "1.2.3",
+            mediator,
+            CreateAccessor("builder"),
+            CancellationToken.None);
+
+        var accepted = Assert.IsType<Accepted<BuildResponse>>(result);
+        Assert.Equal("Cancelled", accepted.Value!.Status);
+        Assert.True(accepted.Value.Executed);
+        Assert.DoesNotContain("timeout", accepted.Value.Detail, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task Build_MapsMissingPackageToNotFound()
     {
         var mediator = new StubMediator
