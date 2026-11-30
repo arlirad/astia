@@ -10,9 +10,12 @@ import re
 import subprocess
 import sys
 USERSPACE_LABELS = (
-    "userspace|external|qemu|boot|libc|cross|zsh|openssh|nano|"
+    # Host libc tests are already covered by Kernel CI; keep cross-libc tests
+    # here through their dedicated "cross" label.
+    "userspace|external|qemu|boot|cross|zsh|openssh|nano|"
     "ncurses|coreutils|sysutils"
 )
+# These harnesses need separate source/path-safety setup or interactive display.
 EXCLUDED_TESTS = {
     "astia_dev_initrd_clean_build",
     "astia_posix_batch",
