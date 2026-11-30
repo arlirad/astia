@@ -65,6 +65,8 @@ export const DOCS_SOURCE = new InjectionToken<DocsSource>('DOCS_SOURCE', {
 const SAFE_PROTOCOLS = /^(?:https?:|mailto:|tel:)/i;
 const IMAGE_PROTOCOLS = /^https?:/i;
 const ABSOLUTE_PROTOCOL = /^[a-z][a-z0-9+.-]*:/i;
+const REPOSITORY_ROUTES = new Set(['blob', 'tree']);
+const COMMIT_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 export const FILE_LIKE_NAMES: ReadonlySet<string> = new Set([
   'AUTHORS',
   'CHANGELOG',
@@ -95,6 +97,67 @@ const splitSuffix = (target: string): { path: string; suffix: string } => {
     queryIndex < 0 ? target.length : queryIndex,
   );
   return { path: target.slice(0, cut), suffix: target.slice(cut) };
+};
+
+const decodeSegment = (segment: string): string | null => {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+};
+
+const normalizeHost = (value: string): string => value.toLowerCase().replace(/^www\./, '');
+
+const sameRepository = (
+  url: URL,
+  config: DocsRepositoryConfig,
+  segments: readonly string[],
+): boolean => {
+  let configuredHost: string;
+  try {
+    configuredHost = normalizeHost(new URL(config.githubHost).host);
+  } catch {
+    return false;
+  }
+  if (normalizeHost(url.host) !== configuredHost) {
+    return false;
+  }
+  const owner = decodeSegment(segments[0]);
+  const repo = decodeSegment(segments[1]);
+  return (
+    owner !== null &&
+    repo !== null &&
+    owner.toLowerCase() === config.owner.toLowerCase() &&
+    repo.toLowerCase() === config.repo.toLowerCase()
+  );
+};
+
+const pinRepositoryUrl = (target: string, config: DocsRepositoryConfig): string | null => {
+  let url: URL;
+  try {
+    url = new URL(target);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    return null;
+  }
+  const segments = url.pathname.replace(/^\/+/, '').split('/');
+  if (segments.length < 4 || !sameRepository(url, config, segments)) {
+    return null;
+  }
+  const route = segments[2].toLowerCase();
+  const revision = decodeSegment(segments[3]);
+  if (!REPOSITORY_ROUTES.has(route) || !revision || COMMIT_OBJECT_ID.test(revision)) {
+    return target;
+  }
+  const pinned = [
+    ...segments.slice(0, 3),
+    ...encodeSegments(config.ref).split('/'),
+    ...segments.slice(4),
+  ];
+  return `${url.origin}/${pinned.join('/')}${url.search}${url.hash}`;
 };
 
 const resolveRelative = (base: string, target: string): string | null => {
@@ -186,7 +249,7 @@ export class GitHubDocsSource implements DocsSource {
       return null;
     }
     if (SAFE_PROTOCOLS.test(target)) {
-      return target;
+      return pinRepositoryUrl(target, this.config) ?? target;
     }
     if (ABSOLUTE_PROTOCOL.test(target)) {
       return null;
