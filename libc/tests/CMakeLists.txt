@@ -205,6 +205,11 @@ add_executable(libc_alarm_test time/alarm_test.c support/alarm_host.c support/ba
 target_link_libraries(libc_alarm_test PRIVATE astia_libc_host)
 add_test(NAME libc_alarm_test COMMAND libc_alarm_test)
 
+add_executable(libc_itimer_test time/itimer_test.c support/itimer_host.c
+  support/backend_host.c support/process_host.c support/time_host.c)
+target_link_libraries(libc_itimer_test PRIVATE astia_libc_host)
+add_test(NAME libc_itimer_test COMMAND libc_itimer_test)
+
 # The process API drives real host processes: identity, yield and a
 # forked child reaped through our waitpid wrapper.  Same object trick
 # as the FILE tests — support/process_host.c raw-syscalls the host in front of

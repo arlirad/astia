@@ -42,7 +42,7 @@ docs/7/<name>.md             seven subsystem overviews
 docs/manifest.json           section 1 command metadata and section 2/7 documentation metadata
 ```
 
-The authored section 2 set is 84 pages, IDs 0..83: 83 public pages plus the
+The authored section 2 set is 86 pages, IDs 0..85: 85 public pages plus the
 raw `sigreturn` page.
 
 The manifest preserves canonical names, numeric IDs, subsystems, categories,
@@ -162,7 +162,7 @@ the code block in the authored page.
   `docs-<name>-1` slugs, `docs-1-<name>` aliases, and `<name>(1)` titles;
 - authored `docs/1/<name>.md` paths and `utils/coreutils/src/<name>.c`
   sources;
-- exact public IDs `0..83` and canonical names;
+- exact public IDs `0..85` and canonical names;
 - stable slugs of the form `syscall-<id>-<name-with-dashes>`;
 - source handler paths, including expected shared paths;
 - category and `public`/`raw` synopsis kind;
