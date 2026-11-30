@@ -232,6 +232,9 @@ ASTIA_SYSROOT="$sysroot" ASTIA_CRT0="$zsh_build/astia/image/crt0.o" \
 ASTIA_SYSROOT="$sysroot" ASTIA_CRT0="$zsh_build/astia/image/crt0.o" \
     SYSUTILS_BUILD="$work/sysutils" "$root/utils/sysutils/build.sh"
 
+PKG_BUILD="$work/pkg" ASTIA_SYSROOT="$sysroot" \
+    ASTIA_CRT0="$zsh_build/astia/image/crt0.o" "$root/pkg/build.sh"
+
 if [ -n "$curl_binary" ] || [ "$curl_enabled" = 1 ]; then
     if [ -z "$curl_binary" ]; then
         curl_build=${ASTIA_CURL_BUILD:-$root/build/user/curl}
@@ -366,6 +369,14 @@ cp "$work/line-reader" "$work/root/bin/line-reader"
 cp "$work/pty-test" "$work/root/bin/pty-test"
 cp "$work/coreutils/bin/"* "$work/root/bin/"
 cp "$work/sysutils/bin/"* "$work/root/bin/"
+cp "$work/pkg/bin/pkg" "$work/root/bin/pkg"
+
+# pkg links libcurl, which links mbedTLS; the image ships all four DSOs.
+for library in libcurl.so libmbedtls.so libmbedx509.so libmbedcrypto.so; do
+    if [ -f "$sysroot/lib/$library" ]; then
+        cp "$sysroot/lib/$library" "$work/root/lib/$library"
+    fi
+done
 if [ -n "$nano_binary" ]; then
     cp "$nano_binary" "$work/root/bin/nano"
 fi

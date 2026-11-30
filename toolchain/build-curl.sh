@@ -187,10 +187,15 @@ if [ ! -f "$build/Makefile" ] || [ ! -f "$build/.astia-config-key" ] ||
         --with-ca-bundle=/etc/ssl/certs/ca-certificates.crt \
         CC="$compiler_launcher" \
         CPPFLAGS="-I$config_compat_dir/sysroot/include" \
-        CFLAGS='-O0' \
+        CFLAGS='-O2 -fPIC -ftls-model=initial-exec -fvisibility=default' \
         LIBS="" \
         LDFLAGS="-nostdlib -Wl,-Bdynamic -Wl,-pie -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld.astia.so -Wl,-rpath-link,$sysroot/lib -L$sysroot/lib -L$config_compat_dir"
     printf '%s\n' "$config_key" >"$build/.astia-config-key"
+
+    # Automake objects do not depend on CFLAGS, so a flag change (PIC,
+    # visibility, TLS model) must discard them explicitly or the archive keeps
+    # the old ABI assumptions.
+    make clean >/dev/null 2>&1 || true
 fi
 
 if [ -e "$sysroot/lib/libc.so" ] && [ -e "$build/src/curl" ] &&
@@ -210,3 +215,15 @@ if command -v readelf >/dev/null 2>&1; then
         exit 1
     }
 fi
+
+# Shared libcurl for native consumers (pkg).  The archive objects are compiled
+# with -fPIC, so the same objects link into a DSO; mbedTLS stays a shared
+# dependency resolved from /lib, and libc symbols are left to the loader.
+"$clang" --target="$target" -nostdlib -Wl,-shared -Wl,-soname,libcurl.so \
+    -o "$build/libcurl.so" \
+    -Wl,--whole-archive "$build/lib/.libs/libcurl.a" -Wl,--no-whole-archive \
+    -Wl,-Bdynamic "$sysroot/lib/libmbedtls.so" \
+    "$sysroot/lib/libmbedx509.so" "$sysroot/lib/libmbedcrypto.so" "$builtins"
+install -m 0755 "$build/libcurl.so" "$sysroot/lib/libcurl.so"
+rm -rf "$sysroot/include/curl"
+cp -R "$build/source/include/curl" "$sysroot/include/curl"
