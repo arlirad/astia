@@ -379,6 +379,16 @@ mkdir -p "$work/root/etc/daemond"
 cat > "$work/root/etc/zshenv" <<'EOF'
 PS1='ASTIA_READY> '
 EOF
+cat > "$work/root/etc/dhcpcd.yaml" <<'EOF'
+interfaces:
+  eth0:
+    auto: yes
+EOF
+cat > "$work/root/etc/daemond/dhcpcd.yaml" <<'EOF'
+description: DHCP client
+exec: /bin/dhcpcd
+restart: on-failure
+EOF
 
 if [ -n "$dev_initrd_build_root" ]; then
     ASTIA_USERSPACE_CACHE=${ASTIA_USERSPACE_CACHE:-$dev_initrd_build_root/userspace/cache} \
@@ -425,4 +435,5 @@ fi
 
 echo "Starting Astia zsh interactive session; type exit to stop QEMU." >&2
 exec "$qemu" -m 128M -kernel "$kernel" -initrd "$work/initrd.cpio" \
+    -device rtl8139,netdev=net0 -netdev user,id=net0 \
     -serial stdio -display none -monitor none -no-reboot
