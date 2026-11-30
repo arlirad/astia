@@ -316,6 +316,96 @@ static void test_missing_login(void) {
     unlink(path);
 }
 
+static void expect_reentrant_name(const char* name, unsigned int uid) {
+    struct passwd  entry;
+    struct passwd* result = NULL;
+
+    char buffer[2048];
+
+    CHECK(getpwnam_r(name, &entry, buffer, sizeof buffer, &result) == 0);
+    CHECK(result == &entry);
+
+    if (result == &entry)
+        CHECK(entry.pw_uid == (uid_t) uid);
+}
+
+static void test_long_lines(void) {
+    static const char   head[]          = "edge::1902:1902:";
+    static const char   tail[]          = ":/home/edge:/bin/sh\n";
+    static const char   ghost[]         = "ghost::1903:1903:Ghost:/home/ghost:/bin/sh";
+    static const size_t boundary_length = 1023;
+
+    char   path[64];
+    char   contents[4096];
+    size_t used    = 0;
+    size_t padding = boundary_length - (sizeof head - 1) - (sizeof tail - 1);
+
+    struct passwd  entry;
+    struct passwd* result = NULL;
+
+    char buffer[256];
+
+    memset(contents, 'A', 1023);
+
+    used = 1023;
+
+    memcpy(contents + used,
+           "victim::1900:1900:Victim:/home/victim:/bin/sh\n"
+           "after::1901:1901:After:/home/after:/bin/sh\n",
+           sizeof("victim::1900:1900:Victim:/home/victim:/bin/sh\n"
+                  "after::1901:1901:After:/home/after:/bin/sh\n"));
+
+    used += sizeof("victim::1900:1900:Victim:/home/victim:/bin/sh\n"
+                   "after::1901:1901:After:/home/after:/bin/sh\n") -
+            1;
+
+    memcpy(contents + used, head, sizeof head - 1);
+
+    used += sizeof head - 1;
+
+    memset(contents + used, 'g', padding);
+
+    used += padding;
+
+    memcpy(contents + used, tail, sizeof tail);
+
+    used += sizeof tail - 1;
+
+    memset(contents + used, 'B', 1023);
+
+    used += 1023;
+
+    memcpy(contents + used, ghost, sizeof ghost);
+
+    used += sizeof ghost - 1;
+
+    if (used >= sizeof contents) {
+        CHECK(0);
+
+        return;
+    }
+
+    if (create_fixture(path, contents) != 0) {
+        CHECK(0);
+
+        return;
+    }
+
+    use_database(path);
+
+    CHECK(getpwnam_r("victim", &entry, buffer, sizeof buffer, &result) == 0);
+    CHECK(result == NULL);
+    CHECK(getpwuid_r(1900, &entry, buffer, sizeof buffer, &result) == 0);
+    CHECK(result == NULL);
+    CHECK(getpwnam_r("ghost", &entry, buffer, sizeof buffer, &result) == 0);
+    CHECK(result == NULL);
+
+    expect_reentrant_name("after", 1901);
+    expect_reentrant_name("edge", 1902);
+
+    unlink(path);
+}
+
 int main(void) {
     char path[64];
     char fixture[256];
@@ -348,6 +438,7 @@ int main(void) {
     test_reentrant_lookup(uid, group);
     test_concurrency();
     test_missing_login();
+    test_long_lines();
 
     unlink(path);
 

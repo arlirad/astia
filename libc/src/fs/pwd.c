@@ -1,4 +1,5 @@
 #include "internal/account_fields.h"
+#include "internal/database_line.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -9,6 +10,8 @@
 #include <unistd.h>
 
 enum { PASSWD_FIELD_COUNT = 7, PASSWD_LINE_CAPACITY = 1024 };
+
+enum { PASSWD_READER_EOF = -1, PASSWD_READER_ERROR = -2 };
 
 static FILE*         passwd_file;
 static char          passwd_line[PASSWD_LINE_CAPACITY];
@@ -89,36 +92,62 @@ static int passwd_reader_open(struct passwd_reader* reader) {
     return reader->fd < 0 ? -1 : 0;
 }
 
-static int passwd_reader_line(struct passwd_reader* reader, char* line, size_t capacity) {
-    size_t length = 0;
-    int    ready  = 0;
+static int passwd_reader_byte(struct passwd_reader* reader) {
+    if (reader->begin == reader->end) {
+        long count = read(reader->fd, reader->data, sizeof reader->data);
+        if (count < 0)
+            return PASSWD_READER_ERROR;
 
-    while (length + 1 < capacity) {
-        char byte;
+        if (count == 0)
+            return PASSWD_READER_EOF;
 
-        if (reader->begin == reader->end) {
-            long count = read(reader->fd, reader->data, sizeof reader->data);
-            if (count < 0)
-                return -1;
-
-            if (count == 0)
-                break;
-
-            reader->begin = 0;
-            reader->end   = (size_t) count;
-        }
-
-        byte           = reader->data[reader->begin++];
-        ready          = 1;
-        line[length++] = byte;
-
-        if (byte == '\n')
-            break;
+        reader->begin = 0;
+        reader->end   = (size_t) count;
     }
 
-    line[length] = '\0';
+    return (unsigned char) reader->data[reader->begin++];
+}
 
-    return ready;
+static enum database_line_status passwd_reader_line(struct passwd_reader* reader,
+                                                    char* line, size_t capacity) {
+    size_t length = 0;
+    int    byte;
+
+    if (capacity < 2)
+        return DATABASE_LINE_ERROR;
+
+    for (;;) {
+        byte = passwd_reader_byte(reader);
+        if (byte == PASSWD_READER_ERROR)
+            return DATABASE_LINE_ERROR;
+
+        if (byte == PASSWD_READER_EOF) {
+            line[length] = '\0';
+
+            return length == 0 ? DATABASE_LINE_EOF : DATABASE_LINE_READY;
+        }
+
+        if (byte == '\n') {
+            line[length] = '\0';
+
+            return DATABASE_LINE_READY;
+        }
+
+        if (length + 1 < capacity) {
+            line[length++] = (char) byte;
+
+            continue;
+        }
+
+        line[length] = '\0';
+
+        while (byte != PASSWD_READER_EOF && byte != PASSWD_READER_ERROR && byte != '\n') {
+            byte = passwd_reader_byte(reader);
+        }
+
+        return byte == PASSWD_READER_ERROR ? DATABASE_LINE_ERROR
+                                           : DATABASE_LINE_TRUNCATED;
+    }
 }
 
 static int store_passwd(char* fields[PASSWD_FIELD_COUNT], const unsigned long values[2],
@@ -161,6 +190,12 @@ static int passwd_lookup(int by_uid, uid_t uid, const char* name, struct passwd*
 
     char line[PASSWD_LINE_CAPACITY];
 
+    char* fields[PASSWD_FIELD_COUNT];
+
+    unsigned long values[2];
+
+    enum database_line_status line_status;
+
     int matched = 0;
     int status  = 0;
 
@@ -172,10 +207,14 @@ static int passwd_lookup(int by_uid, uid_t uid, const char* name, struct passwd*
     if (passwd_reader_open(&reader) != 0)
         return 0;
 
-    while (passwd_reader_line(&reader, line, sizeof line) > 0) {
-        char* fields[PASSWD_FIELD_COUNT];
+    for (;;) {
+        line_status = passwd_reader_line(&reader, line, sizeof line);
 
-        unsigned long values[2];
+        if (line_status == DATABASE_LINE_EOF || line_status == DATABASE_LINE_ERROR)
+            break;
+
+        if (line_status == DATABASE_LINE_TRUNCATED)
+            continue;
 
         if (parse_passwd_fields(line, fields, values) != 0)
             continue;
@@ -233,12 +272,23 @@ void endpwent(void) {
 }
 
 struct passwd* getpwent(void) {
+    enum database_line_status line_status;
+    struct passwd*            result;
+
     if (passwd_file == NULL)
         setpwent();
 
-    while (passwd_file != NULL &&
-           fgets(passwd_line, sizeof passwd_line, passwd_file) != NULL) {
-        struct passwd* result = parse_passwd(passwd_line);
+    while (passwd_file != NULL) {
+        line_status =
+            __astia_database_line_read(passwd_file, passwd_line, sizeof passwd_line);
+
+        if (line_status == DATABASE_LINE_EOF || line_status == DATABASE_LINE_ERROR)
+            break;
+
+        if (line_status == DATABASE_LINE_TRUNCATED)
+            continue;
+
+        result = parse_passwd(passwd_line);
         if (result != NULL)
             return result;
     }

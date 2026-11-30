@@ -422,12 +422,78 @@ static void test_setgroups_error(void) {
     unlink(path);
 }
 
+static void test_long_lines(void) {
+    static const char   head[]          = "edge:x:1302:";
+    static const size_t boundary_length = 1023;
+
+    char   contents[4096];
+    char   path[64];
+    size_t used;
+
+    struct group* entry;
+
+    memset(contents, 'A', 1023);
+
+    used = 1023;
+
+    memcpy(contents + used, "victim:x:1300:\nafter:x:1301:\n",
+           sizeof "victim:x:1300:\nafter:x:1301:\n" - 1);
+
+    used += sizeof "victim:x:1300:\nafter:x:1301:\n" - 1;
+
+    memcpy(contents + used, head, sizeof head - 1);
+
+    used += sizeof head - 1;
+
+    memset(contents + used, 'm', boundary_length - (sizeof head - 1) - 1);
+
+    used += boundary_length - (sizeof head - 1) - 1;
+
+    contents[used++] = '\n';
+
+    memset(contents + used, 'B', 1023);
+
+    used += 1023;
+
+    memcpy(contents + used, "ghost:x:1303:", sizeof "ghost:x:1303:");
+
+    if (create_fixture(path, contents) != 0) {
+        CHECK(0);
+
+        return;
+    }
+
+    use_database(path);
+
+    CHECK(getgrnam("victim") == NULL);
+    CHECK(getgrgid(1300) == NULL);
+    CHECK(getgrnam("ghost") == NULL);
+    CHECK(getgrgid(1303) == NULL);
+
+    entry = getgrnam("after");
+
+    CHECK(entry != NULL);
+
+    if (entry != NULL)
+        CHECK(entry->gr_gid == 1301);
+
+    entry = getgrnam("edge");
+
+    CHECK(entry != NULL);
+
+    if (entry != NULL)
+        CHECK(entry->gr_gid == 1302);
+
+    unlink(path);
+}
+
 int main(void) {
     test_null_user();
     test_empty_fields();
     test_primary_fixture();
     test_large_group_members();
     test_max_boundary();
+    test_long_lines();
     test_database_failures();
     test_setgroups_error();
 
