@@ -178,9 +178,14 @@ gl_cv_func_stat_file_slash=yes
 EOF
 
 cd "$build"
+sysroot_headers_revision=$(
+    find "$sysroot/include" -type f -exec sha256sum {} + | sort | sha256sum |
+        awk '{print $1}'
+)
 config_key=$(printf '%s\n' "$config_compat_dir/source" "$source_revision" \
     "$bootstrap_revision" "$patch_revision" "$toolchain_revision" \
-    "$sysroot" "$crt0" "$builtins" "$compiler_launcher" "$config_compat_dir" |
+    "$sysroot" "$sysroot_headers_revision" "$crt0" "$builtins" \
+    "$compiler_launcher" "$config_compat_dir" |
     sha256sum | awk '{print $1}')
 if [ ! -f "$build/Makefile" ] || [ ! -f "$build/.astia-config-key" ] ||
     [ "$(cat "$build/.astia-config-key")" != "$config_key" ]; then
@@ -190,7 +195,7 @@ if [ ! -f "$build/Makefile" ] || [ ! -f "$build/.astia-config-key" ] ||
     --disable-nls --disable-utf8 --disable-color --disable-mouse \
     --disable-browser --disable-multibuffer --disable-libmagic --enable-tiny \
     CC="$compiler_launcher" \
-    CPPFLAGS="-I$config_compat_dir/nano-astia -include $config_compat_dir/nano-astia/force-assert.h" \
+    CPPFLAGS="-DGNULIB_defined_blksize_t=1 -DGNULIB_defined_blkcnt_t=1 -I$config_compat_dir/nano-astia -include $config_compat_dir/nano-astia/force-assert.h" \
     CFLAGS='-O0' \
     LDFLAGS="-nostdlib -Wl,-Bdynamic -Wl,-pie -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld.astia.so -Wl,-rpath-link,$sysroot/lib -L$config_compat_dir/astia -L$config_compat_dir" \
         LIBS="$config_compat_dir/crt0.o $config_compat_dir/libclang_rt.builtins.a -lncurses $sysroot/lib/libc.so"
