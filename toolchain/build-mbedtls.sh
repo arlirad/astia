@@ -121,6 +121,7 @@ awk '
 mv -f "$build/mbedtls_config.h" "$source/include/mbedtls/mbedtls_config.h"
 
 resource_dir=$("$clang" --target="$target" -print-resource-dir)
+builtins=$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a
 cat > "$build/cc" <<EOF
 #!/bin/sh
 exec $clang --target=$target -ffreestanding -fno-builtin -fno-stack-protector \\
@@ -163,7 +164,7 @@ EOF
 
 (
     cd "$source"
-    make lib -j "$jobs" CC="$build/cc" AR="$archive_tool" CFLAGS='-O2 -fPIC'
+    make lib -j "$jobs" CC="$build/cc" AR="$archive_tool" CFLAGS='-O2 -fPIC -ftls-model=initial-exec'
 )
 
 "$build/cc" -O2 -fPIC -I"$source/include" -I"$source/library" \
@@ -175,6 +176,33 @@ cp -R "$source/include/mbedtls" "$install/include/mbedtls"
 cp -R "$source/include/psa" "$install/include/psa"
 for library in libmbedcrypto.a libmbedtls.a libmbedx509.a; do
     install -m 0644 "$source/library/$library" "$install/lib/$library"
+done
+
+# Shared objects for the image.  Astia's loader resolves a DT_NEEDED name as
+# /lib/<name> (dl/ld.c), so libcurl is linked against these and the image
+# ships all three.  Undefined libc and compiler-builtin symbols are
+# intentional: the loader resolves them from the libc.so every executable
+# already links, exactly like the static archives do at executable link time.
+link_shared() {
+    name=$1
+    archive=$2
+    shift 2
+
+    # Dependencies are named by path, never with -l: the driver's default
+    # search path contains the host's own libmbed*.a, and a host archive
+    # without -fPIC would be picked instead of ours.
+    "$build/cc" -O2 -fPIC -nostdlib -Wl,-shared -Wl,-soname,"$name" \
+        -o "$build/$name" -Wl,--whole-archive "$archive" \
+        -Wl,--no-whole-archive -Wl,-Bdynamic "$@" "$builtins"
+}
+
+link_shared libmbedcrypto.so "$source/library/libmbedcrypto.a"
+link_shared libmbedx509.so "$source/library/libmbedx509.a" "$build/libmbedcrypto.so"
+link_shared libmbedtls.so "$source/library/libmbedtls.a" \
+    "$build/libmbedx509.so" "$build/libmbedcrypto.so"
+
+for shared in libmbedcrypto.so libmbedx509.so libmbedtls.so; do
+    install -m 0755 "$build/$shared" "$install/lib/$shared"
 done
 
 printf '%s\n' "$build_key" > "$build/.astia-build-key"
