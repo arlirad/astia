@@ -3,7 +3,6 @@ set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 zsh_build=${ZSH_BUILD:-$root/build/user/zsh}
-zsh_source=${ZSH_SOURCE:-$root/user/zsh}
 kernel_build=${ASTIA_TEST_BUILD:-$root/kernel/build-tests}
 kernel=${ASTIA_KERNEL:-$kernel_build/src/astiakrn_runtime}
 base_initrd=${ASTIA_INITRD:-$kernel_build/tests/fixtures/boot_initrd.cpio}
@@ -11,14 +10,8 @@ work=${ASTIA_ZSH_RUN:-/tmp/astia-zsh-run}
 clean_build=${ASTIA_CLEAN_BUILD:-0}
 harness=${ASTIA_ZSH_HARNESS:-0}
 line_reader=${ASTIA_LINE_READER:-0}
-nano_binary=${ASTIA_NANO_BINARY:-}
-nano_enabled=${ASTIA_NANO:-0}
 nano_harness=${ASTIA_NANO_HARNESS:-0}
 nano_iterations=${ASTIA_NANO_ITERATIONS:-3}
-curl_binary=${ASTIA_CURL_BINARY:-}
-curl_enabled=${ASTIA_CURL:-0}
-wget_binary=${ASTIA_WGET_BINARY:-}
-wget_enabled=${ASTIA_WGET:-0}
 build_only=${ASTIA_ZSH_BUILD_ONLY:-0}
 clang=${CLANG:-clang}
 qemu=${QEMU:-qemu-system-x86_64}
@@ -71,17 +64,16 @@ if [ -n "${ASTIA_DEV_INITRD_RUN:-}" ]; then
     fi
 fi
 
-# Prefer the package repository for the userspace toolset when a host
-# package manager is available; without one the tree's own copies are used.
-use_packages=0
-if [ "${ASTIA_DEV_PACKAGES:-0}" = 1 ]; then
-    pkg_host=${ASTIA_PKG_HOST:-}
-    if [ -z "$pkg_host" ] && [ -n "$dev_initrd_build_root" ]; then
-        pkg_host=$dev_initrd_build_root/pkg/pkg_host
-    fi
-    if [ -n "$pkg_host" ] && [ -x "$pkg_host" ]; then
-        use_packages=1
-    fi
+# The userspace toolset is installed from the package repository, so the
+# image needs a host package manager; there is no tree-built fallback.
+pkg_host=${ASTIA_PKG_HOST:-}
+if [ -z "$pkg_host" ] && [ -n "$dev_initrd_build_root" ]; then
+    pkg_host=$dev_initrd_build_root/pkg/pkg_host
+fi
+if [ -z "$pkg_host" ] || [ ! -x "$pkg_host" ]; then
+    echo "dev initrd: a host package manager is required" >&2
+    echo "set ASTIA_PKG_HOST or build the pkg_host target" >&2
+    exit 1
 fi
 case "$root/" in
     "$work_path/"*)
@@ -122,34 +114,10 @@ case "$line_reader" in
         ;;
 esac
 
-case "$nano_enabled" in
-    0|1) ;;
-    *)
-        echo "ASTIA_NANO must be 0 or 1" >&2
-        exit 2
-        ;;
-esac
-
 case "$nano_harness" in
     0|1) ;;
     *)
         echo "ASTIA_NANO_HARNESS must be 0 or 1" >&2
-        exit 2
-        ;;
-esac
-
-case "$curl_enabled" in
-    0|1) ;;
-    *)
-        echo "ASTIA_CURL must be 0 or 1" >&2
-        exit 2
-        ;;
-esac
-
-case "$wget_enabled" in
-    0|1) ;;
-    *)
-        echo "ASTIA_WGET must be 0 or 1" >&2
         exit 2
         ;;
 esac
@@ -193,32 +161,27 @@ if [ -z "${ASTIA_TEST_BUILD:-}" ]; then
     "$root/kernel/scripts/test.sh" "$kernel_build"
 fi
 
-if [ ! -d "$zsh_source" ]; then
-    if [ -n "${ZSH_SOURCE:-}" ]; then
-        echo "ZSH_SOURCE does not exist: $zsh_source" >&2
-        exit 1
-    fi
-    echo "zsh submodule is missing: $zsh_source" >&2
-    echo "run: toolchain/init-userspace.sh" >&2
-    exit 1
-fi
-
-for source_file in \
-    Src/main.c \
-    Src/zsh.h \
-    Config/version.mk \
-    Makefile.in \
-    configure.ac \
-    Util/preconfig; do
-    if [ ! -f "$zsh_source/$source_file" ]; then
-        echo "incomplete zsh source: missing $zsh_source/$source_file" >&2
-        echo "use a complete clean checkout; do not use a generated or patched source tree" >&2
-        exit 1
-    fi
-done
-
 mkdir -p "$zsh_build"
-ZSH_SOURCE="$zsh_source" ZSH_BUILD="$zsh_build" "$root/toolchain/build-zsh.sh"
+ASTIA_CROSS_BUILD="$zsh_build/astia" ASTIA_SYSROOT="$sysroot" CLANG="$clang" \
+    "$root/toolchain/build-init-libc.sh"
+
+# The shell under test: only the interactive/PTY harnesses ask for a source
+# build and swap it into the package-installed image.
+if [ -n "${ZSH_SOURCE:-}" ]; then
+    for source_file in \
+        Src/main.c \
+        Src/zsh.h \
+        Config/version.mk \
+        Makefile.in \
+        configure.ac \
+        Util/preconfig; do
+        if [ ! -f "$ZSH_SOURCE/$source_file" ]; then
+            echo "incomplete zsh source: missing $ZSH_SOURCE/$source_file" >&2
+            exit 1
+        fi
+    done
+    ZSH_SOURCE="$ZSH_SOURCE" ZSH_BUILD="$zsh_build" "$root/toolchain/build-zsh.sh"
+fi
 
 if [ ! -x "$kernel" ]; then
     echo "Astia kernel runtime is missing or not executable: $kernel" >&2
@@ -239,88 +202,11 @@ fi
 rm -rf "$work"
 mkdir -p "$work/root/sbin" "$work/root/bin" "$work/root/etc" "$work/root/mod"
 
-ASTIA_SYSROOT="$sysroot" ASTIA_CRT0="$zsh_build/astia/image/crt0.o" \
-    COREUTILS_BUILD="$work/coreutils" "$root/utils/coreutils/build.sh"
-
-ASTIA_SYSROOT="$sysroot" ASTIA_CRT0="$zsh_build/astia/image/crt0.o" \
-    SYSUTILS_BUILD="$work/sysutils" "$root/utils/sysutils/build.sh"
-
-if [ -n "$curl_binary" ] || [ "$curl_enabled" = 1 ]; then
-    if [ -z "$curl_binary" ]; then
-        curl_build=${ASTIA_CURL_BUILD:-$root/build/user/curl}
-        if ! ASTIA_SYSROOT="$sysroot" ASTIA_CRT0="$zsh_build/astia/image/crt0.o" \
-            CURL_BUILD="$curl_build" "$root/toolchain/build-curl.sh"; then
-            echo "Astia curl build failed in $curl_build." >&2
-            echo "Initialize userspace sources with toolchain/init-userspace.sh." >&2
-            exit 1
-        fi
-        curl_binary=$curl_build/output/curl
-    fi
-    if [ ! -x "$curl_binary" ]; then
-        echo "Astia curl binary is not executable: $curl_binary" >&2
-        exit 1
-    fi
-fi
-
-# pkg links libcurl, and that DSO (with its mbedTLS dependencies) is installed
-# into the sysroot by the curl build.  A freshly generated sysroot holds only
-# libc, so make sure the libraries exist even when the image itself does not
-# ship curl.
-if [ ! -f "$sysroot/lib/libcurl.so" ]; then
-    curl_build=${ASTIA_CURL_BUILD:-$root/build/user/curl}
-    if ! ASTIA_SYSROOT="$sysroot" ASTIA_CRT0="$zsh_build/astia/image/crt0.o" \
-        CURL_BUILD="$curl_build" "$root/toolchain/build-curl.sh"; then
-        echo "Astia curl build failed in $curl_build." >&2
-        echo "Initialize userspace sources with toolchain/init-userspace.sh." >&2
-        exit 1
-    fi
-fi
-
-PKG_BUILD="$work/pkg" ASTIA_SYSROOT="$sysroot" \
-    ASTIA_CRT0="$zsh_build/astia/image/crt0.o" "$root/pkg/build.sh"
-
-if [ -n "$wget_binary" ] || [ "$wget_enabled" = 1 ]; then
-    if [ -z "$wget_binary" ]; then
-        wget_build=${ASTIA_WGET_BUILD:-$root/build/user/wget}
-        if ! ASTIA_SYSROOT="$sysroot" ASTIA_CRT0="$zsh_build/astia/image/crt0.o" \
-            WGET_BUILD="$wget_build" "$root/toolchain/build-wget.sh"; then
-            echo "Astia wget build failed in $wget_build." >&2
-            echo "Initialize userspace sources with toolchain/init-userspace.sh." >&2
-            exit 1
-        fi
-        wget_binary=$wget_build/output/wget
-    fi
-    if [ ! -x "$wget_binary" ]; then
-        echo "Astia wget binary is not executable: $wget_binary" >&2
-        exit 1
-    fi
-fi
-
-if [ -n "$nano_binary" ] || [ "$nano_enabled" = 1 ]; then
-    if [ -z "$nano_binary" ]; then
-        nano_build=${ASTIA_NANO_BUILD:-$root/build/user/nano}
-        if ! ASTIA_SYSROOT="$sysroot" ASTIA_CRT0="$zsh_build/astia/image/crt0.o" \
-            NANO_BUILD="$nano_build" NANO_SOURCE="${NANO_SOURCE:-$root/user/nano}" \
-            "$root/toolchain/build-nano.sh"; then
-            echo "Astia nano build failed in $nano_build." >&2
-            echo "Initialize userspace sources with toolchain/init-userspace.sh or set NANO_SOURCE to a complete checkout." >&2
-            exit 1
-        fi
-        nano_binary=$nano_build/output/nano
-    fi
-    if [ ! -x "$nano_binary" ]; then
-        echo "Astia nano binary is not executable: $nano_binary" >&2
-        exit 1
-    fi
-fi
-
 (cd "$work/root" && "$cpio" -id --quiet --no-absolute-filenames) <"$base_initrd"
 
-# The package repository owns the dynamic runtime when it is in use: drop the
-# fixture's copies so pkg installs its own instead of refusing the collision.
-if [ "$use_packages" = 1 ]; then
-    rm -f "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"
-fi
+# The package repository owns the dynamic runtime: drop the fixture's copies
+# so pkg installs its own instead of refusing the collision.
+rm -f "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"
 
 if [ -n "${ASTIA_DEV_INITRD_MODULES:-}" ]; then
     mkdir -p "$work/root/mod"
@@ -390,53 +276,23 @@ cp "$work/runner" "$work/root/sbin/init"
 if [ "$line_reader" = 1 ]; then
     cp "$work/line-reader-runner" "$work/root/sbin/init"
 fi
-if [ "$use_packages" != 1 ]; then
-    cp "$zsh_build/output/zsh" "$work/root/bin/zsh"
-fi
 cp "$work/line-reader" "$work/root/bin/line-reader"
 cp "$work/pty-test" "$work/root/bin/pty-test"
-if [ "$use_packages" != 1 ]; then
-    cp "$work/coreutils/bin/"* "$work/root/bin/"
-fi
-if [ "$use_packages" != 1 ]; then
-    cp "$work/sysutils/bin/"* "$work/root/bin/"
-fi
-if [ "$use_packages" != 1 ]; then
-    cp "$work/pkg/bin/pkg" "$work/root/bin/pkg"
-fi
+# The userspace toolset comes from the package repository, delivered exactly
+# as an installed system receives it.  The tree keeps the kernel, modules,
+# init, daemond and the test fixtures.
+package_repo=${ASTIA_PKG_REPO:-https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/}
+"$pkg_host" --root "$work/root" --arch x86_64 -s --repo "$package_repo"
+for package in ld libc coreutils sysutils netctl dhcpcd nano ncurses curl \
+    wget zsh pkg libcurl mbedtls binutils; do
+    "$pkg_host" --root "$work/root" -i "$package" || {
+        echo "dev initrd: cannot install package $package" >&2
+        exit 1
+    }
+done
 
-# pkg links libcurl, which links mbedTLS; the image ships all four DSOs,
-# installed from their packages when the package path is active.
-if [ "$use_packages" != 1 ]; then
-    for library in libcurl.so libmbedtls.so libmbedx509.so libmbedcrypto.so; do
-        if [ -f "$sysroot/lib/$library" ]; then
-            cp "$sysroot/lib/$library" "$work/root/lib/$library"
-        fi
-    done
-fi
-if [ -n "$nano_binary" ] && [ "$use_packages" != 1 ]; then
-    cp "$nano_binary" "$work/root/bin/nano"
-fi
-if [ -n "$curl_binary" ] && [ "$use_packages" != 1 ]; then
-    cp "$curl_binary" "$work/root/bin/curl"
-fi
-if [ -n "$wget_binary" ] && [ "$use_packages" != 1 ]; then
-    cp "$wget_binary" "$work/root/bin/wget"
-fi
-
-# The userspace toolset comes from the package repository: the same sources,
-# but delivered exactly as an installed system receives them.  The image
-# keeps the tree's loader, libc, init, daemond, kernel and modules.
-if [ "$use_packages" = 1 ]; then
-    package_repo=${ASTIA_PKG_REPO:-https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/}
-    "$pkg_host" --root "$work/root" --arch x86_64 -s --repo "$package_repo"
-    for package in ld libc coreutils sysutils netctl dhcpcd nano ncurses curl \
-        wget zsh pkg libcurl mbedtls binutils; do
-        "$pkg_host" --root "$work/root" -i "$package" || {
-            echo "dev initrd: cannot install package $package" >&2
-            exit 1
-        }
-    done
+if [ -n "${ZSH_SOURCE:-}" ]; then
+    cp "$zsh_build/output/zsh" "$work/root/bin/zsh"
 fi
 
 for runtime in "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"; do
@@ -450,31 +306,13 @@ mkdir -p "$work/root/etc/daemond"
 # overlay over the immutable archive when this file is present.
 mkdir -p "$work/root/etc/astia"
 printf 'astia dev root\n' >"$work/root/etc/astia/dev-root"
-if [ "$use_packages" != 1 ]; then
-# Default repository for the image's pkg, so "pkg -s" works without --repo.
-cat >"$work/root/etc/pkg.yaml" <<EOF
+# /etc/pkg.yaml ships with the pkg package; a local repository overrides the
+# URL so "pkg -s" keeps working without --repo.
+if [ -n "${ASTIA_PKG_REPO:-}" ]; then
+    cat >"$work/root/etc/pkg.yaml" <<EOF
 repos:
   - name: core-github
-    url: ${ASTIA_PKG_REPO:-https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/}
-EOF
-fi
-if [ "$use_packages" != 1 ]; then
-cat > "$work/root/etc/zshenv" <<'EOF'
-PS1='ASTIA_READY> '
-EOF
-fi
-if [ "$use_packages" != 1 ]; then
-cat > "$work/root/etc/dhcpcd.yaml" <<'EOF'
-interfaces:
-  eth0:
-    auto: yes
-EOF
-fi
-if [ "$use_packages" != 1 ]; then
-cat > "$work/root/etc/daemond/dhcpcd.yaml" <<'EOF'
-description: DHCP client
-exec: /bin/dhcpcd
-restart: on-failure
+    url: ${ASTIA_PKG_REPO}
 EOF
 fi
 
@@ -497,10 +335,7 @@ fi
 # The image is a system with its own package database: ship .pkg so pkg list,
 # remove and upgrades work inside the guest, and the headers the packages
 # installed so the database matches what is on disk.
-packed='mod sbin bin etc lib'
-if [ "$use_packages" = 1 ]; then
-    packed="$packed include .pkg"
-fi
+packed='mod sbin bin etc lib include .pkg'
 (cd "$work/root" && find $packed -print |
     "$cpio" -o --format=newc --quiet) >"$work/initrd.cpio"
 initrd=$("$root/toolchain/compress-initrd.sh" "$work/initrd.cpio")
@@ -517,10 +352,6 @@ if [ "$harness" = 1 ]; then
     }
     echo "Starting Astia zsh PTY harness (ASTIA_ZSH_HARNESS=1)." >&2
     if [ "$nano_harness" = 1 ]; then
-        if [ -z "$nano_binary" ]; then
-            echo "ASTIA_NANO_HARNESS=1 requires ASTIA_NANO=1 or ASTIA_NANO_BINARY." >&2
-            exit 1
-        fi
         exec python3 "$root/toolchain/zsh-pty-harness.py" \
             --qemu "$qemu" --kernel "$kernel" --initrd "$initrd" \
             --trace "$work/pty.trace" --nano --nano-iterations "$nano_iterations"
