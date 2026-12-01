@@ -76,9 +76,11 @@ install -m 0755 "$sysroot/lib/libc.so" "$work/root/lib/libc.so"
 # curl links mbedTLS dynamically; the guest loader resolves NEEDED names from
 # /lib, so the shared libraries have to travel with the binary.
 for library in libmbedtls.so libmbedx509.so libmbedcrypto.so; do
-    if [ -f "$sysroot/lib/$library" ]; then
-        install -m 0755 "$sysroot/lib/$library" "$work/root/lib/$library"
+    if [ ! -f "$sysroot/lib/$library" ]; then
+        echo "tls: sysroot is missing $library; run toolchain/build-mbedtls.sh" >&2
+        exit 1
     fi
+    install -m 0755 "$sysroot/lib/$library" "$work/root/lib/$library"
 done
 for module in $modules; do
     install -m 0644 "$module" "$work/root/mod/"

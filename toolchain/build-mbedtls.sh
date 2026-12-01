@@ -85,7 +85,8 @@ build_key=$(
 )
 
 libraries_installed() {
-    for library in libmbedcrypto.a libmbedtls.a libmbedx509.a; do
+    for library in libmbedcrypto.a libmbedtls.a libmbedx509.a \
+        libmbedcrypto.so libmbedtls.so libmbedx509.so; do
         [ -f "$install/lib/$library" ] || return 1
     done
     [ -d "$install/include/mbedtls" ]
