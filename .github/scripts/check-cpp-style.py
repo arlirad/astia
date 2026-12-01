@@ -49,6 +49,7 @@ formatter to re-indent unbraced bodies.
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
 import re
 import subprocess
@@ -58,7 +59,10 @@ from dataclasses import dataclass
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
 CXX_SUFFIXES = {".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx"}
 # Imported sources keep their upstream layout and are not Astia style input.
-VENDORED_PREFIXES = ("third_party/",)
+VENDORED_PREFIXES = ("third_party/",) + tuple(
+    prefix for prefix in os.environ.get("ASTIA_VENDORED_PREFIXES", "").split(",")
+    if prefix
+)
 CONTROL_KEYWORDS = frozenset({"if", "for", "while", "switch", "do", "try"})
 RETURN_KEYWORDS = frozenset({"return", "co_return"})
 RAW_STRING_PREFIXES = frozenset({"R", "u8R", "uR", "UR", "LR"})
