@@ -408,7 +408,7 @@ printf 'astia dev root\n' >"$work/root/etc/astia/dev-root"
 # Default repository for the image's pkg, so "pkg -s" works without --repo.
 cat >"$work/root/etc/pkg.yaml" <<EOF
 repos:
-  - name: astia
+  - name: core-github
     url: ${ASTIA_PKG_REPO:-https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/}
 EOF
 cat > "$work/root/etc/zshenv" <<'EOF'
