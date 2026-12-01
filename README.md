@@ -115,6 +115,34 @@ toolchain/init-submodules.sh
 `user/*` upstream mirrors; a clone can also be made with
 `git clone --recurse-submodules`.
 
+## Component repositories
+
+Each component is developed in its own repository and consumed here as a
+pinned submodule.  Change a component with a pull request in its repository
+(the CI there checks it out, overlays it on the current integration tree and
+builds its targets); once it merges, move the pin here:
+
+```sh
+toolchain/bump-submodule.sh kernel            # origin/main of astiakrn
+toolchain/bump-submodule.sh utils/sysutils v1.2.0
+```
+
+Commit the staged pin with a message naming the component change, so the
+integration history says which component revisions a tree carries:
+
+| path | repository |
+|---|---|
+| `kernel/` | [astiakrn](https://github.com/arlirad/astiakrn) |
+| `libc/` | [astialibc](https://github.com/arlirad/astialibc) |
+| `dl/` | [astiadl](https://github.com/arlirad/astiadl) |
+| `init/` | [astiainit](https://github.com/arlirad/astiainit) |
+| `daemond/` | [daemond](https://github.com/arlirad/daemond) |
+| `pkg/` | [pkg](https://github.com/arlirad/pkg) |
+| `pkgsrv/` | [pkgsrv](https://github.com/arlirad/pkgsrv) |
+| `utils/coreutils/` | [coreutils](https://github.com/arlirad/coreutils) |
+| `utils/sysutils/` | [sysutils](https://github.com/arlirad/sysutils) |
+| `frontend/` | [astiaportal](https://github.com/arlirad/astiaportal) |
+
 Build the supported kernel directly:
 
 ```sh
