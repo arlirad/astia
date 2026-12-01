@@ -54,9 +54,10 @@ the manifest records those expected duplicates.
 
 The section 1 entries preserve the canonical command order, `command` kind,
 `docs-<name>-1` slugs, `docs-1-<name>` aliases, `<name>(1)` titles, authored
-`docs/1/<name>.md` paths, and `utils/coreutils/src/<name>.c` implementation
-sources. The four `mod*` module-management pages and `docs/1/netctl.md` stay
-in `docs/1` without section-1 manifest entries.
+`docs/1/<name>.md` paths, and implementation sources: `daemonctl` points at
+`daemond/daemonctl.c`, and the remaining commands at
+`utils/coreutils/src/<name>.c`. The four `mod*` module-management pages and
+`docs/1/netctl.md` stay in `docs/1` without section-1 manifest entries.
 
 Section 1 is authored manifest data and must not be synthesized from the
 coreutils sources. The aggregate `docs/1/coreutils.md` reference is removed;
@@ -174,8 +175,9 @@ the code block in the authored page.
 
 - exact section 1 command names in canonical order, `command` kind,
   `docs-<name>-1` slugs, `docs-1-<name>` aliases, and `<name>(1)` titles;
-- authored `docs/1/<name>.md` paths and `utils/coreutils/src/<name>.c`
-  sources;
+- authored `docs/1/<name>.md` paths, with `daemonctl` sourced from
+  `daemond/daemonctl.c` and the other commands from
+  `utils/coreutils/src/<name>.c`;
 - exact public IDs `0..85` and canonical names;
 - stable slugs of the form `syscall-<id>-<name-with-dashes>`;
 - source handler paths, including expected shared paths;
@@ -393,10 +395,10 @@ curl -fsS https://arlia.nodivia.pl/kill.html
 ## Coverage contract
 
 The authored section 1 set covers all 32 coreutils indexed by
-`docs/1/README.md`, and every page has a matching
-`utils/coreutils/src/<name>.c` source. The aggregate `docs/1/coreutils.md`
-reference is not restored; new command documentation goes to
-`docs/1/<name>.md` and a `section1.pages` manifest entry. The four
+`docs/1/README.md`, and every page has a matching source: `daemonctl` under
+`daemond/`, the rest under `utils/coreutils/src/`. The aggregate
+`docs/1/coreutils.md` reference is not restored; new command documentation goes
+to `docs/1/<name>.md` and a `section1.pages` manifest entry. The four
 module-management pages (`modopen`, `modls`, `modclose`, `modstat`) and
 `netctl` remain in `docs/1` with their existing content.
 

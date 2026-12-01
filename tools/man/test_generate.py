@@ -362,7 +362,12 @@ class GenerateTest(unittest.TestCase):
             self.assertEqual(page["aliases"], [f"docs-1-{name}"])
             self.assertEqual(page["title"], f"{name}(1)")
             self.assertEqual(page["sourcePath"], f"docs/1/{name}.md")
-            self.assertEqual(page["source"], f"utils/coreutils/src/{name}.c")
+            expected_source = (
+                "daemond/daemonctl.c"
+                if name == "daemonctl"
+                else f"utils/coreutils/src/{name}.c"
+            )
+            self.assertEqual(page["source"], expected_source)
             self.assertTrue((REPO_ROOT / page["source"]).is_file())
             text = (REPO_ROOT / page["sourcePath"]).read_text()
             self.assertTrue(text.startswith(f"# {name}(1)\n"))
