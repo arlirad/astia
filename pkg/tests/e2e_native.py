@@ -132,6 +132,10 @@ def main():
                                     ("etc/hello.conf", b"mode=fast\n")],
                                    dependencies=[("libgreet", ">=1.0.0")],
                                    config=("etc/hello.conf",))))
+    packages.append(("unconstrained", "1.0.0",
+                     build_package(repo, "unconstrained", "1.0.0",
+                                   [("share/unconstrained.txt", b"any\n")],
+                                   dependencies=[("libgreet", "")])))
     write_index(repo, packages)
 
     # no cached index yet
@@ -144,6 +148,16 @@ def main():
     result = run(root, "-i", "hello")
     check(result.returncode == 0, f"install failed: {result.stderr}")
     check(os.path.exists(os.path.join(root, "bin/hello")), "bin/hello missing")
+
+    # A dependency written with an empty constraint means "any version"; the
+    # cached index round-trips that spelling.
+    result = run(root, "-i", "unconstrained")
+    check(result.returncode == 0, f"install with an empty constraint failed: {result.stderr}")
+    check(os.path.exists(os.path.join(root, "share/unconstrained.txt")),
+          "unconstrained dependency install missing a file")
+
+    result = run(root, "-r", "unconstrained")
+    check(result.returncode == 0, f"remove of the probe package failed: {result.stderr}")
     check(os.path.exists(os.path.join(root, "usr/lib/greet.txt")), "dependency missing")
     check(os.path.exists(os.path.join(root, "etc/hello.conf")), "config missing")
 
@@ -181,6 +195,39 @@ def main():
     result = run(root, "-r", "--purge", "hello")
     check(result.returncode == 0, f"purge failed: {result.stderr}")
     check(not os.path.exists(os.path.join(root, "etc/hello.conf")), "purge kept the config")
+
+    # Every configured repository is synced by default, and each version keeps
+    # the index it came from so its archive downloads from the right place.
+    extra_repo = os.path.join(work, "extra-repo")
+    os.makedirs(os.path.join(extra_repo, ARCH))
+    write_index(extra_repo, [
+        ("extra", "2.0.0",
+         build_package(extra_repo, "extra", "2.0.0",
+                       [("share/extra.txt", b"extra\n")])),
+    ])
+
+    two_repos = os.path.join(work, "two-repos.yaml")
+    with open(two_repos, "w", encoding="utf-8") as handle:
+        handle.write("repos:\n"
+                     "  - name: local\n    url: %s\n"
+                     "  - name: extra\n    url: %s\n" % (repo, extra_repo))
+
+    shutil.rmtree(os.path.join(root, ".pkg"))
+
+    result = run(root, "--config", two_repos, "--arch", ARCH, "-s")
+    check(result.returncode == 0, f"multi-repo sync failed: {result.stderr}")
+    check(result.stdout.count("synced ") == 2,
+          f"sync did not visit both repositories: {result.stdout}")
+
+    result = run(root, "--config", two_repos, "-i", "extra")
+    check(result.returncode == 0, f"install from the second repository failed: {result.stderr}")
+    check(os.path.exists(os.path.join(root, "share/extra.txt")),
+          "archive not fetched from the repository that published it")
+
+    result = run(root, "--config", two_repos, "--arch", ARCH, "-s", "--repo", "local")
+    check(result.returncode == 0, f"named sync failed: {result.stderr}")
+    check(result.stdout.count("synced ") == 1,
+          f"named sync visited more than one repository: {result.stdout}")
 
     print("e2e: ok")
     shutil.rmtree(work)
