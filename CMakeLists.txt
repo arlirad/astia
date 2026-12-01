@@ -263,14 +263,8 @@ if(EXISTS "${_astia_dev_initrd_run}")
 endif()
 
 file(GLOB_RECURSE _astia_dev_initrd_sources CONFIGURE_DEPENDS
-    "${CMAKE_SOURCE_DIR}/user/zsh/*"
-    "${CMAKE_SOURCE_DIR}/user/nano/*"
-    "${CMAKE_SOURCE_DIR}/user/gnulib/*"
-    "${CMAKE_SOURCE_DIR}/utils/coreutils/src/*"
-    "${CMAKE_SOURCE_DIR}/utils/sysutils/src/*"
     "${CMAKE_SOURCE_DIR}/daemond/*"
-    "${CMAKE_SOURCE_DIR}/libc/*"
-    "${CMAKE_SOURCE_DIR}/toolchain/nano-astia/*")
+    "${CMAKE_SOURCE_DIR}/libc/*")
 list(FILTER _astia_dev_initrd_sources EXCLUDE REGEX "/\\.git(/|$)")
 
 set(_astia_dev_initrd_archive "${_astia_dev_initrd_run}/initrd.cpio")
@@ -287,16 +281,10 @@ add_custom_command(
     COMMAND "${CMAKE_SOURCE_DIR}/toolchain/init-userspace.sh"
     COMMAND ${CMAKE_COMMAND} -E env
         "ASTIA_ZSH_BUILD_ONLY=1"
-        "ASTIA_NANO=1"
-        "ASTIA_CURL=1"
-        "ASTIA_WGET=1"
-        "ASTIA_CURL_BUILD=${CMAKE_BINARY_DIR}/curl"
-        "ASTIA_WGET_BUILD=${CMAKE_BINARY_DIR}/wget"
         "ASTIA_DEV_INITRD_BUILD_ROOT=${CMAKE_BINARY_DIR}"
         "ASTIA_DEV_INITRD_RUN=${_astia_dev_initrd_run}"
         "ASTIA_ZSH_RUN=${_astia_dev_initrd_run}"
         "ZSH_BUILD=${ASTIA_DEV_INITRD_ZSH_BUILD}"
-        "ASTIA_NANO_BUILD=${ASTIA_DEV_INITRD_NANO_BUILD}"
         "ASTIA_TEST_BUILD=${ASTIA_DEV_INITRD_KERNEL_BUILD}"
         "ASTIA_DEV_INITRD_MODULES=${_astia_dev_initrd_modules}"
         "ASTIA_DEV_PACKAGES=1"
@@ -306,7 +294,6 @@ add_custom_command(
         "${CMAKE_SOURCE_DIR}/toolchain/init-userspace.sh"
         "${CMAKE_SOURCE_DIR}/toolchain/run-zsh-qemu.sh"
         "${CMAKE_SOURCE_DIR}/toolchain/build-zsh.sh"
-        "${CMAKE_SOURCE_DIR}/toolchain/build-nano.sh"
         "${CMAKE_SOURCE_DIR}/toolchain/build-init-libc.sh"
         "${CMAKE_SOURCE_DIR}/toolchain/fetch-ca-bundle.sh"
         "${CMAKE_SOURCE_DIR}/toolchain/astia-x86_64-clang.cmake"
@@ -318,12 +305,6 @@ add_custom_command(
         "${CMAKE_SOURCE_DIR}/kernel/tests/init_libc.c"
         "${CMAKE_BINARY_DIR}/kernel/tests/fixtures/boot_initrd.cpio"
         ${_astia_dev_initrd_modules}
-        "${CMAKE_SOURCE_DIR}/utils/coreutils/build.sh"
-        "${CMAKE_SOURCE_DIR}/utils/sysutils/build.sh"
-        "${CMAKE_SOURCE_DIR}/toolchain/build-curl.sh"
-        "${CMAKE_SOURCE_DIR}/toolchain/build-mbedtls.sh"
-        "${CMAKE_SOURCE_DIR}/toolchain/build-wget.sh"
-        "${CMAKE_SOURCE_DIR}/toolchain/astia-ports/errno-macros.h"
         ${_astia_dev_initrd_sources}
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     USES_TERMINAL
