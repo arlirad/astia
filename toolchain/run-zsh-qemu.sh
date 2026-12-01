@@ -70,6 +70,19 @@ if [ -n "${ASTIA_DEV_INITRD_RUN:-}" ]; then
         exit 2
     fi
 fi
+
+# Prefer the package repository for the userspace toolset when a host
+# package manager is available; without one the tree's own copies are used.
+use_packages=0
+if [ "${ASTIA_DEV_PACKAGES:-0}" = 1 ]; then
+    pkg_host=${ASTIA_PKG_HOST:-}
+    if [ -z "$pkg_host" ] && [ -n "$dev_initrd_build_root" ]; then
+        pkg_host=$dev_initrd_build_root/pkg/pkg_host
+    fi
+    if [ -n "$pkg_host" ] && [ -x "$pkg_host" ]; then
+        use_packages=1
+    fi
+fi
 case "$root/" in
     "$work_path/"*)
         echo "ASTIA_ZSH_RUN must not contain the source tree: $work_path" >&2
@@ -303,6 +316,12 @@ fi
 
 (cd "$work/root" && "$cpio" -id --quiet --no-absolute-filenames) <"$base_initrd"
 
+# The package repository owns the dynamic runtime when it is in use: drop the
+# fixture's copies so pkg installs its own instead of refusing the collision.
+if [ "$use_packages" = 1 ]; then
+    rm -f "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"
+fi
+
 if [ -n "${ASTIA_DEV_INITRD_MODULES:-}" ]; then
     mkdir -p "$work/root/mod"
     old_ifs=$IFS
@@ -365,26 +384,6 @@ compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
     -o "$work/daemond" "$zsh_build/astia/image/crt0.o" $daemond_objects \
     "$sysroot/lib/libastia_libc.a" "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
 
-for runtime in "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"; do
-    if [ ! -f "$runtime" ]; then
-        echo "dev initrd is missing the dynamic runtime: $runtime" >&2
-        echo "rebuild the base initrd so it stages /lib" >&2
-        exit 1
-    fi
-done
-
-# Install the userspace toolset from the package repository when a host
-# package manager is available; without one the tree's own copies are used.
-use_packages=0
-if [ "${ASTIA_DEV_PACKAGES:-0}" = 1 ]; then
-    pkg_host=${ASTIA_PKG_HOST:-}
-    if [ -z "$pkg_host" ] && [ -n "${ASTIA_DEV_INITRD_BUILD_ROOT:-}" ]; then
-        pkg_host=$ASTIA_DEV_INITRD_BUILD_ROOT/pkg/pkg_host
-    fi
-    if [ -n "$pkg_host" ] && [ -x "$pkg_host" ]; then
-        use_packages=1
-    fi
-fi
 
 cp "$work/daemond" "$work/root/sbin/daemond"
 cp "$work/runner" "$work/root/sbin/init"
@@ -431,14 +430,21 @@ fi
 if [ "$use_packages" = 1 ]; then
     package_repo=${ASTIA_PKG_REPO:-https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/}
     "$pkg_host" --root "$work/root" --arch x86_64 -s --repo "$package_repo"
-    for package in coreutils sysutils netctl dhcpcd nano ncurses curl wget zsh \
-        pkg libcurl mbedtls binutils; do
+    for package in ld libc coreutils sysutils netctl dhcpcd nano ncurses curl \
+        wget zsh pkg libcurl mbedtls binutils; do
         "$pkg_host" --root "$work/root" -i "$package" || {
             echo "dev initrd: cannot install package $package" >&2
             exit 1
         }
     done
 fi
+
+for runtime in "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"; do
+    if [ ! -f "$runtime" ]; then
+        echo "dev initrd is missing the dynamic runtime: $runtime" >&2
+        exit 1
+    fi
+done
 mkdir -p "$work/root/etc/daemond"
 # Mark this as the development initrd: the kernel mounts / as a writable
 # overlay over the immutable archive when this file is present.
