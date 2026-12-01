@@ -48,14 +48,20 @@ static int configure_interface(void) {
     memset(&flags, 0, sizeof flags);
     strncpy(flags.ifr_name, TEST_INTERFACE, IFNAMSIZ - 1);
 
-    int rc = set_address(fd, SIOCSIFADDR, TEST_ADDRESS);
-    if (rc == 0)
-        rc = set_address(fd, SIOCSIFNETMASK, TEST_NETMASK);
-
-    if (rc == 0 && ioctl(fd, SIOCGIFFLAGS, &flags) == 0) {
+    /* Bring the link up before assigning the address, the order netctl uses:
+       the address then installs the subnet route on an interface that is
+       already running. */
+    int rc = ioctl(fd, SIOCGIFFLAGS, &flags);
+    if (rc == 0) {
         flags.ifr_flags = (short) (flags.ifr_flags | IFF_UP | IFF_RUNNING);
         rc              = (int) ioctl(fd, SIOCSIFFLAGS, &flags);
     }
+
+    if (rc == 0)
+        rc = set_address(fd, SIOCSIFADDR, TEST_ADDRESS);
+
+    if (rc == 0)
+        rc = set_address(fd, SIOCSIFNETMASK, TEST_NETMASK);
 
     close(fd);
 
@@ -134,7 +140,19 @@ int main(void) {
         "/bin/curl", "-fsS", "--max-time", "30", "-o", "/tmp/tls-body", url, NULL,
     };
 
-    const int good_status = run(good);
+    /* The rtl8139 link needs a moment after the driver brings the interface
+       up: the first ARP for the gateway can be lost, and connect() then fails
+       with EHOSTUNREACH.  Retry the trusted request instead of failing the
+       boot on that race. */
+    int good_status = 0;
+
+    for (int attempt = 0; attempt < 15; ++attempt) {
+        good_status = run(good);
+        if (good_status == 0)
+            break;
+
+        sleep(1);
+    }
 
     if (good_status != 0) {
         printf("tls-curl-init: trusted request failed with %d\n", good_status);
