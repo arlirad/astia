@@ -232,9 +232,6 @@ ASTIA_SYSROOT="$sysroot" ASTIA_CRT0="$zsh_build/astia/image/crt0.o" \
 ASTIA_SYSROOT="$sysroot" ASTIA_CRT0="$zsh_build/astia/image/crt0.o" \
     SYSUTILS_BUILD="$work/sysutils" "$root/utils/sysutils/build.sh"
 
-PKG_BUILD="$work/pkg" ASTIA_SYSROOT="$sysroot" \
-    ASTIA_CRT0="$zsh_build/astia/image/crt0.o" "$root/pkg/build.sh"
-
 if [ -n "$curl_binary" ] || [ "$curl_enabled" = 1 ]; then
     if [ -z "$curl_binary" ]; then
         curl_build=${ASTIA_CURL_BUILD:-$root/build/user/curl}
@@ -251,6 +248,23 @@ if [ -n "$curl_binary" ] || [ "$curl_enabled" = 1 ]; then
         exit 1
     fi
 fi
+
+# pkg links libcurl, and that DSO (with its mbedTLS dependencies) is installed
+# into the sysroot by the curl build.  A freshly generated sysroot holds only
+# libc, so make sure the libraries exist even when the image itself does not
+# ship curl.
+if [ ! -f "$sysroot/lib/libcurl.so" ]; then
+    curl_build=${ASTIA_CURL_BUILD:-$root/build/user/curl}
+    if ! ASTIA_SYSROOT="$sysroot" ASTIA_CRT0="$zsh_build/astia/image/crt0.o" \
+        CURL_BUILD="$curl_build" "$root/toolchain/build-curl.sh"; then
+        echo "Astia curl build failed in $curl_build." >&2
+        echo "Initialize userspace sources with toolchain/init-userspace.sh." >&2
+        exit 1
+    fi
+fi
+
+PKG_BUILD="$work/pkg" ASTIA_SYSROOT="$sysroot" \
+    ASTIA_CRT0="$zsh_build/astia/image/crt0.o" "$root/pkg/build.sh"
 
 if [ -n "$wget_binary" ] || [ "$wget_enabled" = 1 ]; then
     if [ -z "$wget_binary" ]; then
