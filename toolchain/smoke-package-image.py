@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Boot the package-installed dev initrd and run a few real programs in it.
+
+Usage: smoke-package-image.py KERNEL INITRD
+
+The image is the one `cmake --build build --target dev_initrd` produces: the
+tree's kernel, init and daemond with the userspace toolset installed from the
+package repository.  This script drives the serial console, runs zsh, nano,
+curl and wget, and fails when any expected marker is missing.
+"""
+
+from __future__ import annotations
+
+import os
+import select
+import subprocess
+import sys
+import time
+
+TIMEOUT_SECONDS = 600
+PROMPT = b"ASTIA_READY>"
+
+COMMANDS = [
+    ('echo SMOKE_START', None),
+    ('zsh -c "echo zsh-ok"', b"zsh-ok"),
+    ("nano --version", b"GNU nano"),
+    ("curl --version", b"curl 8"),
+    ("wget --version", b"GNU Wget"),
+    ("pkg list", b"zsh"),
+    ("ls /include/sys/resource.h", b"resource.h"),
+    ("echo SMOKE_END", b"SMOKE_END"),
+]
+
+
+def qemu_command(qemu: str, kernel: str, initrd: str) -> list[str]:
+    accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
+    return [
+        qemu,
+        "-kernel", kernel,
+        "-initrd", initrd,
+        "-m", "256M",
+        "-accel", accel,
+        "-machine", "q35",
+        "-serial", "stdio",
+        "-display", "none",
+        "-monitor", "none",
+        "-no-reboot",
+        "-netdev", "user,id=net0",
+        "-device", "rtl8139,netdev=net0,mac=52:54:00:12:34:56",
+    ]
+
+
+def main() -> int:
+    if len(sys.argv) != 3:
+        print("usage: smoke-package-image.py KERNEL INITRD", file=sys.stderr)
+        return 2
+
+    kernel, initrd = sys.argv[1], sys.argv[2]
+    qemu = os.environ.get("QEMU", "qemu-system-x86_64")
+    process = subprocess.Popen(
+        qemu_command(qemu, kernel, initrd),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+
+    output = bytearray()
+    seen_prompts = 0
+    next_command = 0
+    deadline = time.monotonic() + TIMEOUT_SECONDS
+    status = 1
+
+    try:
+        while True:
+            if time.monotonic() > deadline:
+                print(f"smoke: timed out after {TIMEOUT_SECONDS}s", file=sys.stderr)
+                break
+
+            ready, _, _ = select.select([process.stdout], [], [], 1.0)
+            if not ready:
+                if process.poll() is not None:
+                    break
+                continue
+
+            chunk = os.read(process.stdout.fileno(), 65536)
+            if not chunk:
+                break
+            output.extend(chunk)
+            seen_prompts = output.count(PROMPT)
+
+            while next_command < len(COMMANDS) and seen_prompts > next_command:
+                command, _ = COMMANDS[next_command]
+                process.stdin.write((command + "\nexit\n" if next_command == len(COMMANDS) - 1 else command + "\n").encode())
+                process.stdin.flush()
+                next_command += 1
+
+            if next_command == len(COMMANDS) and output.count(b"SMOKE_END"):
+                break
+    finally:
+        try:
+            process.stdin.write(b"exit\n")
+            process.stdin.flush()
+        except (BrokenPipeError, ValueError):
+            pass
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+    text = output.decode(errors="replace")
+    print(text)
+
+    missing = []
+    for command, marker in COMMANDS:
+        if marker is not None and marker not in output:
+            missing.append((command, marker))
+
+    if missing:
+        for command, marker in missing:
+            print(f"smoke: `{command}` did not print {marker!r}", file=sys.stderr)
+        return 1
+
+    print("smoke: package image booted and ran the toolset")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
