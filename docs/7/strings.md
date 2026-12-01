@@ -96,7 +96,7 @@ Copy construction is deleted; copying is spelled `clone()`.
 
 ## Forbidden
 
-In `kernel/`, `modules/`, and `libc/`:
+In `kernel/`, `kernel/modules/`, and `libc/`:
 
 - `using string_ = ...`, `using astia_string = ...`, `using String = ...`,
   `using str = ...`
@@ -122,7 +122,7 @@ owning type can only be named through `astia::strings`.
 
 Function-candidate discovery is declared rather than left to a bare grep: every
 C or C++ function declarator whose name matches `string_[A-Za-z0-9_]*` in a
-source or header under `kernel/`, `modules/`, or `libc/` is a candidate.
+source or header under `kernel/`, `kernel/modules/`, or `libc/` is a candidate.
 Sources and headers are the `.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hpp`, `.hxx`,
 `.hh`, `.inl`, and `.ipp` files tracked in those trees. Comments, string and
 character literals, preprocessing directives, and identifiers that are not

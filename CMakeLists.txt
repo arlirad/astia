@@ -359,7 +359,7 @@ if(ASTIA_BUILD_TESTS)
                 QEMU=${ASTIA_VGA_QEMU}
                 ASTIA_KERNEL=${CMAKE_BINARY_DIR}/kernel/src/astiakrn)
 endif()
-add_subdirectory(modules EXCLUDE_FROM_ALL)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/kernel/modules modules EXCLUDE_FROM_ALL)
 add_subdirectory(pkg)
 
 if(TARGET pkg_host)
@@ -516,7 +516,7 @@ if(ASTIA_BUILD_TESTS)
             -DASTIA_VIRTIO_BLK_UNIT=${CMAKE_CURRENT_BINARY_DIR}/modules/virtio-blk/virtio_blk_unit
             -DASTIA_USB_UNIT=${CMAKE_CURRENT_BINARY_DIR}/modules/usb/usb_unit
             -DASTIA_RTL8139_UNIT=${CMAKE_CURRENT_BINARY_DIR}/modules/rtl8139/rtl8139_unit
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/modules/tests/host_tests_regression.cmake)
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/kernel/modules/tests/host_tests_regression.cmake)
     set_tests_properties(astia_module_host_targets
             PROPERTIES LABELS "module;abi;host;deterministic"
             TIMEOUT 60 FIXTURES_REQUIRED astia-module-host)
@@ -704,7 +704,7 @@ if(ASTIA_BUILD_TESTS)
 
     astia_register_script_test(astia_nvme_msix
             "nvme;qemu;msix;read-write;multi-namespace;deterministic"
-            ${CMAKE_CURRENT_SOURCE_DIR}/modules/nvme/run-qemu.sh
+            ${CMAKE_CURRENT_SOURCE_DIR}/kernel/modules/nvme/run-qemu.sh
             TIMEOUT 120
             ENV
                 QEMU=${_astia_qemu}
@@ -713,7 +713,7 @@ if(ASTIA_BUILD_TESTS)
                 ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR})
     astia_register_script_test(astia_nvme_polling
             "nvme;qemu;polling;read-write;multi-namespace;deterministic"
-            ${CMAKE_CURRENT_SOURCE_DIR}/modules/nvme/run-qemu.sh
+            ${CMAKE_CURRENT_SOURCE_DIR}/kernel/modules/nvme/run-qemu.sh
             TIMEOUT 120
             ENV
                 QEMU=${_astia_qemu}
@@ -725,7 +725,7 @@ if(ASTIA_BUILD_TESTS)
 
     astia_register_script_test(astia_virtio_blk_read_write
             "virtio;qemu;read-write;deterministic"
-            ${CMAKE_CURRENT_SOURCE_DIR}/modules/virtio-blk/run-qemu.sh
+            ${CMAKE_CURRENT_SOURCE_DIR}/kernel/modules/virtio-blk/run-qemu.sh
             TIMEOUT 120
             ENV
                 QEMU=${_astia_qemu}
@@ -734,7 +734,7 @@ if(ASTIA_BUILD_TESTS)
                 ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR})
     astia_register_script_test(astia_virtio_blk_read_only
             "virtio;qemu;read-only;deterministic"
-            ${CMAKE_CURRENT_SOURCE_DIR}/modules/virtio-blk/run-qemu.sh
+            ${CMAKE_CURRENT_SOURCE_DIR}/kernel/modules/virtio-blk/run-qemu.sh
             TIMEOUT 120
             ENV
                 QEMU=${_astia_qemu}
@@ -746,7 +746,7 @@ if(ASTIA_BUILD_TESTS)
 
     astia_register_script_test(astia_usb_xhci_qemu
             "usb;xhci;qemu;deterministic"
-            ${CMAKE_CURRENT_SOURCE_DIR}/modules/usb/run-qemu.sh
+            ${CMAKE_CURRENT_SOURCE_DIR}/kernel/modules/usb/run-qemu.sh
             TIMEOUT 30
             ENV
                 QEMU=${_astia_qemu}
