@@ -15,6 +15,16 @@ USERSPACE_LABELS = (
     "userspace|external|qemu|boot|cross|zsh|openssh|nano|"
     "ncurses|coreutils|sysutils"
 )
+# The component repositories run these in their own CI against the same
+# integration tree, so paying for them again here buys no coverage.
+COMPONENT_TESTS = {
+    # arlirad/coreutils
+    "astia_coreutils_qemu",
+    # arlirad/sysutils
+    "astia_sysutils_qemu",
+    "astia_netctl_qemu",
+    "astia_dhcpcd_qemu",
+}
 # These harnesses need separate source/path-safety setup or interactive display.
 EXCLUDED_TESTS = {
     "astia_dev_initrd_clean_build",
@@ -95,6 +105,7 @@ def main() -> int:
         name
         for name, test in by_name.items()
         if name not in EXCLUDED_TESTS
+        and name not in COMPONENT_TESTS
         and label_pattern.search(" ".join(as_names(property_map(test).get("LABELS"))))
     }
 
