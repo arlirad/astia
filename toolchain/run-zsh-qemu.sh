@@ -405,6 +405,12 @@ mkdir -p "$work/root/etc/daemond"
 # overlay over the immutable archive when this file is present.
 mkdir -p "$work/root/etc/astia"
 printf 'astia dev root\n' >"$work/root/etc/astia/dev-root"
+# Default repository for the image's pkg, so "pkg -s" works without --repo.
+cat >"$work/root/etc/pkg.yaml" <<EOF
+repos:
+  - name: astia
+    url: ${ASTIA_PKG_REPO:-https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/}
+EOF
 cat > "$work/root/etc/zshenv" <<'EOF'
 PS1='ASTIA_READY> '
 EOF
@@ -428,6 +434,7 @@ test -x "$work/root/sbin/init"
 test -x "$work/root/sbin/daemond"
 test -x "$work/root/bin/zsh"
 test -f "$work/root/etc/zshenv"
+test -f "$work/root/etc/pkg.yaml"
 if command -v readelf >/dev/null 2>&1; then
     readelf -d "$work/root/bin/zsh" | grep -q 'NEEDED.*libc\.so' || {
         echo "dev initrd zsh is not linked against libc.so" >&2
