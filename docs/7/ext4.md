@@ -6,8 +6,8 @@
 
 ## Boundary
 
-ext4 is a loadable ET_REL module under `modules/ext4/`, not part of the kernel
-image. `modules/ext4/CMakeLists.txt` compiles each source with the kernel's C++
+ext4 is a loadable ET_REL module under `kernel/modules/ext4/`, not part of the kernel
+image. `kernel/modules/ext4/CMakeLists.txt` compiles each source with the kernel's C++
 ABI: `-ffreestanding -fno-exceptions -fno-rtti -fno-threadsafe-statics
 -mgeneral-regs-only -fno-use-cxa-atexit -DASTIA_MODULE_ET_REL=1`, together with
 `-mcmodel=large` and `-mno-red-zone`, then links the objects with `ld -r` into

@@ -67,7 +67,7 @@ The repository follows a layered kernel/userspace layout:
 
 - `kernel/` (submodule [astiakrn](https://github.com/arlirad/astiakrn)):
   `src/` and `include/` hold the kernel implementation and public ABI.
-- `modules/`: loadable drivers and protocol modules, including `ext4`, `eth`,
+- `kernel/modules/`: loadable drivers and protocol modules, including `ext4`, `eth`,
   `ip`, `udp`, `tcp`, `rtl8139`, `usb`, `ps2-keyboard`, `nvme`, `virtio-blk`,
   and the resident `devfs` namespace.
 - `libc/` (submodule [astialibc](https://github.com/arlirad/astialibc)):
@@ -285,29 +285,29 @@ The module loader packages ET_REL objects into boot modules and invokes their
 `module_main` entry point before PCI enumeration. Loaded modules remain
 resident while registered devices reference their callbacks.
 
-- **NVMe** (`modules/nvme`): discovers multiple namespaces, exposes stable
+- **NVMe** (`kernel/modules/nvme`): discovers multiple namespaces, exposes stable
   paths such as `/dev/nvme0n1`, supports aligned asynchronous I/O, flush, MSI-X
   and polling fallback, and exercises controller reset recovery.
-- **VirtIO block** (`modules/virtio-blk`): supports modern virtio-blk-pci,
+- **VirtIO block** (`kernel/modules/virtio-blk`): supports modern virtio-blk-pci,
   exposes `/dev/vblk0`, validates 512-byte geometry, and uses flush-backed
   writes. Devices without safe flush support are read-only.
-- **ext4** (`modules/ext4`): provides the loadable read-write ext-family
+- **ext4** (`kernel/modules/ext4`): provides the loadable read-write ext-family
   filesystem described under
   [Filesystems and initrds](#filesystems-and-initrds).
 
 Run the deterministic QEMU fixtures independently:
 
 ```sh
-modules/nvme/run-qemu.sh
-modules/virtio-blk/run-qemu.sh
-VIRTIO_BLK_READONLY=1 modules/virtio-blk/run-qemu.sh
+kernel/modules/nvme/run-qemu.sh
+kernel/modules/virtio-blk/run-qemu.sh
+VIRTIO_BLK_READONLY=1 kernel/modules/virtio-blk/run-qemu.sh
 ```
 
 Module implementation and ABI details are documented in
-[`modules/README.md`](modules/README.md),
-[`modules/nvme/README.md`](modules/nvme/README.md),
-[`modules/virtio-blk/README.md`](modules/virtio-blk/README.md), and
-[`modules/ext4/README.md`](modules/ext4/README.md).
+[`kernel/modules/README.md`](kernel/modules/README.md),
+[`kernel/modules/nvme/README.md`](kernel/modules/nvme/README.md),
+[`kernel/modules/virtio-blk/README.md`](kernel/modules/virtio-blk/README.md), and
+[`kernel/modules/ext4/README.md`](kernel/modules/ext4/README.md).
 
 ## Network and USB foundations
 
@@ -323,7 +323,7 @@ and there is no claim of general network conformance. See
 The USB work is an experimental, bounded xHCI/HID foundation with host tests
 and opt-in QEMU smoke coverage. It is not a general USB stack; class-driver
 coverage and hardware support remain incomplete. See
-[`modules/usb/README.md`](modules/usb/README.md). The `ps2-keyboard` module owns
+[`kernel/modules/usb/README.md`](kernel/modules/usb/README.md). The `ps2-keyboard` module owns
 the first 8042 port and forwards decoded set-2 input to the terminal.
 
 ## Filesystems and initrds

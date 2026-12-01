@@ -97,7 +97,7 @@ fi
 # directives, and identifiers that are not followed by a parameter list are
 # skipped, so types, variables, enumerators, and macros are not candidates. A
 # declarator is recognised by the type-like token before the name.
-function_name_files=$(git grep -l -F 'string_' -- kernel modules libc 2>/dev/null |
+function_name_files=$(git grep -l -F 'string_' -- kernel libc 2>/dev/null |
     grep -E '\.(c|h|cc|cpp|cxx|hpp|hxx|hh|inl|ipp)$' || :)
 if [ -n "${function_name_files}" ]; then
     matches=$(printf '%s\n' "${function_name_files}" |
@@ -252,18 +252,18 @@ if [ -n "${function_name_files}" ]; then
 fi
 
 if matches=$(git grep -nE '#[[:space:]]*include[[:space:]]*<(string|string_view)>|std::string' -- \
-        kernel/include kernel/src modules ':!modules/tests'); then
+        kernel/include kernel/src kernel/modules ':!kernel/modules/tests'); then
     fail "kernel and module sources must not include <string>/<string_view> or use std::string:" \
         "$matches"
 fi
 
-if matches=$(git grep -nE 'astia::string\b' -- kernel modules libc); then
+if matches=$(git grep -nE 'astia::string\b' -- kernel libc); then
     fail "the owning string type lives in astia::strings; astia::string is retired:" \
         "$matches"
 fi
 
-astia_namespace_files=$(git grep -lE "${astia_namespace_pattern}" -- kernel modules libc || :)
-std_namespace_files=$(git grep -lE "${std_namespace_pattern}" -- kernel modules libc || :)
+astia_namespace_files=$(git grep -lE "${astia_namespace_pattern}" -- kernel libc || :)
+std_namespace_files=$(git grep -lE "${std_namespace_pattern}" -- kernel libc || :)
 namespace_pairs=$(printf '%s\n%s\n' "${astia_namespace_files}" "${std_namespace_files}" |
     sed '/^$/d' | sort | uniq -d)
 if [ -n "${namespace_pairs}" ]; then
@@ -271,15 +271,15 @@ if [ -n "${namespace_pairs}" ]; then
         "${namespace_pairs}"
 fi
 
-if matches=$(git grep -nE "${alias_pattern}" -- kernel modules libc); then
+if matches=$(git grep -nE "${alias_pattern}" -- kernel libc); then
     fail "forbidden string aliases (docs/7/strings.md):" "$matches"
 fi
 
-if matches=$(git grep -nE "${macro_pattern}" -- kernel modules libc); then
+if matches=$(git grep -nE "${macro_pattern}" -- kernel libc); then
     fail "forbidden string macro aliases (docs/7/strings.md):" "$matches"
 fi
 
-if matches=$(git grep -nE "${second_type_pattern}" -- kernel modules libc); then
+if matches=$(git grep -nE "${second_type_pattern}" -- kernel libc); then
     fail "second owning string types are forbidden (docs/7/strings.md):" "$matches"
 fi
 

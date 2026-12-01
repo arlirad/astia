@@ -97,7 +97,7 @@ canonicalisation, collision/alias errors, pending-before-activation state, and
 open-file leases. The core never contains `/dev` policy or hardcoded device
 names.
 
-`modules/devfs` is a resident ET_REL boot module. It registers the `devfs`
+`kernel/modules/devfs` is a resident ET_REL boot module. It registers the `devfs`
 filesystem type, mounts `/dev`, materialises the pending registry, and owns
 `/tty`, `/ptmx`, and `pts/N` policy. The module is loaded by the normal module
 loader before producer nodes are opened; failure to load, run, mount `/dev`, or
@@ -229,16 +229,16 @@ task context.
 - `kernel/src/mod/module_driver.cpp`: typed PCI/MSI-X, DMA/user-buffer,
   logging, and registered-I/O helpers.
 - `kernel/src/elf/loader/reloc.cpp`: C++ task-shaped entrypoint and symbol resolution.
-- `modules/tests/typed_*`: typed contract and header fixtures.
+- `kernel/modules/tests/typed_*`: typed contract and header fixtures.
 - `kernel/tests/elf_test.cpp`: ET_REL and executable loader coverage.
-- `modules/virtio-blk/run-qemu.sh`: read/write, flush, read-only, and attached
+- `kernel/modules/virtio-blk/run-qemu.sh`: read/write, flush, read-only, and attached
   process kernel-buffer regression.
-- `modules/nvme/run-qemu.sh`, `modules/rtl8139/run-qemu.sh`, and
-  `modules/usb/run-qemu.sh`: typed module consumers and device teardown paths.
+- `kernel/modules/nvme/run-qemu.sh`, `kernel/modules/rtl8139/run-qemu.sh`, and
+  `kernel/modules/usb/run-qemu.sh`: typed module consumers and device teardown paths.
 
 ## Verification
 
-`modules/tests` compiles the public headers independently and builds typed
+`kernel/modules/tests` compiles the public headers independently and builds typed
 ET_REL fixtures. `kernel/tests/elf_test.cpp` verifies symbol resolution,
 relocation auditing, entrypoint execution, and malformed-image rejection.
 `kernel/tests/module_lifecycle_test.cpp` covers ownership, route claims,

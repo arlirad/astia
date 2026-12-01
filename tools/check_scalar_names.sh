@@ -7,7 +7,7 @@
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 
-if matches=$(git grep -nE '\busize\b|\bisize\b' -- kernel modules docs); then
+if matches=$(git grep -nE '\busize\b|\bisize\b' -- kernel docs); then
     printf '%s\n' "usize/isize are retired; use usz/isz:" "$matches" >&2
     exit 1
 fi
