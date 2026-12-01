@@ -57,6 +57,8 @@ fi
 "$python" "$root/tools/astia_version.py" \
     --root "$root" --output "$build/version.json"
 version_metadata=$(cat "$build/version.json")
+version=$("$python" -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' \
+    "$build/version.json")
 
 libc_revision=$(
     {
@@ -71,6 +73,7 @@ libc_revision=$(
 )
 if [ ! -f "$cache" ] || [ ! -f "$libc_build/.astia-config-key" ] ||
     [ "$(cat "$libc_build/.astia-config-key")" != "$libc_revision" ]; then
+    ASTIA_VERSION_OVERRIDE="$version" \
     cmake -S "$root/libc" -B "$libc_build" \
         -DCMAKE_TOOLCHAIN_FILE="$root/toolchain/astia-x86_64-clang.cmake" \
         -DASTIA_BUILD_TESTS=OFF \
