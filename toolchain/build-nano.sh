@@ -222,7 +222,9 @@ config_key=$(printf '%s\n' "$config_compat_dir/source" "$source_revision" "$ncur
     "$compiler_launcher" "$config_compat_dir" |
     sha256sum | awk '{print $1}')
 if [ -n "$ncurses_prefix" ]; then
-    nano_include="-I$ncurses_prefix/include"
+    # The packages install headers under lib/include; keep the old prefix for
+    # build prefixes staged by the toolchain's static ncurses package.
+    nano_include="-I$ncurses_prefix/lib/include -I$ncurses_prefix/include"
     nano_rpath="-Wl,-rpath-link,$ncurses_prefix/lib"
     nano_libs="-L$ncurses_prefix/lib -lncurses"
 else
