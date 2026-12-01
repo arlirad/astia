@@ -431,25 +431,33 @@ mkdir -p "$work/root/etc/daemond"
 # overlay over the immutable archive when this file is present.
 mkdir -p "$work/root/etc/astia"
 printf 'astia dev root\n' >"$work/root/etc/astia/dev-root"
+if [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
 # Default repository for the image's pkg, so "pkg -s" works without --repo.
 cat >"$work/root/etc/pkg.yaml" <<EOF
 repos:
   - name: core-github
     url: ${ASTIA_PKG_REPO:-https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/}
 EOF
+fi
+if [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
 cat > "$work/root/etc/zshenv" <<'EOF'
 PS1='ASTIA_READY> '
 EOF
+fi
+if [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
 cat > "$work/root/etc/dhcpcd.yaml" <<'EOF'
 interfaces:
   eth0:
     auto: yes
 EOF
+fi
+if [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
 cat > "$work/root/etc/daemond/dhcpcd.yaml" <<'EOF'
 description: DHCP client
 exec: /bin/dhcpcd
 restart: on-failure
 EOF
+fi
 
 if [ -n "$dev_initrd_build_root" ]; then
     ASTIA_USERSPACE_CACHE=${ASTIA_USERSPACE_CACHE:-$dev_initrd_build_root/userspace/cache} \
