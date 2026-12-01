@@ -193,13 +193,15 @@ def changed_ranges(diff):
     return result
 
 
-def compile_db(build, root):
+def compile_db(build, root, source_prefix="kernel"):
     with (pathlib.Path(build) / "compile_commands.json").open(
         encoding="utf-8"
     ) as stream:
         entries = json.load(stream)
     root = pathlib.Path(root).resolve()
-    kernel = (pathlib.Path(root) / "kernel").resolve()
+    source_root = (
+        (root / source_prefix).resolve() if source_prefix else root
+    )
     result = {}
     normalized = []
     for entry in entries:
@@ -214,7 +216,7 @@ def compile_db(build, root):
         if file.suffix.lower() not in COMPILE_SUFFIXES or not file.is_file():
             continue
         try:
-            file.relative_to(kernel)
+            file.relative_to(source_root)
         except ValueError:
             continue
         normalized_entry = dict(entry)
@@ -349,6 +351,14 @@ def main():
     parser.add_argument("--head", required=True)
     parser.add_argument("--build", required=True)
     parser.add_argument("--root", default=".")
+    parser.add_argument(
+        "--source-prefix",
+        default="kernel",
+        help=(
+            "analyze only compilation database entries under this root prefix; "
+            "empty means the whole root (standalone component repositories)"
+        ),
+    )
     parser.add_argument("--clang-tidy", required=True)
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--timeout", type=int, default=120)
@@ -408,7 +418,9 @@ def main():
             args.root,
         ).decode("utf-8", "strict")
         ranges = changed_ranges(diff)
-        db, normalized_build = compile_db(args.build, args.root)
+        db, normalized_build = compile_db(
+            args.build, args.root, args.source_prefix
+        )
         args.build = normalized_build.name
     except (
         OSError,

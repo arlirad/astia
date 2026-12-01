@@ -1,6 +1,11 @@
 # Host sanitizer coverage
 
-The sanitizer workflow runs the `sanitizer-host` executable tests, the
+Each component repository runs the sanitizer workflow for the host tests it
+owns: `astiakrn` for the kernel and module tests, `astialibc` for libc,
+`astiadl` for the loader and `pkg` for the package manager. The integration
+repository no longer duplicates those jobs.
+
+The workflow runs the `sanitizer-host` executable tests, the
 `sanitizer-host-partial` executable tests whose support objects intentionally
 remain unsanitized, and the `sanitizer-host-support` static/fixture checks.
 The workflow prints each category separately so partial and support checks are
