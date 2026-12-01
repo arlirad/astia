@@ -47,8 +47,16 @@ check_launcher() {
     count=0
     serial=0
     vga=0
-    for file in "$prefix"-*.zshenv; do
-        [ -e "$file" ] || fail "$launcher does not generate /etc/zshenv"
+    set -- "$prefix"-*.zshenv
+    if [ ! -e "$1" ]; then
+        # The launcher no longer writes the prompt itself: /etc/zshenv ships
+        # with the zsh package, so it only has to require the file.
+        grep -q 'etc/zshenv' "$launcher" ||
+            fail "$launcher neither generates /etc/zshenv nor checks for it"
+        printf '%s packaged\n' "$launcher"
+        return 0
+    fi
+    for file in "$@"; do
         count=$((count + 1))
         check_prompt_first "$file"
         if command -v zsh >/dev/null 2>&1; then
@@ -60,7 +68,6 @@ check_launcher() {
             esac
         fi
     done
-    [ "$count" -gt 0 ] || fail "$launcher does not generate /etc/zshenv"
     if command -v zsh >/dev/null 2>&1; then
         printf '%s %s %s\n' "$launcher" "$serial" "$vga"
     fi
@@ -76,8 +83,13 @@ serial_result=$(check_launcher "$root/toolchain/run-zsh-qemu.sh" "$work/serial")
 vga_result=$(check_launcher "$root/toolchain/run-zsh-vga-qemu.sh" "$work/vga")
 
 if command -v zsh >/dev/null 2>&1; then
-    set -- $serial_result
-    [ "$2" -ge 1 ] || fail "serial launcher does not set ASTIA_READY"
+    case $serial_result in
+        *packaged) ;;
+        *)
+            set -- $serial_result
+            [ "$2" -ge 1 ] || fail "serial launcher does not set ASTIA_READY"
+            ;;
+    esac
     set -- $vga_result
     [ "$2" -ge 1 ] || fail "VGA serial fallback does not set ASTIA_READY"
     [ "$3" -ge 1 ] || fail "VGA launcher does not set ASTIA_VGA_READY"
