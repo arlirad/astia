@@ -38,8 +38,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          # Pinned submodules are initialized exactly by toolchain/init-userspace.sh.
           submodules: false
+
+      - name: Initialize component submodules
+        run: toolchain/init-submodules.sh
 
       - name: Check string naming and inclusion rules
         run: tools/check_string_naming.sh
