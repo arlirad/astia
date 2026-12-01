@@ -77,7 +77,12 @@ The Astia-specific module and network commands are documented separately:
 - [`modstat`](modstat.md) prints one module snapshot.
 - [`netctl`](netctl.md) shows and configures network interfaces.
 
+## Filesystem commands
+
+- [`mount`](mount.md) attaches a filesystem to a directory.
+- [`umount`](umount.md) detaches the filesystem mounted on a directory.
+
 The coreutils are built by `utils/coreutils/build.sh` and are installed in
-`/bin` by the developer userspace image workflow. All module-management
-commands require effective UID 0; `netctl` mutations require effective UID 0
-as well.
+`/bin` by the developer userspace image workflow. All module-management and
+filesystem commands require effective UID 0; `netctl` mutations require
+effective UID 0 as well.
