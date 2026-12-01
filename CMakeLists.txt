@@ -299,6 +299,7 @@ add_custom_command(
         "ASTIA_NANO_BUILD=${ASTIA_DEV_INITRD_NANO_BUILD}"
         "ASTIA_TEST_BUILD=${ASTIA_DEV_INITRD_KERNEL_BUILD}"
         "ASTIA_DEV_INITRD_MODULES=${_astia_dev_initrd_modules}"
+        "ASTIA_DEV_PACKAGES=1"
         "${CMAKE_SOURCE_DIR}/toolchain/run-zsh-qemu.sh"
     DEPENDS
         "${CMAKE_SOURCE_DIR}/.gitmodules"
@@ -379,6 +380,10 @@ if(ASTIA_BUILD_TESTS)
 endif()
 add_subdirectory(modules EXCLUDE_FROM_ALL)
 add_subdirectory(pkg)
+
+if(TARGET pkg_host)
+    add_dependencies(dev_initrd pkg_host)
+endif()
 
 if(TARGET astiakrn_runtime)
     add_dependencies(dev_initrd astiakrn_runtime)
