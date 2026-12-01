@@ -57,5 +57,5 @@ jobs:
       - name: Boot it and run the toolset
         run: |
           python3 toolchain/smoke-package-image.py \
-            build/kernel/src/astiakrn \
+            build/kernel/src/astiakrn_runtime \
             build/dev-initrd/initrd.cpio

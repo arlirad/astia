@@ -57,6 +57,11 @@ def main() -> int:
 
     kernel, initrd = sys.argv[1], sys.argv[2]
     qemu = os.environ.get("QEMU", "qemu-system-x86_64")
+
+    for path in (kernel, initrd):
+        if not os.path.exists(path):
+            print(f"smoke: {path} does not exist", file=sys.stderr)
+            return 2
     process = subprocess.Popen(
         qemu_command(qemu, kernel, initrd),
         stdin=subprocess.PIPE,
