@@ -1,0 +1,62 @@
+name: Package image smoke
+
+# The dev initrd installs its toolset from astia-packages, so this runs on a
+# schedule: it is the only job that sees a bad package publish, and it needs
+# the network, which makes it a poor pull request gate.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-image-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      LLVM_VERSION: "18"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            binutils clang-${LLVM_VERSION} cmake cpio e2fsprogs gzip \
+            libcurl4-openssl-dev lld-${LLVM_VERSION} llvm-${LLVM_VERSION} \
+            mtools ninja-build pkg-config python3 qemu-system-x86 xorriso \
+            xxd zstd
+          echo "/usr/lib/llvm-${LLVM_VERSION}/bin" >> "$GITHUB_PATH"
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DARCH=x86_64 -DPLATFORM=virt -DBOOT=virt \
+            -DASTIA_BUILD_TESTS=ON \
+            -DASTIA_CROSS_USERSPACE=OFF \
+            -DASTIA_ENABLE_EXTERNAL_TESTS=OFF \
+            -DASTIA_ENABLE_MANUAL_TESTS=OFF \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=clang-${LLVM_VERSION} \
+            -DCMAKE_CXX_COMPILER=clang++-${LLVM_VERSION} \
+            -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld
+
+      - name: Build the package-installed dev initrd
+        run: cmake --build build --parallel 4 --target dev_initrd
+
+      - name: Boot it and run the toolset
+        run: |
+          python3 toolchain/smoke-package-image.py \
+            build/kernel/src/astiakrn \
+            build/dev-initrd/initrd.cpio
