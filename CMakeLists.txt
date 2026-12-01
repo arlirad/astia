@@ -299,6 +299,8 @@ add_custom_command(
         "ASTIA_NANO_BUILD=${ASTIA_DEV_INITRD_NANO_BUILD}"
         "ASTIA_TEST_BUILD=${ASTIA_DEV_INITRD_KERNEL_BUILD}"
         "ASTIA_DEV_INITRD_MODULES=${_astia_dev_initrd_modules}"
+        "ASTIA_PKG_HOST=$<TARGET_FILE:pkg_host>"
+        "ASTIA_DEV_PACKAGES=1"
         "${CMAKE_SOURCE_DIR}/toolchain/run-zsh-qemu.sh"
     DEPENDS
         "${CMAKE_SOURCE_DIR}/.gitmodules"
@@ -328,6 +330,9 @@ add_custom_command(
     USES_TERMINAL
     VERBATIM)
 add_custom_target(dev_initrd DEPENDS "${_astia_dev_initrd_archive}")
+if(TARGET pkg_host)
+    add_dependencies(dev_initrd pkg_host)
+endif()
 add_dependencies(dev_initrd rtl8139_module eth_module ip_module udp_module tcp_module ext4_module)
 
 set(ASTIA_DIRECT_QEMU "$ENV{QEMU}" CACHE STRING

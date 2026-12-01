@@ -400,6 +400,21 @@ fi
 if [ -n "$wget_binary" ]; then
     cp "$wget_binary" "$work/root/bin/wget"
 fi
+
+# The userspace toolset comes from the package repository: the same sources,
+# but delivered exactly as an installed system receives them.  The image
+# keeps the tree's loader, libc, init, daemond, kernel and modules.
+if [ -n "${ASTIA_PKG_HOST:-}" ] && [ "${ASTIA_DEV_PACKAGES:-0}" = 1 ]; then
+    package_repo=${ASTIA_PKG_REPO:-https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/}
+    "$ASTIA_PKG_HOST" --root "$work/root" --arch x86_64 -s --repo "$package_repo"
+    for package in coreutils sysutils netctl dhcpcd nano ncurses curl wget zsh \
+        pkg libcurl mbedtls binutils; do
+        "$ASTIA_PKG_HOST" --root "$work/root" -i "$package" || {
+            echo "dev initrd: cannot install package $package" >&2
+            exit 1
+        }
+    done
+fi
 mkdir -p "$work/root/etc/daemond"
 # Mark this as the development initrd: the kernel mounts / as a writable
 # overlay over the immutable archive when this file is present.
