@@ -378,26 +378,37 @@ cp "$work/runner" "$work/root/sbin/init"
 if [ "$line_reader" = 1 ]; then
     cp "$work/line-reader-runner" "$work/root/sbin/init"
 fi
-cp "$zsh_build/output/zsh" "$work/root/bin/zsh"
+if [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
+    cp "$zsh_build/output/zsh" "$work/root/bin/zsh"
+fi
 cp "$work/line-reader" "$work/root/bin/line-reader"
 cp "$work/pty-test" "$work/root/bin/pty-test"
-cp "$work/coreutils/bin/"* "$work/root/bin/"
-cp "$work/sysutils/bin/"* "$work/root/bin/"
-cp "$work/pkg/bin/pkg" "$work/root/bin/pkg"
+if [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
+    cp "$work/coreutils/bin/"* "$work/root/bin/"
+fi
+if [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
+    cp "$work/sysutils/bin/"* "$work/root/bin/"
+fi
+if [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
+    cp "$work/pkg/bin/pkg" "$work/root/bin/pkg"
+fi
 
-# pkg links libcurl, which links mbedTLS; the image ships all four DSOs.
-for library in libcurl.so libmbedtls.so libmbedx509.so libmbedcrypto.so; do
-    if [ -f "$sysroot/lib/$library" ]; then
-        cp "$sysroot/lib/$library" "$work/root/lib/$library"
-    fi
-done
-if [ -n "$nano_binary" ]; then
+# pkg links libcurl, which links mbedTLS; the image ships all four DSOs,
+# installed from their packages when the package path is active.
+if [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
+    for library in libcurl.so libmbedtls.so libmbedx509.so libmbedcrypto.so; do
+        if [ -f "$sysroot/lib/$library" ]; then
+            cp "$sysroot/lib/$library" "$work/root/lib/$library"
+        fi
+    done
+fi
+if [ -n "$nano_binary" ] && [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
     cp "$nano_binary" "$work/root/bin/nano"
 fi
-if [ -n "$curl_binary" ]; then
+if [ -n "$curl_binary" ] && [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
     cp "$curl_binary" "$work/root/bin/curl"
 fi
-if [ -n "$wget_binary" ]; then
+if [ -n "$wget_binary" ] && [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
     cp "$wget_binary" "$work/root/bin/wget"
 fi
 
