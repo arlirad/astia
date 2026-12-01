@@ -25,13 +25,26 @@ int main(void) {
     SCREEN* screen;
 
     int key;
+    int error = 0;
 
     if (termcap_tgetent == NULL || termcap_tgetstr == NULL)
         return 3;
 
+    /* The image ships no terminfo database, so every terminal type the system
+       exports has to come from the compiled fallback table.  The shell
+       launchers use xterm and xterm-16color; the pty smoke uses vt220. */
+    if (setupterm("vt220", 1, &error) != OK)
+        return 4;
+
+    if (setupterm("xterm", 1, &error) != OK)
+        return 6;
+
+    if (setupterm("xterm-16color", 1, &error) != OK)
+        return 7;
+
     screen = newterm("vt220", stdout, stdin);
     if (screen == NULL)
-        return 4;
+        return 5;
 
     set_term(screen);
     cbreak();
@@ -44,5 +57,5 @@ int main(void) {
     endwin();
     delscreen(screen);
 
-    return key < 0 ? 5 : 0;
+    return key < 0 ? 8 : 0;
 }

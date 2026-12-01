@@ -44,7 +44,7 @@ fi
 tic_path=$(command -v tic || true)
 infocmp_path=$(command -v infocmp || true)
 if [ -z "$tic_path" ] || [ -z "$infocmp_path" ]; then
-    echo "ncurses: host tic and infocmp are required for the vt220 fallback" >&2
+    echo "ncurses: host tic and infocmp are required for the terminal fallbacks" >&2
     exit 1
 fi
 
@@ -91,7 +91,10 @@ toolchain_revision=$(
 config_key=$(printf '%s\n' "$source" "$source_commit" "$toolchain_revision" \
     "$sysroot" "$crt0" "$builtin_lib" "$compiler_launcher" "$package" |
     sha256sum | awk '{print $1}')
-configure_args="--host=$target --build=x86_64-pc-linux-gnu --prefix=/ --libdir=/lib --includedir=/include --without-shared --with-normal --without-debug --without-ada --without-cxx --without-cxx-binding --without-progs --without-tests --without-manpages --disable-db-install --disable-database --with-fallbacks=vt220 --without-dlsym --without-gpm --disable-home-terminfo --disable-root-environ --disable-widec --disable-ext-colors --enable-termcap"
+# The image ships no terminfo database, so every terminal type the system
+# advertises has to be compiled into libncurses.  vt220 is the pty smoke
+# terminal; xterm and xterm-16color are what the shell launchers export.
+configure_args="--host=$target --build=x86_64-pc-linux-gnu --prefix=/ --libdir=/lib --includedir=/include --without-shared --with-normal --without-debug --without-ada --without-cxx --without-cxx-binding --without-progs --without-tests --without-manpages --disable-db-install --disable-database --with-fallbacks=vt220,xterm,xterm-16color --without-dlsym --without-gpm --disable-home-terminfo --disable-root-environ --disable-widec --disable-ext-colors --enable-termcap"
 
 if [ ! -f "$obj/Makefile" ] || [ ! -f "$build/.astia-config-key" ] ||
     [ "$(cat "$build/.astia-config-key")" != "$config_key" ]; then
@@ -164,10 +167,14 @@ if ! nm "$package/lib/libncurses.a" 2>/dev/null | grep -q ' T _nc_fallback$'; th
     echo "ncurses: vt220 fallback support is missing" >&2
     exit 1
 fi
-if ! grep -aq 'vt220|vt200|DEC VT220' "$package/lib/libncurses.a"; then
-    echo "ncurses: vt220 fallback description is missing" >&2
-    exit 1
-fi
+for fallback in 'vt220|vt200|DEC VT220' \
+    'xterm|xterm terminal emulator (X Window System)' \
+    'xterm-16color|xterm with 16 colors like aixterm'; do
+    if ! grep -aqF "$fallback" "$package/lib/libncurses.a"; then
+        echo "ncurses: fallback description is missing: ${fallback%%|*}" >&2
+        exit 1
+    fi
+done
 if find "$package" -iname '*terminfo*' -o -name '*.so' -o -name '*.so.*' |
     grep -q .; then
     echo "ncurses: package contains terminfo or shared-library outputs" >&2
