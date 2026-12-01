@@ -373,54 +373,67 @@ for runtime in "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"; do
     fi
 done
 
+# Install the userspace toolset from the package repository when a host
+# package manager is available; without one the tree's own copies are used.
+use_packages=0
+if [ "${ASTIA_DEV_PACKAGES:-0}" = 1 ]; then
+    pkg_host=${ASTIA_PKG_HOST:-}
+    if [ -z "$pkg_host" ] && [ -n "${ASTIA_DEV_INITRD_BUILD_ROOT:-}" ]; then
+        pkg_host=$ASTIA_DEV_INITRD_BUILD_ROOT/pkg/pkg_host
+    fi
+    if [ -n "$pkg_host" ] && [ -x "$pkg_host" ]; then
+        use_packages=1
+    fi
+fi
+
 cp "$work/daemond" "$work/root/sbin/daemond"
 cp "$work/runner" "$work/root/sbin/init"
 if [ "$line_reader" = 1 ]; then
     cp "$work/line-reader-runner" "$work/root/sbin/init"
 fi
-if [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
+if [ "$use_packages" != 1 ]; then
     cp "$zsh_build/output/zsh" "$work/root/bin/zsh"
 fi
 cp "$work/line-reader" "$work/root/bin/line-reader"
 cp "$work/pty-test" "$work/root/bin/pty-test"
-if [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
+if [ "$use_packages" != 1 ]; then
     cp "$work/coreutils/bin/"* "$work/root/bin/"
 fi
-if [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
+if [ "$use_packages" != 1 ]; then
     cp "$work/sysutils/bin/"* "$work/root/bin/"
 fi
-if [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
+if [ "$use_packages" != 1 ]; then
     cp "$work/pkg/bin/pkg" "$work/root/bin/pkg"
 fi
 
 # pkg links libcurl, which links mbedTLS; the image ships all four DSOs,
 # installed from their packages when the package path is active.
-if [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
+if [ "$use_packages" != 1 ]; then
     for library in libcurl.so libmbedtls.so libmbedx509.so libmbedcrypto.so; do
         if [ -f "$sysroot/lib/$library" ]; then
             cp "$sysroot/lib/$library" "$work/root/lib/$library"
         fi
     done
 fi
-if [ -n "$nano_binary" ] && [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
+if [ -n "$nano_binary" ] && [ "$use_packages" != 1 ]; then
     cp "$nano_binary" "$work/root/bin/nano"
 fi
-if [ -n "$curl_binary" ] && [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
+if [ -n "$curl_binary" ] && [ "$use_packages" != 1 ]; then
     cp "$curl_binary" "$work/root/bin/curl"
 fi
-if [ -n "$wget_binary" ] && [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
+if [ -n "$wget_binary" ] && [ "$use_packages" != 1 ]; then
     cp "$wget_binary" "$work/root/bin/wget"
 fi
 
 # The userspace toolset comes from the package repository: the same sources,
 # but delivered exactly as an installed system receives them.  The image
 # keeps the tree's loader, libc, init, daemond, kernel and modules.
-if [ -n "${ASTIA_PKG_HOST:-}" ] && [ "${ASTIA_DEV_PACKAGES:-0}" = 1 ]; then
+if [ "$use_packages" = 1 ]; then
     package_repo=${ASTIA_PKG_REPO:-https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/}
-    "$ASTIA_PKG_HOST" --root "$work/root" --arch x86_64 -s --repo "$package_repo"
+    "$pkg_host" --root "$work/root" --arch x86_64 -s --repo "$package_repo"
     for package in coreutils sysutils netctl dhcpcd nano ncurses curl wget zsh \
         pkg libcurl mbedtls binutils; do
-        "$ASTIA_PKG_HOST" --root "$work/root" -i "$package" || {
+        "$pkg_host" --root "$work/root" -i "$package" || {
             echo "dev initrd: cannot install package $package" >&2
             exit 1
         }
@@ -431,7 +444,7 @@ mkdir -p "$work/root/etc/daemond"
 # overlay over the immutable archive when this file is present.
 mkdir -p "$work/root/etc/astia"
 printf 'astia dev root\n' >"$work/root/etc/astia/dev-root"
-if [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
+if [ "$use_packages" != 1 ]; then
 # Default repository for the image's pkg, so "pkg -s" works without --repo.
 cat >"$work/root/etc/pkg.yaml" <<EOF
 repos:
@@ -439,19 +452,19 @@ repos:
     url: ${ASTIA_PKG_REPO:-https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/}
 EOF
 fi
-if [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
+if [ "$use_packages" != 1 ]; then
 cat > "$work/root/etc/zshenv" <<'EOF'
 PS1='ASTIA_READY> '
 EOF
 fi
-if [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
+if [ "$use_packages" != 1 ]; then
 cat > "$work/root/etc/dhcpcd.yaml" <<'EOF'
 interfaces:
   eth0:
     auto: yes
 EOF
 fi
-if [ "${ASTIA_DEV_PACKAGES:-0}" != 1 ]; then
+if [ "$use_packages" != 1 ]; then
 cat > "$work/root/etc/daemond/dhcpcd.yaml" <<'EOF'
 description: DHCP client
 exec: /bin/dhcpcd
