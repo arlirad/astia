@@ -153,6 +153,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Initialize component submodules
+        run: toolchain/init-submodules.sh
+
       - name: Install build and test dependencies
         run: |
           sudo apt-get update
