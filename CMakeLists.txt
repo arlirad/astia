@@ -561,7 +561,8 @@ if(ASTIA_BUILD_TESTS)
                 TIMEOUT 300
                 ENV
                     ASTIA_CROSS_BUILD=${CMAKE_BINARY_DIR}/cross-libc
-                    ASTIA_SYSROOT=${CMAKE_BINARY_DIR}/cross-libc/sysroot)
+                    ASTIA_SYSROOT=${CMAKE_BINARY_DIR}/cross-libc/sysroot
+                    ASTIA_VERSION_INCLUDE_DIR=${ASTIA_VERSION_INCLUDE_DIR})
     endif()
     set_tests_properties(astia_qemu_prepare PROPERTIES DEPENDS astia_libc_cross)
 

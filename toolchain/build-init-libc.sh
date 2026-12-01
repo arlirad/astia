@@ -82,6 +82,52 @@ fi
 cmake --build "$libc_build" -j "${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}"
 cmake --install "$libc_build"
 
+# libc is a standalone component and generates astia/version.h from its own
+# release tags.  Userspace built against this sysroot has to see the Astia
+# (kernel) version instead: uname reports the version compiled into the kernel,
+# and tests such as coreutils compare against the header.  Prefer the header
+# CMake generated for this build; fall back to the metadata derived above.
+mkdir -p "$sysroot/include/astia"
+if [ -n "${ASTIA_VERSION_INCLUDE_DIR:-}" ] &&
+    [ -f "$ASTIA_VERSION_INCLUDE_DIR/astia/version.h" ]; then
+    install -m 0644 "$ASTIA_VERSION_INCLUDE_DIR/astia/version.h" \
+        "$sysroot/include/astia/version.h"
+    install -m 0644 "$ASTIA_VERSION_INCLUDE_DIR/astia/version.hpp" \
+        "$sysroot/include/astia/version.hpp"
+else
+    "$python" - "$build/version.json" "$sysroot/include/astia" <<'PY'
+import json
+import pathlib
+import sys
+
+metadata = json.loads(pathlib.Path(sys.argv[1]).read_text())
+output = pathlib.Path(sys.argv[2])
+output.mkdir(parents=True, exist_ok=True)
+
+
+def flag(name):
+    return 1 if metadata.get(name) else 0
+
+
+(output / "version.h").write_text(
+    "#ifndef ASTIA_VERSION_H\n"
+    "#define ASTIA_VERSION_H\n"
+    f"#define ASTIA_VERSION_MAJOR {int(metadata['major'])}\n"
+    f"#define ASTIA_VERSION_MINOR {int(metadata['minor'])}\n"
+    f"#define ASTIA_VERSION_PATCH {int(metadata['patch'])}\n"
+    f'#define ASTIA_VERSION_STRING "{metadata["version"]}"\n'
+    f'#define ASTIA_VERSION_PACKAGE_STRING "{metadata["package_version"]}"\n'
+    f'#define ASTIA_VERSION_SHA "{metadata["sha"]}"\n'
+    f"#define ASTIA_VERSION_DIRTY {flag('dirty')}\n"
+    f"#define ASTIA_VERSION_RELEASE {flag('release')}\n"
+    "#endif\n"
+)
+(output / "version.hpp").write_text(
+    "#pragma once\n\n#include <astia/version.h>\n"
+)
+PY
+fi
+
 libc_so="$sysroot/lib/libc.so"
 if [ ! -f "$libc_so" ]; then
     echo "Astia sysroot missing: $libc_so" >&2

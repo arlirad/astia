@@ -82,6 +82,24 @@ MBEDTLS_BUILD="$build/mbedtls" ASTIA_SYSROOT="$sysroot" \
     MBEDTLS_INSTALL="$sysroot" CLANG="$clang" \
     "$root/toolchain/build-mbedtls.sh"
 
+# The curl tool links mbedTLS statically: the HTTPS smoke guest then needs no
+# TLS shared objects at all.  A prefix holding only the archives makes the
+# linker choose them over the dynamic copies in the sysroot.
+mbedtls_static=$build/mbedtls-static
+rm -rf "$mbedtls_static"
+mkdir -p "$mbedtls_static/lib" "$mbedtls_static/include"
+cp -R "$sysroot/include/mbedtls" "$mbedtls_static/include/mbedtls"
+if [ -d "$sysroot/include/psa" ]; then
+    cp -R "$sysroot/include/psa" "$mbedtls_static/include/psa"
+fi
+for library in libmbedtls.a libmbedx509.a libmbedcrypto.a; do
+    if [ ! -f "$sysroot/lib/$library" ]; then
+        echo "curl: sysroot is missing $library" >&2
+        exit 1
+    fi
+    cp "$sysroot/lib/$library" "$mbedtls_static/lib/$library"
+done
+
 resource_dir=$("$clang" --target="$target" -print-resource-dir)
 builtins=$(find "$resource_dir" -name "libclang_rt.builtins-x86_64.a" -print -quit)
 if [ -z "$builtins" ]; then
@@ -168,9 +186,10 @@ toolchain_revision=$(
         "$clang" --version
     } | sha256sum | awk '{print $1}'
 )
+script_revision=$(sha256sum "$root/toolchain/build-curl.sh" | awk '{print $1}')
 config_key=$(printf '%s\n' "$source" "$source_revision" "$toolchain_revision" \
-    "$sysroot" "$crt0" "$builtins" "$compiler_launcher" "$config_compat_dir" |
-    sha256sum | awk '{print $1}')
+    "$sysroot" "$crt0" "$builtins" "$compiler_launcher" "$config_compat_dir" \
+    "$script_revision" | sha256sum | awk '{print $1}')
 if [ ! -f "$build/Makefile" ] || [ ! -f "$build/.astia-config-key" ] ||
     [ "$(cat "$build/.astia-config-key")" != "$config_key" ]; then
     CONFIG_SITE="$build/config.site" PKG_CONFIG=/bin/false \
@@ -182,14 +201,14 @@ if [ ! -f "$build/Makefile" ] || [ ! -f "$build/.astia-config-key" ] ||
         --disable-smtp --disable-gopher --disable-mqtt --disable-manual \
         --disable-threaded-resolver --disable-ipv6 --disable-alt-svc \
         --disable-hsts --disable-aws-sigv4 \
-        --with-mbedtls="$sysroot" --without-libidn2 --without-brotli --without-zstd \
+        --with-mbedtls="$mbedtls_static" --without-libidn2 --without-brotli --without-zstd \
         --without-nghttp2 --without-libpsl \
         --with-ca-bundle=/etc/ssl/certs/ca-certificates.crt \
         CC="$compiler_launcher" \
         CPPFLAGS="-I$config_compat_dir/sysroot/include" \
         CFLAGS='-O2 -fPIC -ftls-model=initial-exec -fvisibility=default' \
         LIBS="" \
-        LDFLAGS="-nostdlib -Wl,-Bdynamic -Wl,-pie -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld.astia.so -Wl,-rpath-link,$sysroot/lib -L$sysroot/lib -L$config_compat_dir"
+        LDFLAGS="-nostdlib -Wl,-Bdynamic -Wl,-pie -Wl,-e,_start -Wl,--dynamic-linker=/lib/ld.astia.so -Wl,-rpath-link,$sysroot/lib -L$mbedtls_static/lib -L$sysroot/lib -L$config_compat_dir"
     printf '%s\n' "$config_key" >"$build/.astia-config-key"
 
     # Automake objects do not depend on CFLAGS, so a flag change (PIC,
