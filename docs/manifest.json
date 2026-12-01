@@ -71,7 +71,7 @@
         ],
         "title": "daemonctl(1)",
         "sourcePath": "docs/1/daemonctl.md",
-        "source": "utils/coreutils/src/daemonctl.c"
+        "source": "daemond/daemonctl.c"
       },
       {
         "section": 1,

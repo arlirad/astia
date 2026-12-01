@@ -608,7 +608,11 @@ def _load_section1(
         authored_paths.add(source_path)
 
         source = _safe_relative(page.get("source"), f"{name}.source")
-        expected_source = Path("utils/coreutils/src") / f"{name}.c"
+        expected_source = (
+            Path("daemond/daemonctl.c")
+            if name == "daemonctl"
+            else Path("utils/coreutils/src") / f"{name}.c"
+        )
         _require(source == expected_source, f"{name}: source must be {expected_source}")
         _require((repo_root / source).is_file(), f"{name}: source does not exist: {source}")
 
