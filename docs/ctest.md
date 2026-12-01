@@ -34,6 +34,13 @@ ctest --test-dir build-tests --parallel "$(nproc)" -L 'nvme|virtio|usb' \
   --output-on-failure
 ```
 
+Component-owned suites (`astia_coreutils_qemu`, `astia_sysutils_qemu`,
+`astia_netctl_qemu`, `astia_dhcpcd_qemu`, `astia_daemond_stop`) carry the
+`component` label. They stay registered here so a local integration tree can
+run them, but the userspace CI shard selector skips them: the coreutils,
+sysutils, netctl and dhcpcd repositories and daemond build this tree with the
+component overlaid and run their suite by name.
+
 The repository-level CMake project enables `ASTIA_BUILD_TESTS` by default, so
 a fresh CLion CMake profile rooted at the repository registers the
 deterministic tests for the CTest Application. Verify discovery without

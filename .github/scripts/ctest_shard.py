@@ -91,10 +91,16 @@ def main() -> int:
                 except ValueError:
                     continue
 
+    # Component-owned suites (coreutils, sysutils, netctl, dhcpcd, daemond)
+    # run in their own repositories' CI, which builds this tree and selects
+    # them by name.  The integration tree keeps them buildable for local runs
+    # but does not spend its shards on them.
     selected = {
         name
         for name, test in by_name.items()
         if name not in EXCLUDED_TESTS
+        and "component"
+        not in as_names(property_map(test).get("LABELS"))
         and label_pattern.search(" ".join(as_names(property_map(test).get("LABELS"))))
     }
 

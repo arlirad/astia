@@ -645,7 +645,7 @@ if(ASTIA_BUILD_TESTS)
     set_tests_properties(astia_curl_https_qemu PROPERTIES SKIP_RETURN_CODE 77)
 
     astia_register_script_test(astia_coreutils_qemu
-            "coreutils;qemu;deterministic"
+            "component;coreutils;qemu;deterministic"
             ${CMAKE_CURRENT_SOURCE_DIR}/utils/coreutils/tests/run.sh
             TIMEOUT 720
             ENV
@@ -661,14 +661,14 @@ if(ASTIA_BUILD_TESTS)
             DEPENDS astia_libc_cross RESOURCE_LOCK astia-qemu)
 
     astia_register_script_test(astia_daemond_stop
-            "daemond;host;deterministic"
+            "component;daemond;host;deterministic"
             ${CMAKE_CURRENT_SOURCE_DIR}/daemond/tests/run.sh
             TIMEOUT 120
             ENV
                 DAEMOND_TEST_BUILD=${CMAKE_BINARY_DIR}/daemond-test)
 
     astia_register_script_test(astia_sysutils_qemu
-            "sysutils;qemu;deterministic"
+            "component;sysutils;qemu;deterministic"
             ${CMAKE_CURRENT_SOURCE_DIR}/utils/sysutils/tests/run.sh
             TIMEOUT 300
             ENV
@@ -684,7 +684,7 @@ if(ASTIA_BUILD_TESTS)
             DEPENDS astia_libc_cross RESOURCE_LOCK astia-qemu)
 
     astia_register_script_test(astia_netctl_qemu
-            "net;sysutils;qemu;deterministic"
+            "component;net;sysutils;qemu;deterministic"
             ${CMAKE_CURRENT_SOURCE_DIR}/utils/sysutils/tests/netctl.sh
             TIMEOUT 300
             ENV
@@ -701,7 +701,7 @@ if(ASTIA_BUILD_TESTS)
             RESOURCE_LOCK "astia-qemu;astia-build-tree")
 
     astia_register_script_test(astia_dhcpcd_qemu
-            "dhcp;dhcpcd;net;qemu;deterministic"
+            "component;dhcp;dhcpcd;net;qemu;deterministic"
             ${CMAKE_CURRENT_SOURCE_DIR}/utils/sysutils/tests/dhcpcd.sh
             TIMEOUT 420
             ENV
