@@ -232,9 +232,6 @@ ASTIA_SYSROOT="$sysroot" ASTIA_CRT0="$zsh_build/astia/image/crt0.o" \
 ASTIA_SYSROOT="$sysroot" ASTIA_CRT0="$zsh_build/astia/image/crt0.o" \
     SYSUTILS_BUILD="$work/sysutils" "$root/utils/sysutils/build.sh"
 
-PKG_BUILD="$work/pkg" ASTIA_SYSROOT="$sysroot" \
-    ASTIA_CRT0="$zsh_build/astia/image/crt0.o" "$root/pkg/build.sh"
-
 if [ -n "$curl_binary" ] || [ "$curl_enabled" = 1 ]; then
     if [ -z "$curl_binary" ]; then
         curl_build=${ASTIA_CURL_BUILD:-$root/build/user/curl}
@@ -251,6 +248,23 @@ if [ -n "$curl_binary" ] || [ "$curl_enabled" = 1 ]; then
         exit 1
     fi
 fi
+
+# pkg links libcurl, and that DSO (with its mbedTLS dependencies) is installed
+# into the sysroot by the curl build.  A freshly generated sysroot holds only
+# libc, so make sure the libraries exist even when the image itself does not
+# ship curl.
+if [ ! -f "$sysroot/lib/libcurl.so" ]; then
+    curl_build=${ASTIA_CURL_BUILD:-$root/build/user/curl}
+    if ! ASTIA_SYSROOT="$sysroot" ASTIA_CRT0="$zsh_build/astia/image/crt0.o" \
+        CURL_BUILD="$curl_build" "$root/toolchain/build-curl.sh"; then
+        echo "Astia curl build failed in $curl_build." >&2
+        echo "Initialize userspace sources with toolchain/init-userspace.sh." >&2
+        exit 1
+    fi
+fi
+
+PKG_BUILD="$work/pkg" ASTIA_SYSROOT="$sysroot" \
+    ASTIA_CRT0="$zsh_build/astia/image/crt0.o" "$root/pkg/build.sh"
 
 if [ -n "$wget_binary" ] || [ "$wget_enabled" = 1 ]; then
     if [ -z "$wget_binary" ]; then
@@ -391,6 +405,12 @@ mkdir -p "$work/root/etc/daemond"
 # overlay over the immutable archive when this file is present.
 mkdir -p "$work/root/etc/astia"
 printf 'astia dev root\n' >"$work/root/etc/astia/dev-root"
+# Default repository for the image's pkg, so "pkg -s" works without --repo.
+cat >"$work/root/etc/pkg.yaml" <<EOF
+repos:
+  - name: core-github
+    url: ${ASTIA_PKG_REPO:-https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/}
+EOF
 cat > "$work/root/etc/zshenv" <<'EOF'
 PS1='ASTIA_READY> '
 EOF
@@ -414,6 +434,7 @@ test -x "$work/root/sbin/init"
 test -x "$work/root/sbin/daemond"
 test -x "$work/root/bin/zsh"
 test -f "$work/root/etc/zshenv"
+test -f "$work/root/etc/pkg.yaml"
 if command -v readelf >/dev/null 2>&1; then
     readelf -d "$work/root/bin/zsh" | grep -q 'NEEDED.*libc\.so' || {
         echo "dev initrd zsh is not linked against libc.so" >&2
