@@ -21,3 +21,33 @@
 [submodule "user/wget"]
 	path = user/wget
 	url = https://github.com/arlirad/wget.git
+[submodule "kernel"]
+	path = kernel
+	url = https://github.com/arlirad/astiakrn.git
+[submodule "libc"]
+	path = libc
+	url = https://github.com/arlirad/astialibc.git
+[submodule "dl"]
+	path = dl
+	url = https://github.com/arlirad/astiadl.git
+[submodule "init"]
+	path = init
+	url = https://github.com/arlirad/astiainit.git
+[submodule "daemond"]
+	path = daemond
+	url = https://github.com/arlirad/daemond.git
+[submodule "pkg"]
+	path = pkg
+	url = https://github.com/arlirad/pkg.git
+[submodule "pkgsrv"]
+	path = pkgsrv
+	url = https://github.com/arlirad/pkgsrv.git
+[submodule "utils/coreutils"]
+	path = utils/coreutils
+	url = https://github.com/arlirad/coreutils.git
+[submodule "utils/sysutils"]
+	path = utils/sysutils
+	url = https://github.com/arlirad/sysutils.git
+[submodule "frontend"]
+	path = frontend
+	url = https://github.com/arlirad/astiaportal.git
