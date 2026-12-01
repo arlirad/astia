@@ -144,6 +144,14 @@ init_userspace() {
     test -x "$nano_path/configure"
 }
 
+# The components belong to the tree itself and are needed even for a libc-only
+# build; the user/* upstream mirrors below are optional consumers.  The helper
+# is skipped when this file is sourced from a fixture repository that only
+# exercises the mirror logic.
+if [ -x "$root/toolchain/init-submodules.sh" ]; then
+    "$root/toolchain/init-submodules.sh"
+fi
+
 case "${ASTIA_INIT_USERSAPCE_LIB_ONLY:-0}" in
     1) ;;
     *) init_userspace ;;

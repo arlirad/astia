@@ -65,21 +65,31 @@ experimental, or still being integrated; see
 
 The repository follows a layered kernel/userspace layout:
 
-- `kernel/src/` and `kernel/include/`: kernel implementation and public ABI.
+- `kernel/` (submodule [astiakrn](https://github.com/arlirad/astiakrn)):
+  `src/` and `include/` hold the kernel implementation and public ABI.
 - `modules/`: loadable drivers and protocol modules, including `ext4`, `eth`,
   `ip`, `udp`, `tcp`, `rtl8139`, `usb`, `ps2-keyboard`, `nvme`, `virtio-blk`,
   and the resident `devfs` namespace.
-- `libc/`: freestanding libc headers, implementation, and host tests.
-- `init/`, `daemond/`: native init and service management.
-- `utils/`: portable userspace utilities (`coreutils/`) and Astia-specific
-  module tools (`sysutils/`).
+- `libc/` (submodule [astialibc](https://github.com/arlirad/astialibc)):
+  freestanding libc headers, implementation, and host tests.
+- `dl/` (submodule [astiadl](https://github.com/arlirad/astiadl)): the
+  userspace dynamic linker `ld.astia.so`.
+- `init/` (submodule [astiainit](https://github.com/arlirad/astiainit)) and
+  `daemond/` (submodule [daemond](https://github.com/arlirad/daemond)): native
+  init and service management.
+- `utils/coreutils/` ([coreutils](https://github.com/arlirad/coreutils)) and
+  `utils/sysutils/` ([sysutils](https://github.com/arlirad/sysutils)): portable
+  userspace utilities and Astia-specific module tools.
 - `user/`: pinned upstream source trees for zsh, nano, gnulib, ncurses,
   OpenSSH, curl, and wget.
-- `frontend/`: Angular static project portal with a generated documentation
-  browser.
-- `pkg/`: sandboxed host-Linux command-line package-manager prototype and
-  static repository format.
-- `pkgsrv/`: framework-independent .NET package-service prototype for package
+- `frontend/` (submodule
+  [astiaportal](https://github.com/arlirad/astiaportal)): Angular static project
+  portal with a generated documentation browser.
+- `pkg/` (submodule [pkg](https://github.com/arlirad/pkg)): sandboxed
+  host-Linux command-line package-manager prototype and static repository
+  format.
+- `pkgsrv/` (submodule [pkgsrv](https://github.com/arlirad/pkgsrv)):
+  framework-independent .NET package-service prototype for package
   registration, listing, and build requests. It is a separate service, not the
   `pkg/` host CLI.
 - `third_party/`: vendored zstd and miniz decoder sources.
@@ -91,10 +101,19 @@ The repository follows a layered kernel/userspace layout:
 
 Prerequisites include Git, CMake 3.20+, a C/C++ toolchain, Clang for
 userspace, QEMU, Python 3 for helper scripts, and the archive tools used by
-the test suite (`cpio`, `xxd`, `gzip`, and `zstd`). The repository contains
-pinned zsh, nano, gnulib, ncurses, OpenSSH, curl, and wget submodules.
-Initialize them with `toolchain/init-userspace.sh` before running userspace
-workflows.
+the test suite (`cpio`, `xxd`, `gzip`, and `zstd`). The components live in
+pinned submodules: the kernel, libc, loader, init, daemond, the package
+manager and service, the userspace utilities and the portal. The repository
+also pins the zsh, nano, gnulib, ncurses, OpenSSH, curl, and wget sources used
+by the userspace workflows. Initialize the components before any build:
+
+```sh
+toolchain/init-submodules.sh
+```
+
+`toolchain/init-userspace.sh` runs that step too and then initializes the
+`user/*` upstream mirrors; a clone can also be made with
+`git clone --recurse-submodules`.
 
 Build the supported kernel directly:
 
