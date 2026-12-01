@@ -101,13 +101,24 @@ else
         die "could not enumerate changed files between $base_sha and $head_sha"
 fi
 
+vendored_prefixes=()
+if [[ -n "${ASTIA_VENDORED_PREFIXES:-}" ]]; then
+    IFS=',' read -r -a vendored_prefixes <<<"$ASTIA_VENDORED_PREFIXES"
+fi
+vendored_prefixes+=("third_party/")
+
 files=()
 while IFS= read -r -d '' path; do
-    case "$path" in
-        third_party/*)
+    skip=0
+    for prefix in "${vendored_prefixes[@]}"; do
+        if [[ -n "$prefix" && "$path" == "$prefix"* ]]; then
             # Imported sources keep their upstream formatting.
-            continue
-            ;;
+            skip=1
+            break
+        fi
+    done
+    [[ "$skip" -eq 1 ]] && continue
+    case "$path" in
         *.cpp|*.c|*.h|*.hpp)
             [[ -f "$path" ]] && files+=("$path")
             ;;
