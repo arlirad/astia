@@ -13,6 +13,8 @@ daemonctl stop
 daemonctl restart
 daemonctl validate
 daemonctl list
+daemonctl enable NAME
+daemonctl disable NAME
 daemonctl config validate
 daemonctl config list
 ```
@@ -23,6 +25,13 @@ Send a request to the Astia daemon supervisor over its Unix stream control
 socket. The primary socket path is `/run/daemon.sock`; `/tmp/daemon.sock` is
 tried as a fallback.
 
+The supervisor reads enabled units from `/etc/daemond/` and disabled units from
+`/etc/daemond/disabled/`. A package can install a unit in the disabled
+directory so it is available without being started. `daemonctl enable` moves a
+unit into `/etc/daemond/` and starts it; `daemonctl disable` stops the service
+and moves its file back to `/etc/daemond/disabled/`, so the choice survives a
+reboot. `start` only starts units that are not disabled.
+
 The command retries a short transient connect window before reporting the
 daemon as unavailable. A successful `OK` response is written to standard
 output without the `OK` prefix. A non-success response is written to standard
@@ -32,12 +41,21 @@ error and returns status `1`.
 
 ## COMMANDS
 
-- `status`: Request supervisor status.
-- `start`: Start the supervised service set.
+- `status`: Request supervisor status. A disabled unit is reported with
+  `state=disabled`.
+- `start`: Start the enabled supervised service set; disabled units stay
+  stopped.
 - `stop`: Stop the supervised service set.
 - `restart`: Restart the supervised service set.
 - `validate`, `config validate`: Validate the supervisor configuration.
-- `list`, `config list`: List the supervisor configuration.
+- `list`, `config list`: List every configured unit, including disabled ones.
+- `enable NAME`: Move `NAME` from the disabled directory to `/etc/daemond/`
+  and start it.
+- `disable NAME`: Stop `NAME` and move it to `/etc/daemond/disabled/`.
+
+A unit name must be shorter than 64 bytes and contain only letters, digits,
+`.`, `_` and `-`. A name with whitespace, control bytes or path separators is
+rejected with status `2` before a request is sent.
 
 ## OUTPUT
 
