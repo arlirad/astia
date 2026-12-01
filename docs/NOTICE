@@ -33,7 +33,7 @@ POSSIBILITY OF SUCH DAMAGE.
 Zstandard decompressor
 ======================
 
-The vendored `third_party/zstd/` tree is Zstandard 1.5.7, generated from
+The vendored `the kernel repository vendor/zstd/` tree is Zstandard 1.5.7, generated from
 upstream `contrib/single_file_libs/zstddeclib-in.c`. It is distributed under
 the upstream BSD license; Astia uses it under that option, not GPLv2.
 
@@ -71,7 +71,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 miniz inflate (tinfl)
 =====================
 
-The vendored `third_party/miniz/` tree is the `tinfl` raw-DEFLATE decoder from
+The vendored `the kernel repository vendor/miniz/` tree is the `tinfl` raw-DEFLATE decoder from
 miniz, by RAD Game Tools, Valve Software, Rich Geldreich, and Tenacious
 Software LLC. It is distributed under the following MIT license.
 

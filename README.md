@@ -92,7 +92,6 @@ The repository follows a layered kernel/userspace layout:
   framework-independent .NET package-service prototype for package
   registration, listing, and build requests. It is a separate service, not the
   `pkg/` host CLI.
-- `third_party/`: vendored zstd and miniz decoder sources.
 - `toolchain/`: Clang sysroot, zsh/nano/OpenSSH builds, initrd packaging, and
   QEMU launchers.
 - `docs/`: ABI, filesystem, synchronization, networking, and conformance notes.
@@ -476,5 +475,5 @@ The complete license text is in [`LICENSE`](LICENSE). Imported and generated
 materials retain their own upstream license notices. The zsh, GNU nano,
 gnulib, ncurses, OpenSSH, and LTP workflows use external source trees; their
 upstream licenses and notices remain applicable. The vendored zstd and miniz
-decoder sources in [`third_party/`](third_party/README.md) keep their upstream
+decoder sources vendored in the kernel repository keep their upstream
 BSD and MIT licenses, reproduced in [`docs/NOTICE`](docs/NOTICE).

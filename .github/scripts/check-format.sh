@@ -105,8 +105,7 @@ files=()
 while IFS= read -r -d '' path; do
     case "$path" in
         third_party/*)
-            # Imported sources keep their upstream formatting; see
-            # third_party/README.md.
+            # Imported sources keep their upstream formatting.
             continue
             ;;
         *.cpp|*.c|*.h|*.hpp)
