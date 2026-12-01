@@ -494,7 +494,14 @@ if command -v readelf >/dev/null 2>&1; then
         exit 1
     }
 fi
-(cd "$work/root" && find mod sbin bin etc lib -print |
+# The image is a system with its own package database: ship .pkg so pkg list,
+# remove and upgrades work inside the guest, and the headers the packages
+# installed so the database matches what is on disk.
+packed='mod sbin bin etc lib'
+if [ "$use_packages" = 1 ]; then
+    packed="$packed include .pkg"
+fi
+(cd "$work/root" && find $packed -print |
     "$cpio" -o --format=newc --quiet) >"$work/initrd.cpio"
 initrd=$("$root/toolchain/compress-initrd.sh" "$work/initrd.cpio")
 
