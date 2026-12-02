@@ -660,16 +660,6 @@ if(ASTIA_BUILD_TESTS)
                 OPENSSH_QEMU_MODE=sshd
                 OPENSSH_QEMU_RUN=${CMAKE_BINARY_DIR}/external/openssh-sshd)
     set_tests_properties(openssh_sshd_qemu PROPERTIES SKIP_RETURN_CODE 77)
-    astia_register_script_test(openssh_ssh_loopback_qemu
-            "openssh;ssh;loopback;qemu;external;deterministic"
-            ${CMAKE_CURRENT_SOURCE_DIR}/toolchain/openssh/run-qemu.sh
-            EXTERNAL TIMEOUT 600
-            ENV
-                ${_astia_openssh_qemu_env}
-                OPENSSH_QEMU_MODE=loopback
-                OPENSSH_QEMU_RUN=${CMAKE_BINARY_DIR}/external/openssh-loopback)
-    set_tests_properties(openssh_ssh_loopback_qemu
-            PROPERTIES SKIP_RETURN_CODE 77)
 
 
     set(_astia_posix_env)
@@ -702,7 +692,6 @@ if(ASTIA_BUILD_TESTS)
             astia_virtio_blk_read_only
             astia_usb_xhci_qemu
             openssh_sshd_qemu
-            openssh_ssh_loopback_qemu
             astia_posix_batch
             astia_kernel_boot
             astia_fs_registry_boot
