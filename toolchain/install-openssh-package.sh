@@ -56,7 +56,6 @@ mkdir -p "$build/output" "$build/etc" "$build/lib" "$build/bin"
 # so stage the package headers and libraries as the local sysroot.
 rm -rf "$build/sysroot"
 mkdir -p "$build/sysroot"
-cp -a "$package_root/include" "$build/sysroot/include"
 cp -a "$package_root/lib" "$build/sysroot/lib"
 cp "$package_root/lib/libc.so" "$build/lib/libc.so"
 cp "$package_root/lib/ld.astia.so" "$build/lib/ld.astia.so"

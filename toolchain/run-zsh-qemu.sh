@@ -302,7 +302,7 @@ fi
 # The image is a system with its own package database: ship .pkg so pkg list,
 # remove and upgrades work inside the guest, and the headers the packages
 # installed so the database matches what is on disk.
-packed='mod sbin bin etc lib include .pkg'
+packed='mod sbin bin etc lib .pkg'
 (cd "$work/root" && find $packed -print |
     "$cpio" -o --format=newc --quiet) >"$work/initrd.cpio"
 initrd=$("$root/toolchain/compress-initrd.sh" "$work/initrd.cpio")

@@ -71,7 +71,7 @@ if [ -z "$builtins" ]; then
     echo "openssh: clang compiler builtins not found" >&2
     exit 1
 fi
-common_flags="--target=$target -U__linux__ -ffreestanding -fno-builtin -fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone -nostdinc -isystem $resource_dir/include -isystem $sysroot/include"
+common_flags="--target=$target -U__linux__ -ffreestanding -fno-builtin -fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone -nostdinc -isystem $resource_dir/include -isystem $sysroot/lib/include"
 # shellcheck disable=SC2086
 "$clang" $common_flags -c "$root/toolchain/openssh/openssh-sshd-init.c" \
     -o "$work/openssh-sshd-init.o"
