@@ -61,12 +61,6 @@ if(ASTIA_OPENSSH_BUILD STREQUAL "")
     set(ASTIA_OPENSSH_BUILD "${CMAKE_BINARY_DIR}/openssh" CACHE PATH
             "Cross OpenSSH build and output directory" FORCE)
 endif()
-set(ASTIA_OPENSSH_SHELL "$ENV{OPENSSH_SHELL}" CACHE PATH
-        "Guest shell binary used by the OpenSSH command tests")
-if(ASTIA_OPENSSH_SHELL STREQUAL "")
-    set(ASTIA_OPENSSH_SHELL "${CMAKE_BINARY_DIR}/zsh/output/zsh" CACHE PATH
-            "Guest shell binary used by the OpenSSH command tests" FORCE)
-endif()
 set(ASTIA_VGA_QEMU "$ENV{QEMU}" CACHE STRING
     "QEMU executable used by the Astia VGA launcher")
 if(ASTIA_VGA_QEMU STREQUAL "")
@@ -657,10 +651,6 @@ if(ASTIA_BUILD_TESTS)
             ASTIA_KERNEL=${_astia_kernel_runtime}
             ASTIA_INITRD=${_astia_boot_initrd}
             ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR})
-    if(NOT ASTIA_OPENSSH_SHELL STREQUAL "")
-        list(APPEND _astia_openssh_qemu_env
-                OPENSSH_SHELL_BINARY=${ASTIA_OPENSSH_SHELL})
-    endif()
     astia_register_script_test(openssh_sshd_qemu
             "openssh;sshd;qemu;external;deterministic"
             ${CMAKE_CURRENT_SOURCE_DIR}/toolchain/openssh/run-qemu.sh

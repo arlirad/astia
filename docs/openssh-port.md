@@ -204,9 +204,10 @@ host's `ssh` binary with the generated test key.  The server test proves:
 
 The loopback test additionally runs the guest `/usr/bin/ssh` against
 `127.0.0.1` and verifies the host key, key handling, a command result, and a
-clean exit.  A guest shell is required for command execution; set
-`OPENSSH_SHELL_BINARY` (or `ASTIA_OPENSSH_SHELL` for CTest) to a built Astia
-zsh.  Without a shell the test skips instead of claiming coverage.
+clean exit.  A guest shell is required for command execution; the test installs the `zsh`
+package next to `openssh` and `ld` and boots `/bin/zsh` from it.
+`OPENSSH_SHELL_BINARY` overrides that path.  Without a shell the test skips
+instead of claiming coverage.
 
 `toolchain/openssh/run-qemu-lan.sh` is the network acceptance test for the
 client milestone.  It boots two guests with the same kernel and module set:

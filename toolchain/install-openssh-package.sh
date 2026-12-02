@@ -25,7 +25,7 @@ if [ -z "$package_root" ]; then
     rm -rf "$package_root"
     mkdir -p "$package_root"
     "$pkg" --root "$package_root" --arch x86_64 -s --repo "$repo"
-    for package in openssh ld; do
+    for package in openssh ld zsh; do
         "$pkg" --root "$package_root" -i "$package" || {
             echo "openssh: cannot install package $package from $repo" >&2
             exit 1
@@ -33,7 +33,7 @@ if [ -z "$package_root" ]; then
     done
 fi
 
-for binary in bin/ssh bin/ssh-keygen sbin/sshd libexec/sshd-session; do
+for binary in bin/ssh bin/ssh-keygen bin/zsh sbin/sshd libexec/sshd-session; do
     test -f "$package_root/$binary" || {
         echo "openssh: package is missing $binary" >&2
         exit 1
@@ -50,7 +50,7 @@ test -f "$package_root/etc/ssh/sshd_config" || {
     exit 1
 }
 
-mkdir -p "$build/output" "$build/etc" "$build/lib"
+mkdir -p "$build/output" "$build/etc" "$build/lib" "$build/bin"
 
 # The test fixtures compile against the same libc the package was built with,
 # so stage the package headers and libraries as the local sysroot.
@@ -66,7 +66,8 @@ cp "$package_root/bin/ssh-keygen" "$build/output/ssh-keygen"
 cp "$package_root/sbin/sshd" "$build/output/sshd"
 cp "$package_root/libexec/sshd-session" "$build/output/sshd-session"
 cp "$package_root/etc/ssh/sshd_config" "$build/etc/sshd_config"
+cp "$package_root/bin/zsh" "$build/bin/zsh"
 chmod 0755 "$build/output/ssh" "$build/output/ssh-keygen" \
-    "$build/output/sshd" "$build/output/sshd-session"
+    "$build/output/sshd" "$build/output/sshd-session" "$build/bin/zsh"
 
 printf 'openssh: staged %s\n' "$build/output"
