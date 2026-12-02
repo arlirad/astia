@@ -133,7 +133,7 @@ ctest --test-dir build-tests -L external --output-on-failure
 CTest test names identify focused hardware cases, including
 `astia_nvme_msix`, `astia_nvme_polling`, `astia_virtio_blk_read_write`,
 `astia_virtio_blk_read_only`, `astia_curl_https_qemu`, `openssh_sshd_qemu`,
-`openssh_ssh_loopback_qemu`, `astia_vga_graphical`, and
+`openssh_ssh_loopback_qemu`, `usb_keyboard_qemu`, `astia_vga_graphical`, and
 `astia_vga_pvh_fallback`. The curl HTTPS test needs `openssl` and `bzip2`
 on the host and reaches a host-side TLS server through QEMU user
 networking; it skips with status 77 when curl, the kernel artifacts, or the
