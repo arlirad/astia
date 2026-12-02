@@ -6,8 +6,6 @@ nano_path=$root/user/nano
 nano_version=8.6
 nano_url=https://ftp.gnu.org/gnu/nano/nano-8.6.tar.xz
 nano_sha256=f7abfbf0eed5f573ab51bd77a458f32d82f9859c55e9689f819d96fe1437a619
-openssh_version=V_9_9_P2
-openssh_commit=d76b2675116617394cd355a3437b4963a562b64d
 curl_commit=3163ec065643ba20709f190111f42c3e1fe95273
 wget_version=v1.25.0
 wget_commit=abb989138731341e5cfd285d272b24afb60fd1a9
@@ -87,14 +85,6 @@ init_userspace() {
         --depth 1 --filter=blob:none user/gnulib
     git -C "$root" submodule update --init --recursive \
         --depth 1 --filter=blob:none user/ncurses
-    git -C "$root" submodule update --init --recursive \
-        --depth 1 --filter=blob:none user/openssh
-    openssh_actual=$(git -C "$root/user/openssh" rev-parse HEAD)
-    if [ "$openssh_actual" != "$openssh_commit" ]; then
-        echo "openssh: expected $openssh_version ($openssh_commit), found $openssh_actual" >&2
-        exit 1
-    fi
-
     git -C "$root" submodule update --init \
         --depth 1 --filter=blob:none user/curl
     curl_actual=$(git -C "$root/user/curl" rev-parse HEAD)

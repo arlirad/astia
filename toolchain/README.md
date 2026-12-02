@@ -161,24 +161,15 @@ their ASTIA branches bypass zsh's native fork handshake and signal wait
 protocol.  Native zsh expects the libc/kernel `fork`, `waitpid`, `sigsuspend`,
 process-group, and signal-restorer ABI directly.
 
-## Build OpenSSH (gated)
+## OpenSSH
 
-The OpenSSH port follows the zsh/nano build model: a pinned checkout, an
-out-of-tree cross build against the Astia sysroot, and a dedicated test initrd.
-On current `main` the prerequisite gate stops before configure because the
-socket, resolver, `SCM_RIGHTS`, syslog, `chroot`, and saved-set-ID issues are
-still open. Run the gate directly to see the exact missing API list:
-
-```sh
-toolchain/build-openssh.sh
-```
-
-The script exits 3 while prerequisites are missing. Once the dependencies land
-it builds `ssh`, `sshd`, `sshd-session`, and `ssh-keygen` into
-`build/openssh/output` and records the exact configure flags in
-[`docs/openssh-port.md`](../docs/openssh-port.md). Do not treat the gated QEMU
-tests as passing ssh/sshd coverage: they register as external tests and skip
-with status 77 until the gate succeeds.
+OpenSSH is a package now, not an in-tree build.  `astia-packages` builds the
+pinned portable release against the libc sysroot (`recipes/openssh`) and
+publishes `ssh`, `sshd`, `sshd-session`, and `ssh-keygen`.  The QEMU acceptance
+tests install that published package into a throwaway root and boot a dedicated
+test initrd; see [`docs/openssh-port.md`](../docs/openssh-port.md).  Set
+`OPENSSH_PACKAGE_ROOT` to test an already installed root instead of fetching
+from the repository.
 
 ## Launch zsh in QEMU
 
