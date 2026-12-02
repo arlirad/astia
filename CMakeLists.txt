@@ -77,12 +77,6 @@ if(ASTIA_NCURSES_BUILD STREQUAL "")
     set(ASTIA_NCURSES_BUILD "${CMAKE_BINARY_DIR}/ncurses" CACHE PATH
             "Cross ncurses build and package directory" FORCE)
 endif()
-set(ASTIA_OPENSSH_SOURCE "$ENV{OPENSSH_SOURCE}" CACHE PATH
-        "Pinned OpenSSH portable source tree")
-if(ASTIA_OPENSSH_SOURCE STREQUAL "")
-    set(ASTIA_OPENSSH_SOURCE "${CMAKE_SOURCE_DIR}/user/openssh" CACHE PATH
-            "Pinned OpenSSH portable source tree" FORCE)
-endif()
 set(ASTIA_OPENSSH_BUILD "$ENV{OPENSSH_BUILD}" CACHE PATH
         "Cross OpenSSH build and output directory")
 if(ASTIA_OPENSSH_BUILD STREQUAL "")
@@ -814,16 +808,10 @@ if(ASTIA_BUILD_TESTS)
                 NANO_SMOKE_BUILD=${CMAKE_BINARY_DIR}/external/nano-smoke
                 ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR})
 
-    astia_register_script_test(astia_openssh_port
-            "openssh;port;repository;deterministic"
-            ${CMAKE_CURRENT_SOURCE_DIR}/toolchain/openssh/tests/check-port.sh
-            TIMEOUT 120)
     set(_astia_openssh_qemu_env
             QEMU=${_astia_qemu}
-            OPENSSH_SOURCE=${ASTIA_OPENSSH_SOURCE}
             OPENSSH_BUILD=${ASTIA_OPENSSH_BUILD}
-            ASTIA_SYSROOT=${_astia_sysroot}
-            ASTIA_CRT0=${_astia_crt0}
+            ASTIA_PKG_HOST=${CMAKE_BINARY_DIR}/pkg/pkg_host
             ASTIA_KERNEL=${_astia_kernel_runtime}
             ASTIA_INITRD=${_astia_boot_initrd}
             ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR})

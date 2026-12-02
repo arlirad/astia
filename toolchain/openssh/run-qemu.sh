@@ -4,9 +4,8 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 mode=${OPENSSH_QEMU_MODE:-sshd}
 build=${OPENSSH_BUILD:-$root/build/openssh}
-source=${OPENSSH_SOURCE:-$root/user/openssh}
 sysroot=${ASTIA_SYSROOT:-$build/sysroot}
-crt0=${ASTIA_CRT0:-$build/astia/image/crt0.o}
+crt0=${ASTIA_CRT0:-$build/sysroot/lib/crt0.o}
 kernel=${ASTIA_KERNEL:-$root/kernel/build-tests/src/astiakrn_runtime}
 base=${ASTIA_INITRD:-$root/kernel/build-tests/tests/fixtures/boot_initrd.cpio}
 work=${OPENSSH_QEMU_RUN:-/tmp/astia-openssh-qemu}
@@ -34,16 +33,7 @@ for command in "$qemu" ssh ssh-keygen timeout python3; do
         exit 1
     }
 done
-set +e
-OPENSSH_BUILD="$build" OPENSSH_SOURCE="$source" ASTIA_SYSROOT="$sysroot" \
-    ASTIA_CRT0="$crt0" CLANG="$clang" "$root/toolchain/build-openssh.sh"
-status=$?
-set -e
-if [ "$status" -eq 3 ]; then
-    echo "openssh: prerequisites missing; skipping $mode QEMU test" >&2
-    exit 77
-fi
-[ "$status" -eq 0 ] || exit "$status"
+OPENSSH_BUILD="$build" "$root/toolchain/install-openssh-package.sh"
 
 for input in "$kernel" "$base"; do
     test -f "$input" || {
@@ -56,6 +46,20 @@ if [ ! -f "$shell_binary" ]; then
     echo "openssh: guest shell unavailable: $shell_binary" >&2
     echo "openssh: build zsh or set OPENSSH_SHELL_BINARY; skipping $mode QEMU test" >&2
     exit 77
+fi
+
+# AF_INET sockets come from the ip/eth/rtl8139 modules, so the test initrd has
+# to carry them; the kernel loads every mod/*.km at boot.
+if [ -z "${OPENSSH_MODULES:-}" ] && [ -n "${ASTIA_TEST_BUILD:-}" ]; then
+    OPENSSH_MODULES=
+    for module in rtl8139 eth ip udp tcp; do
+        path=$ASTIA_TEST_BUILD/modules/$module/$module.km
+        test -f "$path" || {
+            echo "openssh: kernel module missing: $path" >&2
+            exit 1
+        }
+        OPENSSH_MODULES="$OPENSSH_MODULES $path"
+    done
 fi
 
 rm -rf "$work"
@@ -79,7 +83,9 @@ common_flags="--target=$target -U__linux__ -ffreestanding -fno-builtin -fno-pic 
 OPENSSH_TEST_INIT="$work/openssh-sshd-init" \
     OPENSSH_SHELL_BINARY="$shell_binary" \
     OPENSSH_TEST_KEY_DIR="$key_dir" \
-    OPENSSH_LIBC_SO="$sysroot/lib/libc.so" \
+    OPENSSH_LIBC_SO="$build/lib/libc.so" \
+    OPENSSH_LD_SO="$build/lib/ld.astia.so" \
+    OPENSSH_MODULES="${OPENSSH_MODULES:-}" \
     "$root/toolchain/package-openssh-initrd.sh" "$base" "$build" "$initrd"
 
 initrd=$("$root/toolchain/compress-initrd.sh" "$initrd")
@@ -111,10 +117,12 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
         echo "openssh: QEMU exited before sshd became ready" >&2
         exit 1
     fi
-    if grep -q 'openssh-sshd-init: ready' "$log" 2>/dev/null &&
+    # Wait for the listener itself: connecting before sshd binds makes QEMU
+    # reset the connection, and sshd penalises the repeated pre-auth attempts.
+    if grep -q 'Server listening on 0[.]0[.]0[.]0 port 22' "$log" 2>/dev/null &&
         ssh -p "$port" -i "$client_key" -o IdentitiesOnly=yes -o BatchMode=yes \
             -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-            -o ConnectTimeout=1 -o PreferredAuthentications=publickey \
+            -o ConnectTimeout=5 -o PreferredAuthentications=publickey \
             user@127.0.0.1 true >/dev/null 2>&1; then
         break
     fi
@@ -132,11 +140,21 @@ ssh_host() {
         -o ConnectTimeout=5 -o PreferredAuthentications=publickey "$@"
 }
 
-output=$(ssh_host user@127.0.0.1 "echo astia-ssh-ok") || {
-    cat "$log" >&2 || true
-    echo "openssh: host ssh command failed" >&2
-    exit 1
-}
+# A just-accepted session can still drop while sshd finishes its rexec, so give
+# the first command a bounded number of attempts before failing the test.
+attempt=0
+while :; do
+    attempt=$((attempt + 1))
+    if output=$(ssh_host user@127.0.0.1 "echo astia-ssh-ok" 2>/dev/null); then
+        break
+    fi
+    if [ "$attempt" -ge 10 ]; then
+        cat "$log" >&2 || true
+        echo "openssh: host ssh command failed" >&2
+        exit 1
+    fi
+    sleep 2
+done
 [ "$output" = "astia-ssh-ok" ] || {
     echo "openssh: unexpected host ssh output: $output" >&2
     exit 1

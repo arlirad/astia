@@ -1,28 +1,33 @@
 # OpenSSH port
 
-This document records the OpenSSH portable source pin, the cross-build and
-packaging workflow, the safe test configuration, and the acceptance tests.
+This document records the OpenSSH portable source pin, the package build, the
+safe test configuration, and the acceptance tests.
 The port is intentionally test-only: normal Astia images do not install
 `sshd`, host keys, an `sshd` account, or `/etc/ssh`.
 
 ## Source pin
 
-The reviewed source is OpenSSH portable `V_9_9_P2`, pinned as the
-`user/openssh` submodule at commit
-`d76b2675116617394cd355a3437b4963a562b64d` (the release commit carrying the
-generated `configure` script).  `toolchain/init-userspace.sh` initializes the
-submodule and rejects a checkout that is not at that commit.  The build is
-out of tree; no upstream file is edited.
+The reviewed source is OpenSSH portable 9.9p2 (`V_9_9_P2`), pinned by the
+`astia-packages` recipe `recipes/openssh`:
+
+```text
+https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-9.9p2.tar.gz
+sha256 91aadb603e08cc285eddf965e1199d02585fa94d994d6cae5b41e1721e215673
+```
+
+The release tarball carries the generated `configure` script; the build is out
+of tree and no upstream file is edited.  The package version is `9.9.2` because
+the package manager accepts numeric components only, while the recipe keeps the
+upstream `9.9p2` spelling.
 
 ## Prerequisite status
 
-The prerequisite gate has two levels.  A client-only build needs the INET
+The prerequisite surface has two levels.  A client-only build needs the INET
 socket, address, resolver, select, terminal, and process surface; the server
-adds interface headers, `syslog`, `chroot`, and the saved-set-ID calls.  An
-incomplete sysroot makes `toolchain/build-openssh.sh` stop with status 3 and a
-named list instead of starting a configure run that cannot succeed.  The QEMU
-acceptance tests treat status 3 as a skip (`ctest` reports `Skipped`), never as
-a pass.
+adds interface headers, `syslog`, `chroot`, and the saved-set-ID calls.  The
+package build compiles the full server, so a missing header or function fails
+the build instead of producing a partial port; configure runs against the libc
+package's sysroot, not the host's.
 
 The INET/resolver headers and wrappers from #388 now exist for the client path
 (`netinet/in.h`, `arpa/inet.h`, `netdb.h`, `AF_INET` sockaddr marshalling in
@@ -30,7 +35,7 @@ The INET/resolver headers and wrappers from #388 now exist for the client path
 with saved IDs for `sshd`'s privilege drop.  The resolver returns numeric and
 `/etc/hosts` results; DNS itself is still the follow-up tracked by #388.
 
-| Prerequisite | Issue | Gate in `toolchain/openssh/check-prerequisites.sh` |
+| Prerequisite | Issue | Libc surface the package build uses |
 | --- | --- | --- |
 | TCP/IP transport and `AF_INET` sockets | #387 | `netinet/in.h`, `sockaddr_in`, `SCM_RIGHTS`, `sendmsg`/`recvmsg` (client and server) |
 | Interface configuration header | #387/#388 | `net/if.h`, `ifreq`, `SIOCSIFADDR`, `SIOCSIFFLAGS` (server gate) |
@@ -59,38 +64,36 @@ criteria; the port cannot claim them complete.
 
 ## Build
 
-Initialize the pinned sources and build:
+OpenSSH is built and published by the `astia-packages` repository; this tree no
+longer carries the portable source.  In an `astia-packages` checkout whose
+`building.yaml` points at a built Astia tree:
 
 ```sh
-toolchain/init-userspace.sh
-toolchain/build-openssh.sh
+tools/repo.py --build openssh     # fetch, build, verify and publish
 ```
 
-The default build directory is `build/openssh`, matching the issue's
-validation commands.  Override it with `OPENSSH_BUILD`, the source with
-`OPENSSH_SOURCE`, the Astia sysroot with `ASTIA_SYSROOT`, and the startup
-object with `ASTIA_CRT0`.  `OPENSSH_TARGETS` selects the programs to build;
-the default is `ssh sshd sshd-session ssh-keygen`, and a space-separated
-list such as `ssh ssh-keygen` builds only the client and lowers the
-prerequisite gate to client scope.
-
-The script builds the Astia sysroot through `toolchain/build-init-libc.sh`
-when it is missing, then runs the prerequisite gate.  It produces:
+The recipe links against the `libc` package's sysroot and produces the
+package files:
 
 ```text
-build/openssh/output/ssh
-build/openssh/output/sshd
-build/openssh/output/sshd-session
-build/openssh/output/ssh-keygen
-build/openssh/etc/sshd_config
+bin/ssh
+bin/ssh-keygen
+sbin/sshd
+libexec/sshd-session
+etc/ssh/sshd_config    (config file: kept on remove, not overwritten)
 ```
+
+Installing it on a machine (`pkg -i openssh`) pulls `libc`; the QEMU tests
+below install the published package into a throwaway root.  Set
+`OPENSSH_PACKAGE_ROOT` to test an already installed root, and
+`ASTIA_PKG_HOST`/`ASTIA_PKG_REPO` to choose the package manager and repository.
 
 OpenSSH 9.9 moved the post-authentication server side into the
 `sshd-session` helper, so the port installs it under `/usr/libexec` as part of
 the server package.  `scp`, `sftp`, `ssh-agent`, and the PKCS#11/FIDO helpers
 are not built in this milestone.
 
-The exact configure invocation is recorded in `toolchain/build-openssh.sh`:
+The exact configure invocation is recorded in the recipe (`recipes/openssh/build-openssh.sh` in `astia-packages`):
 
 ```text
 --host=x86_64-unknown-elf --build=x86_64-pc-linux-gnu
@@ -155,8 +158,8 @@ The `sshd` account is locked (`!` password field), has uid/gid 74, and uses
 
 ## Safe configuration
 
-`toolchain/openssh/sshd_config` is the source of truth installed by the
-packaging script.  It enables key-only authentication and sets:
+`recipes/openssh/config/etc/ssh/sshd_config` in `astia-packages` is the source
+of truth installed as a package config file.  It enables key-only authentication and sets:
 
 ```text
 AddressFamily inet
@@ -188,8 +191,9 @@ ctest --test-dir build-tests -R '^openssh_sshd_qemu$' --output-on-failure
 ctest --test-dir build-tests -R '^openssh_ssh_loopback_qemu$' --output-on-failure
 ```
 
-The tests require external test opt-in.  They build and package the port, boot
-a dedicated init that configures `eth0` for QEMU user networking
+The tests require external test opt-in.  They install the published `openssh`
+package (and `ld`) into a throwaway root, package it into the initrd, boot a
+dedicated init that configures `eth0` for QEMU user networking
 (`10.0.2.15/24`), runs `sshd -t`, and starts `sshd -D`.  The host then uses the
 host's `ssh` binary with the generated test key.  The server test proves:
 
@@ -215,8 +219,7 @@ the throwaway test key.  `OPENSSH_GUEST_NET` (for example
 then requires the client log to contain the remote command output and
 `openssh-ssh-init: ok`.
 
-When the prerequisite gate reports missing APIs the tests exit 77 with the
-missing list.  A booted image that fails to configure the interface, fails
+When the guest shell is unavailable the tests exit 77.  A booted image that fails to configure the interface, fails
 `sshd -t`, or never accepts the test key exits non-zero with the serial log;
 the runner has a bounded boot timeout and never waits indefinitely.
 

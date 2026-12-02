@@ -10,9 +10,8 @@ set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 build=${OPENSSH_BUILD:-$root/build/openssh}
-source=${OPENSSH_SOURCE:-$root/user/openssh}
 sysroot=${ASTIA_SYSROOT:-$build/sysroot}
-crt0=${ASTIA_CRT0:-$build/astia/image/crt0.o}
+crt0=${ASTIA_CRT0:-$build/sysroot/lib/crt0.o}
 test_build=${ASTIA_TEST_BUILD:-$root/build-tests}
 kernel=${ASTIA_KERNEL:-$test_build/kernel/src/astiakrn_runtime}
 base=${ASTIA_INITRD:-$test_build/kernel/tests/fixtures/boot_initrd.cpio}
@@ -33,16 +32,7 @@ for command in "$qemu" ssh ssh-keygen timeout python3 sh; do
     }
 done
 
-set +e
-OPENSSH_BUILD="$build" OPENSSH_SOURCE="$source" ASTIA_SYSROOT="$sysroot" \
-    ASTIA_CRT0="$crt0" CLANG="$clang" "$root/toolchain/build-openssh.sh"
-status=$?
-set -e
-if [ "$status" -eq 3 ]; then
-    echo "openssh: prerequisites missing; skipping LAN QEMU test" >&2
-    exit 77
-fi
-[ "$status" -eq 0 ] || exit "$status"
+OPENSSH_BUILD="$build" "$root/toolchain/install-openssh-package.sh"
 
 for input in "$kernel" "$base" "$shell_binary"; do
     test -f "$input" || {
@@ -125,7 +115,8 @@ fi
 OPENSSH_TEST_INIT="$work/sshd-init" \
     OPENSSH_SHELL_BINARY="$shell_binary" \
     OPENSSH_TEST_KEY_DIR="$key_dir" \
-    OPENSSH_LIBC_SO="$sysroot/lib/libc.so" \
+    OPENSSH_LIBC_SO="$build/lib/libc.so" \
+    OPENSSH_LD_SO="$build/lib/ld.astia.so" \
     OPENSSH_MODULES="$OPENSSH_MODULES" \
     "$root/toolchain/package-openssh-initrd.sh" "$base" "$build" \
     "$work/server-initrd.cpio"
@@ -134,7 +125,8 @@ server_initrd=$("$root/toolchain/compress-initrd.sh" "$work/server-initrd.cpio")
 OPENSSH_TEST_INIT="$work/ssh-init" \
     OPENSSH_SHELL_BINARY="$shell_binary" \
     OPENSSH_TEST_KEY_DIR="$key_dir" \
-    OPENSSH_LIBC_SO="$sysroot/lib/libc.so" \
+    OPENSSH_LIBC_SO="$build/lib/libc.so" \
+    OPENSSH_LD_SO="$build/lib/ld.astia.so" \
     OPENSSH_MODULES="$OPENSSH_MODULES" \
     OPENSSH_TEST_TARGET="$host $port" \
     "$root/toolchain/package-openssh-initrd.sh" "$base" "$build" \
