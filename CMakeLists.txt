@@ -432,6 +432,13 @@ if(ASTIA_BUILD_TESTS)
     endforeach()
 
     add_custom_target(astia_module_host_tests ALL)
+    # The kernel repository owns the authoritative set of module test targets
+    # (astia_module_test_binaries).  Depend on it when it is present so a new
+    # module test needs no second list here; the explicit list below stays as
+    # the fallback for kernel pins that predate the aggregator.
+    if(TARGET astia_module_test_binaries)
+        add_dependencies(astia_module_host_tests astia_module_test_binaries)
+    endif()
     add_dependencies(astia_module_host_tests
             astia_typed_contract_layout_target
             astia_typed_module
