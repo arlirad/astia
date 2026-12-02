@@ -181,10 +181,11 @@ AllowUsers user
 resulting behaviour is PAM disabled.
 
 The package installs `/etc/daemond/disabled/sshd.yaml`, so `daemonctl status`
-lists `sshd` as disabled and `daemonctl enable sshd` starts it.  Enabling it
-requires a host key and the locked `sshd` privilege-separation account; the
-package creates neither.  The normal Astia development images never install
-this file or start `sshd` unless the unit is enabled.
+lists `sshd` as disabled and `daemonctl enable sshd` starts it.  The manifest
+also declares the locked `sshd` privilege-separation account, which the client
+creates on install; a host key is still needed and the package does not create
+one.  The normal Astia development images never install this file or start
+`sshd` unless the unit is enabled.
 
 ## QEMU acceptance tests
 
