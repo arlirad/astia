@@ -17,6 +17,8 @@ USERSPACE_LABELS = (
 )
 # These harnesses need separate source/path-safety setup or interactive display.
 EXCLUDED_TESTS = {
+    # Rebuilds the whole package-installed image in a second build tree; the
+    # package smoke workflow does that from a fresh checkout, once a night.
     "astia_dev_initrd_clean_build",
     "astia_posix_batch",
     "astia_zsh_pty_regression",
