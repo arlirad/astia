@@ -135,6 +135,13 @@ if [ "$(date +%s)" -ge "$deadline" ]; then
     exit 1
 fi
 
+# The guest console doubles as the session terminal, so kernel messages can
+# land in the command output; strip them before comparing.
+filter_guest_log() {
+    printf '%s\n' "$1" |
+        grep -v -E '^\[ *[0-9]+\.[0-9]+ +(INFO|WARN|ERROR|PANIC)\]'
+}
+
 ssh_host() {
     ssh -p "$port" -i "$client_key" -o IdentitiesOnly=yes -o BatchMode=yes \
         -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
@@ -156,7 +163,7 @@ while :; do
     fi
     sleep 2
 done
-[ "$output" = "astia-ssh-ok" ] || {
+[ "$(filter_guest_log "$output")" = "astia-ssh-ok" ] || {
     echo "openssh: unexpected host ssh output: $output" >&2
     exit 1
 }
@@ -193,7 +200,7 @@ if [ "$mode" = loopback ]; then
         echo "openssh: guest ssh loopback command failed" >&2
         exit 1
     }
-    [ "$output" = "astia-ssh-loopback-ok" ] || {
+    [ "$(filter_guest_log "$output")" = "astia-ssh-loopback-ok" ] || {
         echo "openssh: unexpected guest ssh output: $output" >&2
         exit 1
     }
