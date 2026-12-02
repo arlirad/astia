@@ -167,7 +167,8 @@ if [ -z "$pkg_host" ] || [ ! -x "$pkg_host" ]; then
     echo "set ASTIA_PKG_HOST or build the pkg_host target" >&2
     exit 1
 fi
-rm -f "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"
+rm -f "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so" \
+    "$work/root/sbin/init" "$work/root/bin/zsh"
 
 common_flags="--target=$target -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone"
 include_flags="-nostdinc -isystem $resource_dir/include -isystem $sysroot/include"
@@ -203,15 +204,6 @@ $clang $common_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie 
     "$work/ttv0-line-reader-runner.o" "$sysroot/lib/libastia_libc.a" \
     "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
 
-cp "$work/runner" "$work/root/sbin/init"
-if [ "$line_reader" = 1 ]; then
-    if [ "$fallback" = serial ]; then
-        cp "$work/line-reader-runner" "$work/root/sbin/init"
-    else
-        cp "$work/ttv0-line-reader-runner" "$work/root/sbin/init"
-    fi
-fi
-cp "$work/line-reader" "$work/root/bin/line-reader"
 if [ "$fallback" = serial ]; then
     cat >"$work/root/etc/zshenv" <<'EOF'
 PS1='ASTIA_READY> '
@@ -221,9 +213,6 @@ else
 PS1=$'\e[1;32mASTIA_VGA_READY>\e[0m '
 EOF
 fi
-test -x "$work/root/sbin/init"
-test -x "$work/root/bin/zsh"
-test -f "$work/root/etc/zshenv"
 package_repo=${ASTIA_PKG_REPO:-https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/}
 guest_repo=${ASTIA_PKG_REPO_GUEST:-}
 if [ -z "$guest_repo" ]; then
@@ -235,13 +224,34 @@ if [ -z "$guest_repo" ]; then
     esac
 fi
 "$pkg_host" --root "$work/root" --arch x86_64 -s --repo "$package_repo"
-for package in ld libc coreutils sysutils netctl dhcpcd nano ncurses curl \
-    wget zsh pkg libcurl mbedtls binutils; do
-    "$pkg_host" --root "$work/root" -i "$package" || {
-        echo "VGA initrd: cannot install package $package" >&2
+"$pkg_host" --root "$work/root" -i astia || {
+    echo "VGA initrd: cannot install the astia package group" >&2
+    exit 1
+}
+
+# This image boots the kernel passed to QEMU and the tree's init, so drop the
+# packaged copies and overlay the built runner.
+for package in kernel init; do
+    "$pkg_host" --root "$work/root" -r "$package" || {
+        echo "VGA initrd: cannot remove packaged $package" >&2
         exit 1
     }
 done
+
+cp "$work/runner" "$work/root/sbin/init"
+if [ "$line_reader" = 1 ]; then
+    if [ "$fallback" = serial ]; then
+        cp "$work/line-reader-runner" "$work/root/sbin/init"
+    else
+        cp "$work/ttv0-line-reader-runner" "$work/root/sbin/init"
+    fi
+fi
+cp "$work/line-reader" "$work/root/bin/line-reader"
+
+test -x "$work/root/sbin/init"
+test -x "$work/root/bin/zsh"
+test -f "$work/root/etc/zshenv"
+
 if [ -n "${ASTIA_PKG_REPO:-}${ASTIA_PKG_REPO_GUEST:-}" ] && [ -n "$guest_repo" ]; then
     cat >"$work/root/etc/pkg.yaml" <<EOF
 repos:
