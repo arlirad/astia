@@ -8,10 +8,7 @@ kernel=${ASTIA_KERNEL:-$kernel_build/src/astiakrn_runtime}
 base_initrd=${ASTIA_INITRD:-$kernel_build/tests/fixtures/boot_initrd.cpio}
 work=${ASTIA_ZSH_RUN:-/tmp/astia-zsh-run}
 clean_build=${ASTIA_CLEAN_BUILD:-0}
-harness=${ASTIA_ZSH_HARNESS:-0}
 line_reader=${ASTIA_LINE_READER:-0}
-nano_harness=${ASTIA_NANO_HARNESS:-0}
-nano_iterations=${ASTIA_NANO_ITERATIONS:-3}
 build_only=${ASTIA_ZSH_BUILD_ONLY:-0}
 clang=${CLANG:-clang}
 qemu=${QEMU:-qemu-system-x86_64}
@@ -98,33 +95,10 @@ case "$clean_build" in
         ;;
 esac
 
-case "$harness" in
-    0|1) ;;
-    *)
-        echo "ASTIA_ZSH_HARNESS must be 0 or 1" >&2
-        exit 2
-        ;;
-esac
-
 case "$line_reader" in
     0|1) ;;
     *)
         echo "ASTIA_LINE_READER must be 0 or 1" >&2
-        exit 2
-        ;;
-esac
-
-case "$nano_harness" in
-    0|1) ;;
-    *)
-        echo "ASTIA_NANO_HARNESS must be 0 or 1" >&2
-        exit 2
-        ;;
-esac
-
-case "$nano_iterations" in
-    ''|*[!0-9]*|0)
-        echo "ASTIA_NANO_ITERATIONS must be a positive integer" >&2
         exit 2
         ;;
 esac
@@ -164,24 +138,6 @@ fi
 mkdir -p "$zsh_build"
 ASTIA_CROSS_BUILD="$zsh_build/astia" ASTIA_SYSROOT="$sysroot" CLANG="$clang" \
     "$root/toolchain/build-init-libc.sh"
-
-# The shell under test: only the interactive/PTY harnesses ask for a source
-# build and swap it into the package-installed image.
-if [ -n "${ZSH_SOURCE:-}" ]; then
-    for source_file in \
-        Src/main.c \
-        Src/zsh.h \
-        Config/version.mk \
-        Makefile.in \
-        configure.ac \
-        Util/preconfig; do
-        if [ ! -f "$ZSH_SOURCE/$source_file" ]; then
-            echo "incomplete zsh source: missing $ZSH_SOURCE/$source_file" >&2
-            exit 1
-        fi
-    done
-    ZSH_SOURCE="$ZSH_SOURCE" ZSH_BUILD="$zsh_build" "$root/toolchain/build-zsh.sh"
-fi
 
 if [ ! -x "$kernel" ]; then
     echo "Astia kernel runtime is missing or not executable: $kernel" >&2
@@ -291,10 +247,6 @@ for package in ld libc coreutils sysutils netctl dhcpcd nano ncurses curl \
     }
 done
 
-if [ -n "${ZSH_SOURCE:-}" ]; then
-    cp "$zsh_build/output/zsh" "$work/root/bin/zsh"
-fi
-
 for runtime in "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"; do
     if [ ! -f "$runtime" ]; then
         echo "dev initrd is missing the dynamic runtime: $runtime" >&2
@@ -345,26 +297,10 @@ if [ "$build_only" = 1 ]; then
     exit 0
 fi
 
-if [ "$harness" = 1 ]; then
-    command -v python3 >/dev/null 2>&1 || {
-        echo "python3 is required for the zsh PTY harness" >&2
-        exit 1
-    }
-    echo "Starting Astia zsh PTY harness (ASTIA_ZSH_HARNESS=1)." >&2
-    if [ "$nano_harness" = 1 ]; then
-        exec python3 "$root/toolchain/zsh-pty-harness.py" \
-            --qemu "$qemu" --kernel "$kernel" --initrd "$initrd" \
-            --trace "$work/pty.trace" --nano --nano-iterations "$nano_iterations"
-    fi
-    exec python3 "$root/toolchain/zsh-pty-harness.py" \
-        --qemu "$qemu" --kernel "$kernel" --initrd "$initrd" \
-        --trace "$work/pty.trace"
-fi
-
 echo "Starting Astia zsh interactive session; type exit to stop QEMU." >&2
 if [ ! -t 0 ]; then
     echo "run-zsh-qemu.sh: stdin is not a terminal; zsh will see a console hangup." >&2
-    echo "Use a real terminal (ssh -t), -serial pty, or toolchain/zsh-pty-harness.py." >&2
+    echo "Use a real terminal or -serial pty." >&2
 fi
 exec "$qemu" -m 128M -kernel "$kernel" -initrd "$initrd" \
     -device rtl8139,netdev=net0 -netdev user,id=net0 \

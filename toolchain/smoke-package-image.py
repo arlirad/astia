@@ -23,7 +23,7 @@ import subprocess
 import sys
 import time
 
-TIMEOUT_SECONDS = 600
+TIMEOUT_SECONDS = int(os.environ.get("SMOKE_TIMEOUT", "600"))
 PROMPT = b"ASTIA_READY>"
 REPOSITORY = "https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/"
 
@@ -42,7 +42,9 @@ COMMANDS = [
 
 
 def qemu_command(qemu: str, kernel: str, initrd: str) -> list[str]:
-    accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
+    accel = os.environ.get("SMOKE_ACCEL")
+    if not accel:
+        accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
     return [
         qemu,
         "-kernel", kernel,
@@ -105,6 +107,8 @@ def main() -> int:
             seen_prompts = output.count(PROMPT)
 
             while next_command < len(COMMANDS) and seen_prompts > next_command:
+                if os.environ.get("SMOKE_DEBUG"):
+                    print(f"smoke: sending {next_command}", file=sys.stderr, flush=True)
                 process.stdin.write((lines[next_command] + "\n").encode())
                 process.stdin.flush()
                 next_command += 1

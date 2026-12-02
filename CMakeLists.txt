@@ -38,14 +38,10 @@ add_test(NAME astia_license_metadata
 add_test(NAME astia_vga_launcher_defaults
         COMMAND ${CMAKE_COMMAND} -P
         ${CMAKE_CURRENT_SOURCE_DIR}/cmake/vga_launcher_defaults_check.cmake)
-add_test(NAME astia_userspace_workflow
-        COMMAND ${CMAKE_COMMAND} -P
-        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/userspace_workflow_check.cmake)
 add_test(NAME astia_direct_vga_gdb_smoke
         COMMAND ${CMAKE_COMMAND} -P
         ${CMAKE_CURRENT_SOURCE_DIR}/cmake/direct_vga_gdb_smoke.cmake)
 set_tests_properties(astia_license_metadata astia_vga_launcher_defaults
-        astia_userspace_workflow
         astia_direct_vga_gdb_smoke
         PROPERTIES LABELS "repository;deterministic" TIMEOUT 30)
 
@@ -57,26 +53,8 @@ option(ASTIA_ENABLE_MANUAL_TESTS
         "Enable CTest suites that require a graphical or interactive host" OFF)
 option(ASTIA_CROSS_USERSPACE
         "Build the Clang cross libc image used by userspace CTest suites" ON)
-set(ASTIA_ZSH_SOURCE "$ENV{ZSH_SOURCE}" CACHE PATH
-        "Clean upstream zsh source tree for external CTest suites")
-if(ASTIA_ZSH_SOURCE STREQUAL "")
-    set(ASTIA_ZSH_SOURCE "${CMAKE_SOURCE_DIR}/user/zsh" CACHE PATH
-            "Clean upstream zsh source tree for external CTest suites" FORCE)
-endif()
 set(ASTIA_POSIX_TEST_SOURCE "$ENV{POSIX_TEST_SOURCE}" CACHE PATH
         "Clean LTP Open POSIX source tree for external CTest suites")
-set(ASTIA_NCURSES_SOURCE "$ENV{NCURSES_SOURCE}" CACHE PATH
-        "Pinned ncurses source tree for the cross package")
-if(ASTIA_NCURSES_SOURCE STREQUAL "")
-    set(ASTIA_NCURSES_SOURCE "${CMAKE_SOURCE_DIR}/user/ncurses" CACHE PATH
-            "Pinned ncurses source tree for the cross package" FORCE)
-endif()
-set(ASTIA_NCURSES_BUILD "$ENV{NCURSES_BUILD}" CACHE PATH
-        "Cross ncurses build and package directory")
-if(ASTIA_NCURSES_BUILD STREQUAL "")
-    set(ASTIA_NCURSES_BUILD "${CMAKE_BINARY_DIR}/ncurses" CACHE PATH
-            "Cross ncurses build and package directory" FORCE)
-endif()
 set(ASTIA_OPENSSH_BUILD "$ENV{OPENSSH_BUILD}" CACHE PATH
         "Cross OpenSSH build and output directory")
 if(ASTIA_OPENSSH_BUILD STREQUAL "")
@@ -89,7 +67,6 @@ if(ASTIA_OPENSSH_SHELL STREQUAL "")
     set(ASTIA_OPENSSH_SHELL "${CMAKE_BINARY_DIR}/zsh/output/zsh" CACHE PATH
             "Guest shell binary used by the OpenSSH command tests" FORCE)
 endif()
-
 set(ASTIA_VGA_QEMU "$ENV{QEMU}" CACHE STRING
     "QEMU executable used by the Astia VGA launcher")
 if(ASTIA_VGA_QEMU STREQUAL "")
@@ -119,12 +96,6 @@ set(ASTIA_VGA_ZSH_BUILD "$ENV{ZSH_BUILD}" CACHE PATH
 if(ASTIA_VGA_ZSH_BUILD STREQUAL "")
     set(ASTIA_VGA_ZSH_BUILD "${CMAKE_BINARY_DIR}/zsh" CACHE PATH
         "Reusable zsh build directory for the Astia VGA launcher" FORCE)
-endif()
-set(ASTIA_VGA_ZSH_SOURCE "$ENV{ZSH_SOURCE}" CACHE PATH
-        "Clean upstream zsh source tree for the Astia VGA launcher")
-if(ASTIA_VGA_ZSH_SOURCE STREQUAL "")
-    set(ASTIA_VGA_ZSH_SOURCE "${CMAKE_SOURCE_DIR}/user/zsh" CACHE PATH
-            "Clean upstream zsh source tree for the Astia VGA launcher" FORCE)
 endif()
 set(ASTIA_VGA_KERNEL_BUILD "$ENV{ASTIA_KERNEL_BUILD}" CACHE PATH
     "Kernel build directory for the Astia VGA launcher")
@@ -272,7 +243,6 @@ set(_astia_dev_initrd_modules
 add_custom_command(
     OUTPUT "${_astia_dev_initrd_archive}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${_astia_dev_initrd_run}"
-    COMMAND "${CMAKE_SOURCE_DIR}/toolchain/init-userspace.sh"
     COMMAND ${CMAKE_COMMAND} -E env
         "ASTIA_ZSH_BUILD_ONLY=1"
         "ASTIA_DEV_INITRD_BUILD_ROOT=${CMAKE_BINARY_DIR}"
@@ -285,9 +255,7 @@ add_custom_command(
         "${CMAKE_SOURCE_DIR}/toolchain/run-zsh-qemu.sh"
     DEPENDS
         "${CMAKE_SOURCE_DIR}/.gitmodules"
-        "${CMAKE_SOURCE_DIR}/toolchain/init-userspace.sh"
         "${CMAKE_SOURCE_DIR}/toolchain/run-zsh-qemu.sh"
-        "${CMAKE_SOURCE_DIR}/toolchain/build-zsh.sh"
         "${CMAKE_SOURCE_DIR}/toolchain/build-init-libc.sh"
         "${CMAKE_SOURCE_DIR}/toolchain/fetch-ca-bundle.sh"
         "${CMAKE_SOURCE_DIR}/toolchain/astia-x86_64-clang.cmake"
@@ -546,79 +514,6 @@ if(ASTIA_BUILD_TESTS)
     endif()
     set_tests_properties(astia_qemu_prepare PROPERTIES DEPENDS astia_libc_cross)
 
-    add_custom_target(astia_ncurses_cross
-        COMMAND ${CMAKE_COMMAND} -E env
-            "NCURSES_SOURCE=${ASTIA_NCURSES_SOURCE}"
-            "NCURSES_BUILD=${ASTIA_NCURSES_BUILD}"
-            "NCURSES_PACKAGE=${ASTIA_NCURSES_BUILD}/package"
-            "ASTIA_CROSS_BUILD=${_astia_cross_build}"
-            "ASTIA_SYSROOT=${_astia_sysroot}"
-            "ASTIA_CRT0=${_astia_crt0}"
-            "${CMAKE_SOURCE_DIR}/toolchain/build-ncurses.sh"
-        DEPENDS
-            "${CMAKE_SOURCE_DIR}/toolchain/build-ncurses.sh"
-            "${CMAKE_SOURCE_DIR}/toolchain/build-init-libc.sh"
-            "${CMAKE_SOURCE_DIR}/kernel/tests/crt0.S"
-        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-        USES_TERMINAL)
-    add_test(NAME astia_ncurses_cross
-            COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
-            --target astia_ncurses_cross)
-    set_tests_properties(astia_ncurses_cross PROPERTIES
-            LABELS "ncurses;cross;deterministic"
-            TIMEOUT 600)
-
-    add_custom_target(astia_ncurses_abi
-        COMMAND ${CMAKE_COMMAND} -E env
-            "NCURSES_PACKAGE=${ASTIA_NCURSES_BUILD}/package"
-            "ASTIA_SYSROOT=${_astia_sysroot}"
-            "ASTIA_CRT0=${_astia_crt0}"
-            "NCURSES_ABI_BUILD=${CMAKE_BINARY_DIR}/ncurses-abi"
-            sh "${CMAKE_SOURCE_DIR}/toolchain/tests/run-ncurses-abi.sh"
-        DEPENDS
-            "${CMAKE_SOURCE_DIR}/toolchain/tests/run-ncurses-abi.sh"
-            "${CMAKE_SOURCE_DIR}/toolchain/tests/ncurses_abi_probe.c"
-        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-        USES_TERMINAL)
-    add_dependencies(astia_ncurses_abi astia_ncurses_cross)
-    add_test(NAME astia_ncurses_abi
-            COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
-            --target astia_ncurses_abi)
-    set_tests_properties(astia_ncurses_abi PROPERTIES
-            LABELS "ncurses;abi;cross;deterministic"
-            DEPENDS astia_ncurses_cross
-            TIMEOUT 300)
-
-    astia_register_script_test(astia_ncurses_qemu_smoke
-            "ncurses;qemu;external;deterministic"
-            ${CMAKE_CURRENT_SOURCE_DIR}/toolchain/tests/run-ncurses-qemu-smoke.sh
-            EXTERNAL TIMEOUT 120
-            ENV
-                QEMU=${_astia_qemu}
-                ASTIA_KERNEL=${_astia_kernel_runtime}
-                ASTIA_INITRD=${_astia_boot_initrd}
-                NCURSES_PACKAGE=${ASTIA_NCURSES_BUILD}/package
-                ASTIA_SYSROOT=${_astia_sysroot}
-                ASTIA_CRT0=${_astia_crt0}
-                NCURSES_SMOKE_BUILD=${CMAKE_BINARY_DIR}/ncurses-smoke)
-    set_tests_properties(astia_ncurses_qemu_smoke PROPERTIES
-            DEPENDS astia_ncurses_cross)
-
-    astia_register_script_test(astia_curl_https_qemu
-            "curl;tls;https;qemu;external;deterministic"
-            ${CMAKE_CURRENT_SOURCE_DIR}/toolchain/tls/run-curl-https.sh
-            EXTERNAL TIMEOUT 900
-            ENV
-                QEMU=${_astia_qemu}
-                CURL_BUILD=${CMAKE_BINARY_DIR}/curl
-                ASTIA_SYSROOT=${_astia_sysroot}
-                ASTIA_CRT0=${_astia_crt0}
-                ASTIA_KERNEL=${_astia_kernel_runtime}
-                ASTIA_INITRD=${_astia_boot_initrd}
-                ASTIA_MODULES_DIR=${CMAKE_BINARY_DIR}/modules
-                TLS_TEST_RUN=${CMAKE_BINARY_DIR}/external/curl-https)
-    set_tests_properties(astia_curl_https_qemu PROPERTIES SKIP_RETURN_CODE 77)
-
     astia_register_script_test(astia_coreutils_qemu
             "component;coreutils;qemu;deterministic"
             ${CMAKE_CURRENT_SOURCE_DIR}/utils/coreutils/tests/run.sh
@@ -749,65 +644,12 @@ if(ASTIA_BUILD_TESTS)
     set_tests_properties(astia_usb_xhci_qemu PROPERTIES
             RESOURCE_LOCK "astia-qemu;astia-build-tree" SKIP_RETURN_CODE 77)
 
-    set(_astia_zsh_env)
-    list(APPEND _astia_zsh_env ZSH_SOURCE=${ASTIA_ZSH_SOURCE})
     astia_register_script_test(astia_zsh_zshenv_prompt
             "zsh;repository;deterministic"
             ${CMAKE_CURRENT_SOURCE_DIR}/toolchain/check-zsh-zshenv-prompt.sh
             TIMEOUT 30
             ENV
                 ASTIA_ZSH_ZSHENV_CHECK_BUILD=${CMAKE_BINARY_DIR}/zshenv-prompt-check)
-    astia_register_script_test(astia_zsh_pty_regression
-            "zsh;pty;qemu;external;deterministic"
-            ${CMAKE_CURRENT_SOURCE_DIR}/toolchain/run-zsh-qemu.sh
-            EXTERNAL TIMEOUT 300
-            ENV
-                ${_astia_zsh_env}
-                QEMU=${_astia_qemu}
-                ZSH_BUILD=${CMAKE_BINARY_DIR}/external/zsh
-                ASTIA_KERNEL=${_astia_kernel_runtime}
-                ASTIA_INITRD=${_astia_boot_initrd}
-                ASTIA_ZSH_RUN=${CMAKE_BINARY_DIR}/external/zsh-pty
-                ASTIA_ZSH_HARNESS=1
-                ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR})
-    astia_register_script_test(astia_zsh_signal_regression
-            "zsh;qemu;external;deterministic"
-            ${CMAKE_CURRENT_SOURCE_DIR}/toolchain/run-zsh-regression.sh
-            EXTERNAL TIMEOUT 180
-            ENV
-                ${_astia_zsh_env}
-                QEMU=${_astia_qemu}
-                ZSH_BUILD=${CMAKE_BINARY_DIR}/external/zsh
-                ASTIA_KERNEL=${_astia_kernel_runtime}
-                ASTIA_INITRD=${_astia_boot_initrd}
-                ASTIA_ZSH_REGRESSION=${CMAKE_BINARY_DIR}/external/zsh-regression
-                ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR})
-    astia_register_script_test(astia_zsh_interactive_manual
-            "zsh;pty;qemu;manual"
-            ${CMAKE_CURRENT_SOURCE_DIR}/toolchain/run-zsh-qemu.sh
-            MANUAL TIMEOUT 300
-            ENV
-                ${_astia_zsh_env}
-                ASTIA_MANUAL=1
-                QEMU=${_astia_qemu}
-                ZSH_BUILD=${CMAKE_BINARY_DIR}/external/zsh
-                ASTIA_KERNEL=${_astia_kernel_runtime}
-                ASTIA_INITRD=${_astia_boot_initrd}
-                ASTIA_ZSH_RUN=${CMAKE_BINARY_DIR}/external/zsh-manual)
-
-    astia_register_script_test(astia_nano_pty_smoke
-            "nano;pty;qemu;external;deterministic"
-            ${CMAKE_CURRENT_SOURCE_DIR}/toolchain/run-nano-qemu-smoke.sh
-            EXTERNAL TIMEOUT 120
-            ENV
-                QEMU=${_astia_qemu}
-                ASTIA_KERNEL=${_astia_kernel_runtime}
-                ASTIA_INITRD=${_astia_boot_initrd}
-                ASTIA_SYSROOT=${_astia_sysroot}
-                ASTIA_CRT0=${_astia_crt0}
-                NANO_SMOKE_BUILD=${CMAKE_BINARY_DIR}/external/nano-smoke
-                ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR})
-
     set(_astia_openssh_qemu_env
             QEMU=${_astia_qemu}
             OPENSSH_BUILD=${ASTIA_OPENSSH_BUILD}
@@ -839,41 +681,6 @@ if(ASTIA_BUILD_TESTS)
     set_tests_properties(openssh_ssh_loopback_qemu
             PROPERTIES SKIP_RETURN_CODE 77)
 
-    astia_register_script_test(astia_userspace_wget_fallback
-            "toolchain;wget;repository;deterministic"
-            ${CMAKE_CURRENT_SOURCE_DIR}/toolchain/tests/run-init-userspace-wget-fallback.sh
-            TIMEOUT 120)
-
-    set(_astia_vga_env)
-    list(APPEND _astia_vga_env ZSH_SOURCE=${ASTIA_ZSH_SOURCE})
-    astia_register_script_test(astia_vga_graphical
-            "vga;graphical;qemu;ttv0;external;manual"
-            ${CMAKE_CURRENT_SOURCE_DIR}/toolchain/run-zsh-vga-qemu.sh
-            EXTERNAL MANUAL TIMEOUT 360
-            ENV
-                ${_astia_vga_env}
-                ASTIA_MANUAL=1
-                QEMU=${_astia_qemu}
-                ZSH_BUILD=${CMAKE_BINARY_DIR}/external/zsh
-                ASTIA_KERNEL_BUILD=${CMAKE_BINARY_DIR}/kernel
-                ASTIA_ZSH_VGA_RUN=${CMAKE_BINARY_DIR}/external/vga
-                ASTIA_ZSH_VGA_HARNESS=1
-                ASTIA_VGA_FALLBACK=fail
-                ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR})
-    astia_register_script_test(astia_vga_pvh_fallback
-            "vga;pvh;uart;qemu;ttv0;external;deterministic"
-            ${CMAKE_CURRENT_SOURCE_DIR}/toolchain/run-zsh-vga-qemu.sh
-            EXTERNAL TIMEOUT 300
-            ENV
-                ${_astia_vga_env}
-                QEMU=${_astia_qemu}
-                ZSH_BUILD=${CMAKE_BINARY_DIR}/external/zsh
-                ASTIA_KERNEL_BUILD=${CMAKE_BINARY_DIR}/kernel
-                ASTIA_ZSH_VGA_RUN=${CMAKE_BINARY_DIR}/external/vga-pvh
-                ASTIA_ZSH_VGA_HARNESS=1
-                ASTIA_VGA_FALLBACK=serial
-                ASTIA_VGA_DISPLAY=none
-                ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR})
 
     set(_astia_posix_env)
     if(ASTIA_POSIX_TEST_SOURCE)

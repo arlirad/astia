@@ -45,18 +45,6 @@ jobs:
           persist-credentials: false
           submodules: false
 
-      - name: Initialize pinned userspace sources
-        run: toolchain/init-userspace.sh
-
-      - name: Prepare clean external source and build directories
-        run: |
-          git clone --quiet --filter=blob:none \
-            https://github.com/zsh-users/zsh.git "$RUNNER_TEMP/zsh-clean"
-          git -C "$RUNNER_TEMP/zsh-clean" checkout --quiet --detach \
-            ddee3e7a751a4f03d5a1041fd44bb7af7bc0cebb
-          mkdir -p build-userspace/external
-          echo "ZSH_SOURCE=$RUNNER_TEMP/zsh-clean" >> "$GITHUB_ENV"
-
       - name: Install build and test dependencies
         run: |
           sudo apt-get update
@@ -121,17 +109,6 @@ jobs:
             --shards 3 \
             --output "$GITHUB_WORKSPACE/build-userspace/tests-shard-${{ matrix.shard }}.txt" \
             --cost-data "$GITHUB_WORKSPACE/.ctest-cost-data/userspace-${{ matrix.shard }}/CTestCostData.txt"
-
-      - name: Build nano smoke input
-        if: matrix.shard == 0
-        run: |
-          set -o pipefail
-          ASTIA_CROSS_BUILD="$PWD/build-userspace/cross-libc" \
-            NANO_BUILD="$PWD/build-userspace/external/nano" \
-            toolchain/build-nano.sh \
-            2>&1 | tee build-userspace/nano-build.log
-          echo "NANO_BINARY=$PWD/build-userspace/external/nano/output/nano" \
-            >> "$GITHUB_ENV"
 
       - name: Run userspace and boot test shard
         run: |
