@@ -30,17 +30,30 @@ def init_repo(root):
     git(root, "config", "commit.gpgsign", "false")
 
 
-def commit(root, subject, body=""):
+def commit(root, subject, body="", author=None, committer=None):
     message = subject if not body else f"{subject}\n\n{body}"
-    git(
-        root,
+    arguments = [
         "commit",
         "--allow-empty",
         "--no-gpg-sign",
         "--quiet",
         "-F",
         "-",
-        input_text=message,
+    ]
+    if author is not None:
+        arguments[1:1] = ["--author", author]
+    env = os.environ.copy()
+    if committer is not None:
+        name, _, email = committer.partition("<")
+        env["GIT_COMMITTER_NAME"] = name.strip()
+        env["GIT_COMMITTER_EMAIL"] = email.rstrip(">")
+    subprocess.run(
+        ["git", "-C", str(root), *arguments],
+        check=True,
+        capture_output=True,
+        text=True,
+        input=message,
+        env=env,
     )
     return git(root, "rev-parse", "HEAD").stdout.strip()
 
@@ -128,6 +141,36 @@ def main():
             f"commit attribution: 2 forbidden co-author trailer(s) in "
             f"{prose}..{second}\n"
         ), result.stdout
+
+        # A commit authored or committed by a tool identity is rejected even
+        # when its message is clean; a human name that merely shares a tool's
+        # first name is not.
+        tool = commit(root, "tool authored", "No trailers.",
+                      author="OpenCode <opencode@tymk.dev>")
+        result = run(root, "--range", f"{second}..{tool}")
+        assert result.returncode == 1, (result.stdout, result.stderr)
+        assert f"{tool} tool authored\n" in result.stdout, result.stdout
+        assert "author: OpenCode <opencode@tymk.dev>" in result.stdout, result.stdout
+        assert "1 commit(s) by a forbidden identity" in result.stdout, result.stdout
+
+        tool_committer = commit(
+            root, "tool committed", "No trailers.",
+            committer="OpenCode <opencode@localhost>")
+        result = run(root, "--range", f"{tool}..{tool_committer}")
+        assert result.returncode == 1, (result.stdout, result.stderr)
+        assert ("committer: OpenCode <opencode@localhost>"
+                in result.stdout), result.stdout
+
+        human = commit(root, "human author", "No trailers.",
+                       author="Claude Smith <claude@example.com>")
+        expect_clean(root, tool_committer, human)
+
+        custom = commit(root, "custom identity", "No trailers.",
+                        author="Agent Bot <agent@example.com>")
+        result = run(root, "--range", f"{human}..{custom}",
+                     env={**os.environ, "ASTIA_FORBIDDEN_IDENTITIES": "agent"})
+        assert result.returncode == 1, (result.stdout, result.stderr)
+        assert "author: Agent Bot <agent@example.com>" in result.stdout, result.stdout
 
         result = run(root, "--range", f"{'0' * 40}..{second}")
         assert result.returncode == 2, (result.stdout, result.stderr)
