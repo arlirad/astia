@@ -44,7 +44,7 @@ jobs:
             -DARCH=x86_64 -DPLATFORM=virt -DBOOT=virt \
             -DASTIA_BUILD_TESTS=ON \
             -DASTIA_CROSS_USERSPACE=OFF \
-            -DASTIA_ENABLE_EXTERNAL_TESTS=OFF \
+            -DASTIA_ENABLE_EXTERNAL_TESTS=ON \
             -DASTIA_ENABLE_MANUAL_TESTS=OFF \
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_COMPILER=clang-${LLVM_VERSION} \
@@ -53,6 +53,11 @@ jobs:
 
       - name: Build the package-installed dev initrd
         run: cmake --build build --parallel 4 --target dev_initrd
+
+      - name: Rebuild the image in a clean tree
+        run: |
+          ctest --test-dir build -R '^astia_dev_initrd_clean_build$' \
+            --output-on-failure --test-timeout 1800
 
       - name: Boot it and run the toolset
         run: |
