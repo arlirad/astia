@@ -153,10 +153,11 @@ ssh_host() {
 attempt=0
 while :; do
     attempt=$((attempt + 1))
-    if output=$(ssh_host user@127.0.0.1 "echo astia-ssh-ok" 2>/dev/null); then
+    if output=$(ssh_host user@127.0.0.1 "echo astia-ssh-ok" 2>&1); then
         break
     fi
-    if [ "$attempt" -ge 10 ]; then
+    printf 'openssh: attempt %d failed, output: [%s]\n' "$attempt" "$output" >&2
+    if [ "$attempt" -ge 5 ]; then
         cat "$log" >&2 || true
         echo "openssh: host ssh command failed" >&2
         exit 1
