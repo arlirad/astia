@@ -238,6 +238,21 @@ cp "$work/pty-test" "$work/root/bin/pty-test"
 # as an installed system receives it.  The tree keeps the kernel, modules,
 # init, daemond and the test fixtures.
 package_repo=${ASTIA_PKG_REPO:-https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/}
+
+# The image's own pkg must reach the same repository.  QEMU's user-mode network
+# exposes the host as 10.0.2.2, so a repository served from the developer's
+# loopback needs that address inside the guest.  ASTIA_PKG_REPO_GUEST overrides
+# the derivation for other setups.
+guest_repo=${ASTIA_PKG_REPO_GUEST:-}
+if [ -z "$guest_repo" ]; then
+    case "$package_repo" in
+        file://*) guest_repo= ;;
+        http://127.0.0.1:*) guest_repo="http://10.0.2.2:${package_repo#http://127.0.0.1:}" ;;
+        http://localhost:*) guest_repo="http://10.0.2.2:${package_repo#http://localhost:}" ;;
+        *) guest_repo=$package_repo ;;
+    esac
+fi
+
 "$pkg_host" --root "$work/root" --arch x86_64 -s --repo "$package_repo"
 for package in ld libc dash coreutils sysutils netctl dhcpcd nano ncurses \
     curl wget zsh make pkg libcurl mbedtls binutils; do
@@ -258,13 +273,13 @@ mkdir -p "$work/root/etc/daemond"
 # overlay over the immutable archive when this file is present.
 mkdir -p "$work/root/etc/astia"
 printf 'astia dev root\n' >"$work/root/etc/astia/dev-root"
-# /etc/pkg.yaml ships with the pkg package; a local repository overrides the
-# URL so "pkg -s" keeps working without --repo.
-if [ -n "${ASTIA_PKG_REPO:-}" ]; then
+# /etc/pkg.yaml ships with the pkg package; a development repository overrides
+# the URL so "pkg -s" keeps working inside the guest without --repo.
+if [ -n "${ASTIA_PKG_REPO:-}${ASTIA_PKG_REPO_GUEST:-}" ] && [ -n "$guest_repo" ]; then
     cat >"$work/root/etc/pkg.yaml" <<EOF
 repos:
   - name: core-github
-    url: ${ASTIA_PKG_REPO}
+    url: ${guest_repo}
 EOF
 fi
 
