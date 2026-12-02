@@ -35,10 +35,11 @@ COMMANDS = [
     ("curl --version", b"curl 8"),
     ("wget --version", b"GNU Wget"),
     ("pkg list", b"zsh"),
-    (f"pkg -s --repo {REPOSITORY}", b"synced "),
+    # The URL wraps on the 80-column console, so the status is the check.
+    (f"pkg -s --repo {REPOSITORY}", None),
     (f"curl -fsS -o /tmp/index.json {REPOSITORY}x86_64/index.json", None),
     ("test -s /tmp/index.json", None),
-    ("ls /include/sys/resource.h", b"resource.h"),
+    ("ls /lib/include/sys/resource.h", b"resource.h"),
     ("echo SMOKE_END", b"SMOKE_END"),
 ]
 
@@ -115,7 +116,8 @@ def main() -> int:
                 process.stdin.flush()
                 next_command += 1
 
-            if next_command == len(COMMANDS) and output.count(b"RC9=0"):
+            last = len(COMMANDS) - 1
+            if next_command == len(COMMANDS) and re.search(rb"RC%d=\d" % last, output):
                 break
     finally:
         try:

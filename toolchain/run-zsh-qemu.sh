@@ -160,9 +160,9 @@ mkdir -p "$work/root/sbin" "$work/root/bin" "$work/root/etc" "$work/root/mod"
 
 (cd "$work/root" && "$cpio" -id --quiet --no-absolute-filenames) <"$base_initrd"
 
-# The package repository owns the dynamic runtime: drop the fixture's copies
-# so pkg installs its own instead of refusing the collision.
-rm -f "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"
+# The package repository owns the dynamic runtime and init: drop the fixture's
+# copies so pkg installs its own instead of refusing the collision.
+rm -f "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so" "$work/root/sbin/init"
 
 if [ -n "${ASTIA_DEV_INITRD_MODULES:-}" ]; then
     mkdir -p "$work/root/mod"
@@ -227,13 +227,6 @@ compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
     "$sysroot/lib/libastia_libc.a" "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
 
 
-cp "$work/daemond" "$work/root/sbin/daemond"
-cp "$work/runner" "$work/root/sbin/init"
-if [ "$line_reader" = 1 ]; then
-    cp "$work/line-reader-runner" "$work/root/sbin/init"
-fi
-cp "$work/line-reader" "$work/root/bin/line-reader"
-cp "$work/pty-test" "$work/root/bin/pty-test"
 # The userspace toolset comes from the package repository, delivered exactly
 # as an installed system receives it.  The tree keeps the kernel, modules,
 # init, daemond and the test fixtures.
@@ -254,13 +247,28 @@ if [ -z "$guest_repo" ]; then
 fi
 
 "$pkg_host" --root "$work/root" --arch x86_64 -s --repo "$package_repo"
-for package in ld libc dash coreutils sysutils netctl dhcpcd nano ncurses \
-    curl wget zsh make pkg libcurl mbedtls binutils; do
-    "$pkg_host" --root "$work/root" -i "$package" || {
-        echo "dev initrd: cannot install package $package" >&2
+"$pkg_host" --root "$work/root" -i astia || {
+    echo "dev initrd: cannot install the astia package group" >&2
+    exit 1
+}
+
+# This initrd boots the kernel passed to QEMU and the tree's init and daemond
+# builds, so drop the packaged copies and overlay the tree files.  The state
+# then describes exactly what the image contains.
+for package in kernel init daemond; do
+    "$pkg_host" --root "$work/root" -r "$package" || {
+        echo "dev initrd: cannot remove packaged $package" >&2
         exit 1
     }
 done
+
+cp "$work/daemond" "$work/root/sbin/daemond"
+cp "$work/runner" "$work/root/sbin/init"
+if [ "$line_reader" = 1 ]; then
+    cp "$work/line-reader-runner" "$work/root/sbin/init"
+fi
+cp "$work/line-reader" "$work/root/bin/line-reader"
+cp "$work/pty-test" "$work/root/bin/pty-test"
 
 for runtime in "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"; do
     if [ ! -f "$runtime" ]; then
