@@ -11,6 +11,13 @@ import sys
 
 
 TRAILER_RE = re.compile(r"^\s*co-authored-by\s*:\s*\S.*$", re.IGNORECASE)
+# Identities that are tools, not people.  The name is compared after folding
+# case and punctuation, so "OpenCode", "open code" and "open-code" all match;
+# the address is matched the same way so opencode@host is caught even when the
+# display name was changed.  ASTIA_FORBIDDEN_IDENTITIES adds more, comma
+# separated, without changing this file.
+DEFAULT_FORBIDDEN_IDENTITIES = ("opencode",)
+IDENTITY_SEPARATORS = re.compile(r"[^a-z0-9]+")
 ZERO_SHA_RE = re.compile(r"^0{40,64}$")
 WORKFLOW_EVENTS = ("pull_request", "merge_group")
 GIT_TIMEOUT_SECONDS = 120
@@ -23,12 +30,24 @@ class RangeError(Exception):
 @dataclasses.dataclass(frozen=True)
 class Commit:
     sha: str
+    author_name: str
+    author_email: str
+    committer_name: str
+    committer_email: str
     subject: str
     body: str
 
     @property
     def message(self):
         return f"{self.subject}\n{self.body}"
+
+    @property
+    def author(self):
+        return f"{self.author_name} <{self.author_email}>"
+
+    @property
+    def committer(self):
+        return f"{self.committer_name} <{self.committer_email}>"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -113,18 +132,26 @@ def iter_commits(commit_range):
         [
             "log",
             "--no-show-signature",
-            "--format=%H%x00%s%x00%b%x00",
+            "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%s%x00%b%x00",
             *commit_range.revision_args(),
         ]
     )
     fields = output.split("\x00")
     index = 0
-    while index + 2 < len(fields):
+    while index + 6 < len(fields):
         sha = fields[index].strip("\n")
         if not sha:
             break
-        yield Commit(sha=sha, subject=fields[index + 1], body=fields[index + 2])
-        index += 3
+        yield Commit(
+            sha=sha,
+            author_name=fields[index + 1],
+            author_email=fields[index + 2],
+            committer_name=fields[index + 3],
+            committer_email=fields[index + 4],
+            subject=fields[index + 5],
+            body=fields[index + 6],
+        )
+        index += 7
 
 
 def find_trailers(message):
@@ -133,27 +160,73 @@ def find_trailers(message):
     ]
 
 
+def forbidden_identities():
+    names = list(DEFAULT_FORBIDDEN_IDENTITIES)
+    extra = os.environ.get("ASTIA_FORBIDDEN_IDENTITIES", "")
+    names.extend(
+        item.strip() for item in extra.split(",") if item.strip()
+    )
+    return tuple(
+        IDENTITY_SEPARATORS.sub("", name).lower() for name in names if name
+    )
+
+
+def identity_matches(name, email, identities):
+    folded_name = IDENTITY_SEPARATORS.sub("", name).lower()
+    folded_email = IDENTITY_SEPARATORS.sub("", email).lower()
+    return any(
+        pattern and (pattern in folded_name or pattern in folded_email)
+        for pattern in identities
+    )
+
+
+def find_forbidden_identities(commit, identities):
+    matches = []
+    if identity_matches(commit.author_name, commit.author_email, identities):
+        matches.append(f"author: {commit.author}")
+    if identity_matches(commit.committer_name, commit.committer_email, identities):
+        matches.append(f"committer: {commit.committer}")
+    return matches
+
+
 def check_range(commit_range):
-    offenders = 0
+    identities = forbidden_identities()
+    trailer_offenders = 0
+    identity_offenders = 0
     for commit in iter_commits(commit_range):
         trailers = find_trailers(commit.message)
-        if not trailers:
+        bad_identities = find_forbidden_identities(commit, identities)
+        if not trailers and not bad_identities:
             continue
         print(f"{commit.sha} {commit.subject}")
         for trailer in trailers:
             print(trailer)
-        offenders += len(trailers)
-    if offenders:
+        for identity in bad_identities:
+            print(identity)
+        trailer_offenders += len(trailers)
+        if bad_identities:
+            identity_offenders += 1
+    status = 0
+    if trailer_offenders:
         print(
             "commit attribution: "
-            f"{offenders} forbidden co-author trailer(s) in {commit_range.label}"
+            f"{trailer_offenders} forbidden co-author trailer(s) in "
+            f"{commit_range.label}"
         )
-        return 1
-    print(
-        "commit attribution: no forbidden co-author trailers "
-        f"in {commit_range.label}"
-    )
-    return 0
+        status = 1
+    if identity_offenders:
+        print(
+            "commit attribution: "
+            f"{identity_offenders} commit(s) by a forbidden identity in "
+            f"{commit_range.label} ({', '.join(sorted(identities))})"
+        )
+        status = 1
+    if status == 0:
+        print(
+            "commit attribution: no forbidden co-author trailers "
+            f"in {commit_range.label}"
+        )
+    return status
 
 
 SELF_TEST_CASES = (
@@ -191,10 +264,29 @@ SELF_TEST_CASES = (
 )
 
 
+IDENTITY_SELF_TEST_CASES = (
+    ("plain name", "OpenCode", "opencode@tymk.dev", True),
+    ("spaced name", "open code", "someone@example.com", True),
+    ("hyphenated name", "open-code", "someone@example.com", True),
+    ("address only", "A Person", "opencode@localhost", True),
+    ("human", "Claude Smith", "claude@example.com", False),
+    ("unrelated", "Arlirad", "arlirad@nodivia.pl", False),
+)
+
+
 def run_self_test():
     failures = 0
     for name, body, expected in SELF_TEST_CASES:
         actual = tuple(find_trailers(body))
+        if actual != expected:
+            print(
+                f"self-test {name}: expected {expected!r}, got {actual!r}",
+                file=sys.stderr,
+            )
+            failures += 1
+    identities = forbidden_identities()
+    for name, author, email, expected in IDENTITY_SELF_TEST_CASES:
+        actual = identity_matches(author, email, identities)
         if actual != expected:
             print(
                 f"self-test {name}: expected {expected!r}, got {actual!r}",
@@ -210,7 +302,7 @@ def run_self_test():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Fail when a commit range contains a co-author trailer."
+        description="Fail when a commit range carries a co-author trailer or was authored by a tool identity."
     )
     parser.add_argument(
         "--range",
@@ -221,7 +313,7 @@ def main(argv=None):
     parser.add_argument(
         "--self-test",
         action="store_true",
-        help="run embedded trailer-matching fixtures without git",
+        help="run embedded trailer and identity fixtures without git",
     )
     args = parser.parse_args(argv)
     if args.self_test:
