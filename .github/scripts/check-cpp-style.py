@@ -66,7 +66,9 @@ VENDORED_PREFIXES = ("third_party/",) + tuple(
 CONTROL_KEYWORDS = frozenset({"if", "for", "while", "switch", "do", "try"})
 RETURN_KEYWORDS = frozenset({"return", "co_return"})
 RAW_STRING_PREFIXES = frozenset({"R", "u8R", "uR", "UR", "LR"})
-LABEL_RE = re.compile(r"^(?:case\b.*|default|public|private|protected)\s*:$")
+LABEL_RE = re.compile(
+    r"^(?:case\b[^:]*|default|public|private|protected)\s*:"
+)
 STATEMENT_KEYWORDS = frozenset(
     {
         "return",
@@ -628,7 +630,7 @@ def block_statement_lists(
         limit = close_index
         while index < limit:
             end = statement_end(tokens, index, limit, matches)
-            if end is None:
+            if end is None or end < index:
                 index += 1
                 continue
             statements.append((index, end))
@@ -1508,7 +1510,7 @@ def case_label_findings(
         statement = body + 1
         while statement < body_close:
             end = statement_end(tokens, statement, body_close, matches)
-            if end is None:
+            if end is None or end < statement:
                 statement += 1
                 continue
             statements.append((statement, end))
@@ -2160,7 +2162,11 @@ def _apply(text: str, tokens: list[Token], finding: Finding) -> str:
 def fix_text(text: str, cxx: bool = True) -> tuple[str, int]:
     fixed = 0
     newline = "\r\n" if "\r\n" in text else "\n"
+    passes = 0
     while True:
+        passes += 1
+        if passes > 10000:
+            sys.exit("cpp-style check: fixes do not converge")
         findings, tokens = analyze(text, cxx)
         if not findings:
             return text, fixed

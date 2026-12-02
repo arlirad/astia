@@ -349,6 +349,48 @@ def test_fix_for_braces(root: pathlib.Path) -> None:
     assert run(root, str(path)).returncode == 0
 
 
+def test_case_label_after_statement_converges(root: pathlib.Path) -> None:
+    path = write(
+        root,
+        "case-braced-body.c",
+        """
+        int classify(int value) {
+            switch (value) {
+            case 0:
+                while (value > 3) {
+                    value--;
+                }
+            case 1: {
+                value = 2;
+                break;
+            }
+            default:
+                break;
+            }
+
+            return value;
+        }
+        """,
+    )
+    result = subprocess.run(
+        [sys.executable, str(CHECKER), "--root", str(root), "--fix", str(path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert run(root, str(path)).returncode == 0
+    fixed = path.read_text(encoding="utf-8")
+    again = subprocess.run(
+        [sys.executable, str(CHECKER), "--root", str(root), "--fix", str(path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert again.returncode == 0, (again.stdout, again.stderr)
+    assert path.read_text(encoding="utf-8") == fixed
+
+
 def test_fix_consistency_add(root: pathlib.Path) -> None:
     path = write(
         root,
@@ -2378,6 +2420,7 @@ def main() -> None:
         test_qualified_call_loop_body_gets_braces(root)
         test_fix_for_braces(root)
         test_fix_consistency_add(root)
+        test_case_label_after_statement_converges(root)
         test_doc_comment_attaches_to_function(root)
         test_doc_comment_needs_blank_above(root)
         test_loop_inside_bare_block(root)
