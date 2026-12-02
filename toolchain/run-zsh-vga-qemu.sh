@@ -225,6 +225,15 @@ test -x "$work/root/sbin/init"
 test -x "$work/root/bin/zsh"
 test -f "$work/root/etc/zshenv"
 package_repo=${ASTIA_PKG_REPO:-https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/}
+guest_repo=${ASTIA_PKG_REPO_GUEST:-}
+if [ -z "$guest_repo" ]; then
+    case "$package_repo" in
+        file://*) guest_repo= ;;
+        http://127.0.0.1:*) guest_repo="http://10.0.2.2:${package_repo#http://127.0.0.1:}" ;;
+        http://localhost:*) guest_repo="http://10.0.2.2:${package_repo#http://localhost:}" ;;
+        *) guest_repo=$package_repo ;;
+    esac
+fi
 "$pkg_host" --root "$work/root" --arch x86_64 -s --repo "$package_repo"
 for package in ld libc coreutils sysutils netctl dhcpcd nano ncurses curl \
     wget zsh pkg libcurl mbedtls binutils; do
@@ -233,6 +242,13 @@ for package in ld libc coreutils sysutils netctl dhcpcd nano ncurses curl \
         exit 1
     }
 done
+if [ -n "${ASTIA_PKG_REPO:-}${ASTIA_PKG_REPO_GUEST:-}" ] && [ -n "$guest_repo" ]; then
+    cat >"$work/root/etc/pkg.yaml" <<EOF
+repos:
+  - name: core-github
+    url: ${guest_repo}
+EOF
+fi
 (cd "$work/root" && find mod sbin bin etc lib include .pkg -print |
     "$cpio" -o --format=newc --quiet) >"$work/initrd.cpio"
 initrd=$("$root/toolchain/compress-initrd.sh" "$work/initrd.cpio")
