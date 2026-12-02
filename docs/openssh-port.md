@@ -188,7 +188,6 @@ host-forwarded loopback port:
 
 ```sh
 ctest --test-dir build-tests -R '^openssh_sshd_qemu$' --output-on-failure
-ctest --test-dir build-tests -R '^openssh_ssh_loopback_qemu$' --output-on-failure
 ```
 
 The tests require external test opt-in.  They install the published `openssh`
@@ -202,11 +201,17 @@ host's `ssh` binary with the generated test key.  The server test proves:
 - password authentication is rejected;
 - root login is rejected.
 
-The loopback test additionally runs the guest `/usr/bin/ssh` against
-`127.0.0.1` and verifies the host key, key handling, a command result, and a
-clean exit.  A guest shell is required for command execution; set
-`OPENSSH_SHELL_BINARY` (or `ASTIA_OPENSSH_SHELL` for CTest) to a built Astia
-zsh.  Without a shell the test skips instead of claiming coverage.
+A guest shell is required for command execution; the test installs the `zsh`
+package next to `openssh` and `ld` and boots `/bin/zsh` from it.
+`OPENSSH_SHELL_BINARY` overrides that path.  Without a shell the test skips
+instead of claiming coverage.
+
+The guest-side client path is exercised by `toolchain/openssh/run-qemu-lan.sh`
+(two guests, manual).  The single-guest loopback variant is not registered: the
+kernel does not deliver `connect()` to an address owned by the guest itself
+(neither `127.0.0.1` nor `10.0.2.15`), so the nested client hangs.  Local
+delivery is the follow-up; `run-qemu.sh` keeps its `loopback` mode for whoever
+wires it up.
 
 `toolchain/openssh/run-qemu-lan.sh` is the network acceptance test for the
 client milestone.  It boots two guests with the same kernel and module set:

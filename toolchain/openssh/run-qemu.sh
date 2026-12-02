@@ -15,7 +15,7 @@ target=${ASTIA_TARGET:-x86_64-unknown-elf}
 timeout_seconds=${OPENSSH_QEMU_BOOT_TIMEOUT:-90}
 key_dir=${OPENSSH_TEST_KEY_DIR:-$build/test}
 client_key=$key_dir/client_key
-shell_binary=${OPENSSH_SHELL_BINARY:-$root/build/user/zsh/output/zsh}
+shell_binary=${OPENSSH_SHELL_BINARY:-$build/bin/zsh}
 initrd=$work/openssh-initrd.cpio
 log=$work/qemu.log
 
@@ -44,7 +44,8 @@ done
 
 if [ ! -f "$shell_binary" ]; then
     echo "openssh: guest shell unavailable: $shell_binary" >&2
-    echo "openssh: build zsh or set OPENSSH_SHELL_BINARY; skipping $mode QEMU test" >&2
+    echo "openssh: the zsh package should have provided it; set" >&2
+    echo "openssh: OPENSSH_SHELL_BINARY to override; skipping $mode QEMU test" >&2
     exit 77
 fi
 
@@ -134,6 +135,13 @@ if [ "$(date +%s)" -ge "$deadline" ]; then
     exit 1
 fi
 
+# The guest console doubles as the session terminal, so kernel messages can
+# land in the command output; strip them before comparing.
+filter_guest_log() {
+    printf '%s\n' "$1" |
+        grep -v -E '^\[ *[0-9]+\.[0-9]+ +(INFO|WARN|ERROR|PANIC)\]'
+}
+
 ssh_host() {
     ssh -p "$port" -i "$client_key" -o IdentitiesOnly=yes -o BatchMode=yes \
         -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
@@ -155,7 +163,7 @@ while :; do
     fi
     sleep 2
 done
-[ "$output" = "astia-ssh-ok" ] || {
+[ "$(filter_guest_log "$output")" = "astia-ssh-ok" ] || {
     echo "openssh: unexpected host ssh output: $output" >&2
     exit 1
 }
@@ -192,7 +200,7 @@ if [ "$mode" = loopback ]; then
         echo "openssh: guest ssh loopback command failed" >&2
         exit 1
     }
-    [ "$output" = "astia-ssh-loopback-ok" ] || {
+    [ "$(filter_guest_log "$output")" = "astia-ssh-loopback-ok" ] || {
         echo "openssh: unexpected guest ssh output: $output" >&2
         exit 1
     }
