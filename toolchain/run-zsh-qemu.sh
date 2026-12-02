@@ -239,8 +239,8 @@ cp "$work/pty-test" "$work/root/bin/pty-test"
 # init, daemond and the test fixtures.
 package_repo=${ASTIA_PKG_REPO:-https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/}
 "$pkg_host" --root "$work/root" --arch x86_64 -s --repo "$package_repo"
-for package in ld libc coreutils sysutils netctl dhcpcd nano ncurses curl \
-    wget zsh pkg libcurl mbedtls binutils; do
+for package in ld libc dash coreutils sysutils netctl dhcpcd nano ncurses \
+    curl wget zsh make pkg libcurl mbedtls binutils; do
     "$pkg_host" --root "$work/root" -i "$package" || {
         echo "dev initrd: cannot install package $package" >&2
         exit 1

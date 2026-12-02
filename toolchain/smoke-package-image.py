@@ -29,6 +29,8 @@ REPOSITORY = "https://raw.githubusercontent.com/arlirad/astia-packages/refs/head
 
 COMMANDS = [
     ('zsh -c "echo zsh-ok"', b"zsh-ok"),
+    ('sh -c "echo sh-ok"', b"sh-ok"),
+    ("make --version", b"GNU Make"),
     ("nano --version", b"GNU nano"),
     ("curl --version", b"curl 8"),
     ("wget --version", b"GNU Wget"),
