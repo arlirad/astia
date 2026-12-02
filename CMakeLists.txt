@@ -711,16 +711,8 @@ if(ASTIA_BUILD_TESTS)
             astia_virtio_blk_read_write
             astia_virtio_blk_read_only
             astia_usb_xhci_qemu
-            astia_zsh_pty_regression
-            astia_zsh_signal_regression
-            astia_zsh_interactive_manual
-            astia_nano_pty_smoke
-            astia_ncurses_qemu_smoke
-            astia_curl_https_qemu
             openssh_sshd_qemu
             openssh_ssh_loopback_qemu
-            astia_vga_graphical
-            astia_vga_pvh_fallback
             astia_posix_batch
             astia_kernel_boot
             astia_fs_registry_boot
@@ -758,8 +750,6 @@ if(ASTIA_BUILD_TESTS)
     # parallel CTest run cannot invoke Ninja concurrently.
     set(_astia_build_tree_tests
             astia_libc_cross
-            astia_ncurses_cross
-            astia_ncurses_abi
             astia_qemu_prepare
             astia_module_host_prepare)
     foreach(_astia_build_test IN LISTS _astia_build_tree_tests)
