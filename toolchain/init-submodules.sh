@@ -3,7 +3,7 @@
 # kernel, libc, loader, init, daemond, the package manager and service, the
 # userspace utilities and the portal.
 #
-# Unlike the user/* upstream mirrors these are always required, so every build
+# Every component is required, so every build
 # starts by checking them out at the pinned commits.  The script is idempotent;
 # it does nothing when the components are already present.
 set -eu

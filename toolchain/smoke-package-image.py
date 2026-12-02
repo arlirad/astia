@@ -6,34 +6,45 @@ Usage: smoke-package-image.py KERNEL INITRD
 The image is the one `cmake --build build --target dev_initrd` produces: the
 tree's kernel, init and daemond with the userspace toolset installed from the
 package repository.  This script drives the serial console, runs zsh, nano,
-curl and wget, and fails when any expected marker is missing.
+curl, wget and pkg, and fails when any command exits non-zero or an expected
+marker is missing.
+
+Every command is followed by `echo "RC<n>=$?"`.  The terminal echoes the
+command text (`RC<n>=$?`), never the value, so `RC<n>=0` can only come from a
+successful command.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import select
 import subprocess
 import sys
 import time
 
-TIMEOUT_SECONDS = 600
+TIMEOUT_SECONDS = int(os.environ.get("SMOKE_TIMEOUT", "600"))
 PROMPT = b"ASTIA_READY>"
+REPOSITORY = "https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/"
 
 COMMANDS = [
-    ('echo SMOKE_START', None),
     ('zsh -c "echo zsh-ok"', b"zsh-ok"),
     ("nano --version", b"GNU nano"),
     ("curl --version", b"curl 8"),
     ("wget --version", b"GNU Wget"),
     ("pkg list", b"zsh"),
+    (f"pkg -s --repo {REPOSITORY}", b"synced "),
+    (f"curl -fsS -o /tmp/index.json {REPOSITORY}x86_64/index.json", None),
+    ("test -s /tmp/index.json", None),
     ("ls /include/sys/resource.h", b"resource.h"),
     ("echo SMOKE_END", b"SMOKE_END"),
 ]
 
 
 def qemu_command(qemu: str, kernel: str, initrd: str) -> list[str]:
-    accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
+    accel = os.environ.get("SMOKE_ACCEL")
+    if not accel:
+        accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
     return [
         qemu,
         "-kernel", kernel,
@@ -62,6 +73,7 @@ def main() -> int:
         if not os.path.exists(path):
             print(f"smoke: {path} does not exist", file=sys.stderr)
             return 2
+
     process = subprocess.Popen(
         qemu_command(qemu, kernel, initrd),
         stdin=subprocess.PIPE,
@@ -69,11 +81,12 @@ def main() -> int:
         stderr=subprocess.STDOUT,
     )
 
+    lines = [f'{command}; echo "RC{index}=$?"' for index, (command, _) in enumerate(COMMANDS)]
+
     output = bytearray()
     seen_prompts = 0
     next_command = 0
     deadline = time.monotonic() + TIMEOUT_SECONDS
-    status = 1
 
     try:
         while True:
@@ -94,12 +107,13 @@ def main() -> int:
             seen_prompts = output.count(PROMPT)
 
             while next_command < len(COMMANDS) and seen_prompts > next_command:
-                command, _ = COMMANDS[next_command]
-                process.stdin.write((command + "\nexit\n" if next_command == len(COMMANDS) - 1 else command + "\n").encode())
+                if os.environ.get("SMOKE_DEBUG"):
+                    print(f"smoke: sending {next_command}", file=sys.stderr, flush=True)
+                process.stdin.write((lines[next_command] + "\n").encode())
                 process.stdin.flush()
                 next_command += 1
 
-            if next_command == len(COMMANDS) and output.count(b"SMOKE_END"):
+            if next_command == len(COMMANDS) and output.count(b"RC9=0"):
                 break
     finally:
         try:
@@ -113,17 +127,22 @@ def main() -> int:
             process.kill()
             process.wait()
 
-    text = output.decode(errors="replace")
-    print(text)
+    print(output.decode(errors="replace"))
 
-    missing = []
-    for command, marker in COMMANDS:
-        if marker is not None and marker not in output:
-            missing.append((command, marker))
-
-    if missing:
-        for command, marker in missing:
+    failed = False
+    for index, (command, marker) in enumerate(COMMANDS):
+        status = re.search(rb"RC%d=(\d+)" % index, output)
+        if status is None:
+            print(f"smoke: `{command}` did not report a status", file=sys.stderr)
+            failed = True
+        elif status.group(1) != b"0":
+            print(f"smoke: `{command}` exited {status.group(1).decode()}", file=sys.stderr)
+            failed = True
+        elif marker is not None and marker not in output:
             print(f"smoke: `{command}` did not print {marker!r}", file=sys.stderr)
+            failed = True
+
+    if failed:
         return 1
 
     print("smoke: package image booted and ran the toolset")

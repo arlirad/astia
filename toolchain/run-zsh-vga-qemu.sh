@@ -3,7 +3,6 @@ set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 zsh_build=${ZSH_BUILD:-$root/build/user/zsh}
-zsh_source=${ZSH_SOURCE:-$root/user/zsh}
 kernel_build=${ASTIA_KERNEL_BUILD:-$root/kernel/build-tests}
 kernel=${ASTIA_KERNEL:-$kernel_build/src/astiakrn_runtime}
 base_initrd=${ASTIA_INITRD:-$kernel_build/tests/fixtures/boot_initrd.cpio}
@@ -13,11 +12,9 @@ serial_log=${ASTIA_VGA_SERIAL_LOG:-$work/serial.log}
 clean_build=${ASTIA_CLEAN_BUILD:-0}
 harness=${ASTIA_ZSH_VGA_HARNESS:-${ASTIA_ZSH_HARNESS:-0}}
 line_reader=${ASTIA_LINE_READER:-0}
-nano_binary=${ASTIA_NANO_BINARY:-}
 nano_enabled=${ASTIA_NANO:-0}
-nano_harness=${ASTIA_NANO_HARNESS:-0}
-nano_iterations=${ASTIA_NANO_ITERATIONS:-3}
 fallback=${ASTIA_VGA_FALLBACK:-fail}
+nano_iterations=${ASTIA_NANO_ITERATIONS:-3}
 strict=${ASTIA_VGA_STRICT:-0}
 display=${ASTIA_VGA_DISPLAY:-gtk}
 cpus=${ASTIA_VGA_CPUS:-2}
@@ -59,14 +56,6 @@ case "$nano_enabled" in
     0|1) ;;
     *)
         echo "ASTIA_NANO must be 0 or 1" >&2
-        exit 2
-        ;;
-esac
-
-case "$nano_harness" in
-    0|1) ;;
-    *)
-        echo "ASTIA_NANO_HARNESS must be 0 or 1" >&2
         exit 2
         ;;
 esac
@@ -144,32 +133,9 @@ if [ -z "${ASTIA_TEST_BUILD:-}" ]; then
     "$root/kernel/scripts/test.sh" "$kernel_build"
 fi
 
-if [ ! -d "$zsh_source" ]; then
-    if [ -n "${ZSH_SOURCE:-}" ]; then
-        echo "ZSH_SOURCE does not exist: $zsh_source" >&2
-        exit 1
-    fi
-    echo "zsh submodule is missing: $zsh_source" >&2
-    echo "run: toolchain/init-userspace.sh" >&2
-    exit 1
-fi
-
-for source_file in \
-    Src/main.c \
-    Src/zsh.h \
-    Config/version.mk \
-    Makefile.in \
-    configure.ac \
-    Util/preconfig; do
-    if [ ! -f "$zsh_source/$source_file" ]; then
-        echo "incomplete zsh source: missing $zsh_source/$source_file" >&2
-        echo "use a complete clean checkout; do not use a generated or patched source tree" >&2
-        exit 1
-    fi
-done
-
 mkdir -p "$zsh_build"
-ZSH_SOURCE="$zsh_source" ZSH_BUILD="$zsh_build" "$root/toolchain/build-zsh.sh"
+ASTIA_CROSS_BUILD="$zsh_build/astia" ASTIA_SYSROOT="$sysroot" CLANG="$clang" \
+    "$root/toolchain/build-init-libc.sh"
 
 if [ ! -x "$kernel" ]; then
     echo "Astia kernel runtime is missing or not executable: $kernel" >&2
@@ -190,28 +156,18 @@ fi
 rm -rf "$work"
 mkdir -p "$work/root/sbin" "$work/root/bin" "$work/root/etc" "$work/root/mod"
 
-ASTIA_SYSROOT="$sysroot" ASTIA_CRT0="$zsh_build/astia/image/crt0.o" \
-    COREUTILS_BUILD="$work/coreutils" "$root/utils/coreutils/build.sh"
-
-if [ -n "$nano_binary" ] || [ "$nano_enabled" = 1 ]; then
-    if [ -z "$nano_binary" ]; then
-        nano_build=${ASTIA_NANO_BUILD:-$root/build/user/nano}
-        if ! ASTIA_SYSROOT="$sysroot" ASTIA_CRT0="$zsh_build/astia/image/crt0.o" \
-            NANO_BUILD="$nano_build" NANO_SOURCE="${NANO_SOURCE:-$root/user/nano}" \
-            "$root/toolchain/build-nano.sh"; then
-            echo "Astia nano build failed in $nano_build." >&2
-            echo "Initialize userspace sources with toolchain/init-userspace.sh or set NANO_SOURCE to a complete checkout." >&2
-            exit 1
-        fi
-        nano_binary=$nano_build/output/nano
-    fi
-    if [ ! -x "$nano_binary" ]; then
-        echo "Astia nano binary is not executable: $nano_binary" >&2
-        exit 1
-    fi
-fi
-
 (cd "$work/root" && "$cpio" -id --quiet --no-absolute-filenames) <"$base_initrd"
+
+pkg_host=${ASTIA_PKG_HOST:-}
+if [ -z "$pkg_host" ] && [ -n "${ASTIA_DEV_INITRD_BUILD_ROOT:-}" ]; then
+    pkg_host=$ASTIA_DEV_INITRD_BUILD_ROOT/pkg/pkg_host
+fi
+if [ -z "$pkg_host" ] || [ ! -x "$pkg_host" ]; then
+    echo "VGA initrd: a host package manager is required" >&2
+    echo "set ASTIA_PKG_HOST or build the pkg_host target" >&2
+    exit 1
+fi
+rm -f "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"
 
 common_flags="--target=$target -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone"
 include_flags="-nostdinc -isystem $resource_dir/include -isystem $sysroot/include"
@@ -255,12 +211,7 @@ if [ "$line_reader" = 1 ]; then
         cp "$work/ttv0-line-reader-runner" "$work/root/sbin/init"
     fi
 fi
-cp "$zsh_build/output/zsh" "$work/root/bin/zsh"
 cp "$work/line-reader" "$work/root/bin/line-reader"
-cp "$work/coreutils/bin/"* "$work/root/bin/"
-if [ -n "$nano_binary" ]; then
-    cp "$nano_binary" "$work/root/bin/nano"
-fi
 if [ "$fallback" = serial ]; then
     cat >"$work/root/etc/zshenv" <<'EOF'
 PS1='ASTIA_READY> '
@@ -273,7 +224,16 @@ fi
 test -x "$work/root/sbin/init"
 test -x "$work/root/bin/zsh"
 test -f "$work/root/etc/zshenv"
-(cd "$work/root" && find mod sbin bin etc -print |
+package_repo=${ASTIA_PKG_REPO:-https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/}
+"$pkg_host" --root "$work/root" --arch x86_64 -s --repo "$package_repo"
+for package in ld libc coreutils sysutils netctl dhcpcd nano ncurses curl \
+    wget zsh pkg libcurl mbedtls binutils; do
+    "$pkg_host" --root "$work/root" -i "$package" || {
+        echo "VGA initrd: cannot install package $package" >&2
+        exit 1
+    }
+done
+(cd "$work/root" && find mod sbin bin etc lib include .pkg -print |
     "$cpio" -o --format=newc --quiet) >"$work/initrd.cpio"
 initrd=$("$root/toolchain/compress-initrd.sh" "$work/initrd.cpio")
 
@@ -327,10 +287,8 @@ fi
 if [ "$fallback" = serial ]; then
     set -- "$@" --serial-shell
 fi
-if [ "$nano_enabled" = 1 ] || [ -n "$nano_binary" ]; then
-    if [ "$nano_harness" = 1 ]; then
-        set -- "$@" --nano --nano-iterations "$nano_iterations"
-    fi
+if [ "$nano_enabled" = 1 ]; then
+    set -- "$@" --nano --nano-iterations "$nano_iterations"
 fi
 if [ "$fallback" = serial ]; then
     set -- "$@" --kernel "$kernel" --initrd "$initrd"
