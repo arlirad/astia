@@ -145,18 +145,22 @@ filter_guest_log() {
 ssh_host() {
     ssh -p "$port" -i "$client_key" -o IdentitiesOnly=yes -o BatchMode=yes \
         -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-        -o ConnectTimeout=5 -o PreferredAuthentications=publickey "$@"
+        -o LogLevel=ERROR -o ConnectTimeout=5 \
+        -o PreferredAuthentications=publickey "$@"
 }
 
 # A just-accepted session can still drop while sshd finishes its rexec, so give
 # the first command a bounded number of attempts before failing the test.
 attempt=0
+command_error=$work/ssh-attempt.err
 while :; do
     attempt=$((attempt + 1))
-    if output=$(ssh_host user@127.0.0.1 "echo astia-ssh-ok" 2>/dev/null); then
+    if output=$(ssh_host user@127.0.0.1 "echo astia-ssh-ok" 2>"$command_error"); then
         break
     fi
-    if [ "$attempt" -ge 10 ]; then
+    printf 'openssh: attempt %d failed: stdout [%s] stderr [%s]\n' \
+        "$attempt" "$output" "$(cat "$command_error")" >&2
+    if [ "$attempt" -ge 5 ]; then
         cat "$log" >&2 || true
         echo "openssh: host ssh command failed" >&2
         exit 1
