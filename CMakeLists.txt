@@ -651,10 +651,12 @@ if(ASTIA_BUILD_TESTS)
             ASTIA_KERNEL=${_astia_kernel_runtime}
             ASTIA_INITRD=${_astia_boot_initrd}
             ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR})
+    # Not EXTERNAL: the smoke must run in pull requests, and it only needs the
+    # published packages (it skips with 77 when no package manager is present).
     astia_register_script_test(openssh_sshd_qemu
-            "openssh;sshd;qemu;external;deterministic"
+            "openssh;sshd;qemu;deterministic"
             ${CMAKE_CURRENT_SOURCE_DIR}/toolchain/openssh/run-qemu.sh
-            EXTERNAL TIMEOUT 600
+            TIMEOUT 600
             ENV
                 ${_astia_openssh_qemu_env}
                 OPENSSH_QEMU_MODE=sshd
