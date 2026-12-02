@@ -178,8 +178,13 @@ AllowUsers user
 ```
 
 `UsePAM` is logged as an unsupported option because the build has no PAM; the
-resulting behaviour is PAM disabled.  The normal Astia development images never
-install this file or start `sshd`.
+resulting behaviour is PAM disabled.
+
+The package installs `/etc/daemond/disabled/sshd.yaml`, so `daemonctl status`
+lists `sshd` as disabled and `daemonctl enable sshd` starts it.  Enabling it
+requires a host key and the locked `sshd` privilege-separation account; the
+package creates neither.  The normal Astia development images never install
+this file or start `sshd` unless the unit is enabled.
 
 ## QEMU acceptance tests
 
