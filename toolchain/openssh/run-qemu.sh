@@ -145,12 +145,15 @@ filter_guest_log() {
 ssh_host() {
     ssh -p "$port" -i "$client_key" -o IdentitiesOnly=yes -o BatchMode=yes \
         -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-        -o LogLevel=ERROR -o ConnectTimeout=5 \
+        -o LogLevel=ERROR -o ConnectTimeout=20 \
         -o PreferredAuthentications=publickey "$@"
 }
 
 # A just-accepted session can still drop while sshd finishes its rexec, so give
 # the first command a bounded number of attempts before failing the test.
+# The guest runs under TCG on a shared runner: five seconds was tight enough
+# that a busy host made sshd miss the banner window, so allow a full retry
+# budget without slowing the passing path.
 attempt=0
 command_error=$work/ssh-attempt.err
 while :; do
@@ -160,7 +163,7 @@ while :; do
     fi
     printf 'openssh: attempt %d failed: stdout [%s] stderr [%s]\n' \
         "$attempt" "$output" "$(cat "$command_error")" >&2
-    if [ "$attempt" -ge 5 ]; then
+    if [ "$attempt" -ge 6 ]; then
         cat "$log" >&2 || true
         echo "openssh: host ssh command failed" >&2
         exit 1
