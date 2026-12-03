@@ -24,6 +24,7 @@ import sys
 import time
 
 TIMEOUT_SECONDS = int(os.environ.get("SMOKE_TIMEOUT", "600"))
+MEMORY = os.environ.get("SMOKE_MEMORY", "256M")
 PROMPT = b"ASTIA_READY>"
 REPOSITORY = "https://raw.githubusercontent.com/arlirad/astia-packages/refs/heads/main/"
 
@@ -52,7 +53,7 @@ def qemu_command(qemu: str, kernel: str, initrd: str) -> list[str]:
         qemu,
         "-kernel", kernel,
         "-initrd", initrd,
-        "-m", "256M",
+        "-m", MEMORY,
         "-accel", accel,
         "-machine", "q35",
         "-serial", "stdio",
