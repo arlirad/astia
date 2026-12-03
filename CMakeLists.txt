@@ -169,9 +169,23 @@ add_custom_target(astia_vga_qemu
         "ASTIA_VGA_FALLBACK=${ASTIA_VGA_FALLBACK}"
         "ASTIA_VGA_STRICT=${_astia_vga_strict}"
         "ASTIA_ZSH_VGA_HARNESS=${_astia_vga_harness}"
+        "ASTIA_TEST_BUILD=${ASTIA_VGA_KERNEL_BUILD}"
+        "ASTIA_PKG_HOST=${CMAKE_BINARY_DIR}/pkg/pkg_host"
+        "ASTIA_VGA_PS2_MODULE=${CMAKE_BINARY_DIR}/modules/ps2-keyboard/ps2-keyboard.km"
         "${CMAKE_SOURCE_DIR}/toolchain/run-zsh-vga-qemu.sh"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     USES_TERMINAL)
+
+add_dependencies(astia_vga_qemu ps2_keyboard_module)
+if(TARGET astiakrn_runtime)
+    add_dependencies(astia_vga_qemu astiakrn_runtime)
+endif()
+if(TARGET astia_boot_initrd)
+    add_dependencies(astia_vga_qemu astia_boot_initrd)
+endif()
+if(TARGET pkg_host)
+    add_dependencies(astia_vga_qemu pkg_host)
+endif()
 
 set(ASTIA_DEV_INITRD_RUN "${CMAKE_BINARY_DIR}/dev-initrd" CACHE PATH
     "Build directory containing the zsh/nano development initrd")

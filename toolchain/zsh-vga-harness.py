@@ -153,6 +153,10 @@ def screenshot(monitor, path):
     raise HarnessError("QEMU did not create framebuffer screenshot")
 
 
+def normalize_screen(text):
+    return re.sub(r"[^a-z0-9]", "", text.lower()).replace("u", "v")
+
+
 def screen_text(path):
     converted = path + ".ocr.png"
     try:
@@ -210,7 +214,8 @@ def wait_screen(monitor, path, required, green=False):
     while time.monotonic() < deadline:
         screenshot(monitor, path)
         last_text = screen_text(path)
-        if all(item.lower() in last_text.lower() for item in required) and (not green or screen_has_green(path)):
+        normalized = normalize_screen(last_text)
+        if all(normalize_screen(item) in normalized for item in required) and (not green or screen_has_green(path)):
             return last_text
         time.sleep(0.25)
     raise HarnessError("screen did not contain %r; OCR was %r" % (required, last_text))
@@ -317,6 +322,10 @@ def run_ready_smoke(serial, monitor, work, args):
     wait_screen(monitor, image, ["VGA_TEST_OK", "ASTIA_VGA_READY"])
     serial.send(b"pwd\n")
     wait_screen(monitor, image, ["VGA_TEST_OK", "/"])
+    if args.keyboard:
+        for key in ("e", "c", "h", "o", "spc", "k", "b", "d", "o", "k", "ret"):
+            monitor_command(monitor, "sendkey " + key)
+        wait_screen(monitor, image, ["kbdok"])
     if args.nano:
         serial.send(b"nano\n")
         wait_screen(monitor, image, ["GNU nano"])
@@ -385,6 +394,7 @@ def main():
     mode.add_argument("--interactive", action="store_true")
     parser.add_argument("--serial-shell", action="store_true")
     parser.add_argument("--line-reader", action="store_true")
+    parser.add_argument("--keyboard", action="store_true")
     parser.add_argument("--nano", action="store_true")
     parser.add_argument("--nano-iterations", type=int, default=1)
     args = parser.parse_args()

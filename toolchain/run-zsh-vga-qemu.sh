@@ -6,6 +6,21 @@ zsh_build=${ZSH_BUILD:-$root/build/user/zsh}
 kernel_build=${ASTIA_KERNEL_BUILD:-$root/kernel/build-tests}
 kernel=${ASTIA_KERNEL:-$kernel_build/src/astiakrn_runtime}
 base_initrd=${ASTIA_INITRD:-$kernel_build/tests/fixtures/boot_initrd.cpio}
+build_root=$(CDPATH='' cd -- "$kernel_build/.." && pwd)
+ps2_module=${ASTIA_VGA_PS2_MODULE:-}
+if [ -z "$ps2_module" ]; then
+    # The top-level build keeps module artifacts beside its kernel subdir;
+    # a standalone kernel/scripts/test.sh build keeps them inside itself.
+    for candidate in \
+        "$build_root/modules/ps2-keyboard/ps2-keyboard.km" \
+        "$kernel_build/modules/ps2-keyboard/ps2-keyboard.km"; do
+        if [ -f "$candidate" ]; then
+            ps2_module=$candidate
+            break
+        fi
+    done
+fi
+ps2_module=${ps2_module:-$build_root/modules/ps2-keyboard/ps2-keyboard.km}
 work=${ASTIA_ZSH_VGA_RUN:-/tmp/astia-zsh-vga-run}
 iso=${ASTIA_VGA_ISO:-$work/astia-zsh-vga.iso}
 serial_log=${ASTIA_VGA_SERIAL_LOG:-$work/serial.log}
@@ -158,6 +173,16 @@ mkdir -p "$work/root/sbin" "$work/root/bin" "$work/root/etc" "$work/root/mod"
 
 (cd "$work/root" && "$cpio" -id --quiet --no-absolute-filenames) <"$base_initrd"
 
+# The interactive terminal needs a keyboard.  The serial fallback drives ttv0
+# through the UART, so the module is optional there.
+if [ -f "$ps2_module" ]; then
+    cp "$ps2_module" "$work/root/mod/"
+elif [ "$fallback" = fail ]; then
+    echo "VGA initrd: PS/2 keyboard module not found: $ps2_module" >&2
+    echo "build the ps2_keyboard_module target or set ASTIA_VGA_PS2_MODULE" >&2
+    exit 1
+fi
+
 pkg_host=${ASTIA_PKG_HOST:-}
 if [ -z "$pkg_host" ] && [ -n "${ASTIA_DEV_INITRD_BUILD_ROOT:-}" ]; then
     pkg_host=$ASTIA_DEV_INITRD_BUILD_ROOT/pkg/pkg_host
@@ -259,7 +284,7 @@ repos:
     url: ${guest_repo}
 EOF
 fi
-(cd "$work/root" && find mod sbin bin etc lib include .pkg -print |
+(cd "$work/root" && find mod sbin bin etc lib .pkg -print |
     "$cpio" -o --format=newc --quiet) >"$work/initrd.cpio"
 initrd=$("$root/toolchain/compress-initrd.sh" "$work/initrd.cpio")
 
@@ -312,6 +337,8 @@ if [ "$line_reader" = 1 ]; then
 fi
 if [ "$fallback" = serial ]; then
     set -- "$@" --serial-shell
+else
+    set -- "$@" --keyboard
 fi
 if [ "$nano_enabled" = 1 ]; then
     set -- "$@" --nano --nano-iterations "$nano_iterations"
