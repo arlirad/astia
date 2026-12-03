@@ -212,18 +212,19 @@ compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
 
 daemond_objects=
 for daemond_source in daemond.c units.c stop.c reply.c; do
-    daemond_object=$work/daemond-${daemond_source%.c}.o
-
     compile_flags -fno-builtin -nostdinc \
         -isystem "$resource_dir/include" -isystem "$sysroot/include" \
         -I "$root/daemond" \
-        -c -o "$daemond_object" "$root/daemond/$daemond_source"
-    daemond_objects="$daemond_objects $daemond_object"
+        -c -o "$work/daemond-${daemond_source%.c}.o" "$root/daemond/$daemond_source"
 done
-# shellcheck disable=SC2086
+
+# Keep every object quoted: the clean-build test deliberately runs in a
+# directory whose name contains a space.
 compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
     -Wl,-e,_start -Wl,-Ttext-segment=0x40000000 \
-    -o "$work/daemond" "$zsh_build/astia/image/crt0.o" $daemond_objects \
+    -o "$work/daemond" "$zsh_build/astia/image/crt0.o" \
+    "$work/daemond-daemond.o" "$work/daemond-units.o" \
+    "$work/daemond-stop.o" "$work/daemond-reply.o" \
     "$sysroot/lib/libastia_libc.a" "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
 
 
