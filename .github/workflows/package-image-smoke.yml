@@ -60,7 +60,12 @@ jobs:
             --output-on-failure --test-timeout 1800
 
       - name: Boot it and run the toolset
+        # 4G puts RAM above the 32-bit PCI hole; a contiguous direct map used
+        # to alias the NIC BAR there and leave eth0 unavailable.
         run: |
-          python3 toolchain/smoke-package-image.py \
-            build/kernel/src/astiakrn_runtime \
-            build/dev-initrd/initrd.cpio
+          for memory in 256M 4G; do
+            echo "== $memory =="
+            SMOKE_MEMORY=$memory python3 toolchain/smoke-package-image.py \
+              build/kernel/src/astiakrn_runtime \
+              build/dev-initrd/initrd.cpio
+          done
