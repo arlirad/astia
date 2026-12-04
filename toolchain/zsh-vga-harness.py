@@ -296,8 +296,6 @@ def verify_boot(serial, expected, strict):
             raise HarnessError("serial fallback expected framebuffer: unavailable, but the bootloader emitted a descriptor")
         marker = b"framebuffer: ready" if expected == "ready" else b"framebuffer: unavailable"
         if marker in data:
-            if expected == "ready" and b"ttv0: selected" not in data:
-                continue
             if strict and expected == "ready":
                 required = b"boot framebuffer: paddr="
                 if required not in data or b"800x600 pitch=2400 format=1" not in data:
@@ -313,6 +311,7 @@ def run_ready_smoke(serial, monitor, work, args):
         serial.send(b"exit\n")
         wait_screen(monitor, image, ["LINE_BYTES", "exit"])
         return text
+    wait_screen(monitor, image, ["ttv0: selected"])
     wait_screen(monitor, image, ["ASTIA_VGA_READY"], green=True)
     if args.strict and screen_geometry(image) != "800x600":
         raise HarnessError("strict VGA screenshot geometry is not 800x600")
