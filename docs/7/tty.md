@@ -15,8 +15,12 @@ same device as it is for a physical tty.
 The device is deliberately not an alias for `/dev/tts0` or `/dev/console`.
 `/dev/tts0` remains the UART tty, `/dev/console` remains the explicitly
 registered console file, and `/dev/ttv0` is a separate tty whose output is sent
-through the active console backend. This keeps standard streams and UART
-behavior unchanged while making console selection explicit.
+through the active console backend. When a linear framebuffer is discovered,
+virtual-terminal initialization also selects `/dev/ttv0` as the console path,
+so standard streams for new processes and kernel diagnostics that are not
+already bound to a process stream reach the graphical terminal. Without a
+framebuffer the console path and backend stay on the UART, and diagnostic
+builds keep the serial console so their QEMU harness can read boot progress.
 
 The backend contract is byte-oriented. On the Multiboot2 boot path, `ttv0` is
 bound to the discovered linear framebuffer after paging is ready. The public
@@ -46,8 +50,9 @@ real Multiboot2 descriptor and fake pixel surface; on a bootloader that emits
 tag 8, the runtime marker is `framebuffer: ready` and `/dev/ttv0` is bound to
 the mapped surface.
 
-If no active console backend is registered, virtual-terminal initialization
-fails and writes do not report the device as writable.
+Without a framebuffer backend, `/dev/ttv0` is not registered and the console
+stays on `/dev/console`, so writes cannot report the virtual terminal as
+writable.
 
 ## INPUT INJECTION BOUNDARY
 

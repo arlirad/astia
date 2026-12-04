@@ -221,8 +221,9 @@ For the GRUB/framebuffer-backed terminal, use the graphical sibling launcher:
 ```
 
 It packages the same zsh/coreutils/initrd inputs into a Multiboot2 GRUB ISO,
-opens zsh on `/dev/ttv0`, keeps diagnostics on a separate serial channel, and
-requires the runtime `framebuffer: ready` marker. `ASTIA_VGA_FALLBACK=serial`
+opens zsh on `/dev/ttv0`, moves kernel diagnostics to the same framebuffer
+terminal when it becomes available, and requires the runtime
+`framebuffer: ready` marker. `ASTIA_VGA_FALLBACK=serial`
 is an explicit UART-only fallback when the host bootloader does not emit a
 framebuffer descriptor. The VGA smoke and capture workflow is documented in
 [`docs/zsh-vga.md`](../docs/zsh-vga.md):

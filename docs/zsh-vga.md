@@ -9,13 +9,16 @@ the shell's output device rather than an alias for the UART console.
 
 The launcher builds a GRUB Multiboot2 ISO containing the runtime kernel and
 initrd. Its GRUB entry requests `1024x768x32` and `gfxpayload=keep`, and QEMU
-uses `-vga std` with a graphical display backend. Kernel diagnostics remain on
-the separate COM1 serial channel. UART input is also forwarded to the active
-`ttv0` line discipline so a serial harness can drive the graphical shell
-without pretending that VGA memory is a keyboard device.
+uses `-vga std` with a graphical display backend. Kernel diagnostics move to
+the framebuffer-backed `/dev/ttv0` once it is up; COM1 carries them only until
+that handoff, and remains the console when no framebuffer exists. UART input is
+also forwarded to the active `ttv0` line discipline so a serial harness can
+drive the graphical shell without pretending that VGA memory is a keyboard
+device.
 
-The default is strict: the launcher expects both `framebuffer: ready` and
-`ttv0: selected`. If GRUB/QEMU emits no Multiboot2 framebuffer tag, it stops
+The default is strict: the launcher waits for `framebuffer: ready` on the
+serial log and for `ttv0: selected` plus the green prompt on the graphical
+screen. If GRUB/QEMU emits no Multiboot2 framebuffer tag, it stops
 with an actionable error. It never guesses a VGA address. To intentionally
 exercise the documented UART-only fallback, use:
 
