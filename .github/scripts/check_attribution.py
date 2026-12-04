@@ -14,9 +14,11 @@ TRAILER_RE = re.compile(r"^\s*co-authored-by\s*:\s*\S.*$", re.IGNORECASE)
 # Identities that are tools, not people.  The name is compared after folding
 # case and punctuation, so "OpenCode", "open code" and "open-code" all match;
 # the address is matched the same way so opencode@host is caught even when the
-# display name was changed.  ASTIA_FORBIDDEN_IDENTITIES adds more, comma
-# separated, without changing this file.
-DEFAULT_FORBIDDEN_IDENTITIES = ("opencode",)
+# display name was changed.  "worker" covers the OpenCode worker subagent and
+# its variants (worker-fast, Worker <worker@local>), which are not people.
+# ASTIA_FORBIDDEN_IDENTITIES adds more, comma separated, without changing this
+# file.
+DEFAULT_FORBIDDEN_IDENTITIES = ("opencode", "worker")
 IDENTITY_SEPARATORS = re.compile(r"[^a-z0-9]+")
 ZERO_SHA_RE = re.compile(r"^0{40,64}$")
 WORKFLOW_EVENTS = ("pull_request", "merge_group")
@@ -269,6 +271,8 @@ IDENTITY_SELF_TEST_CASES = (
     ("spaced name", "open code", "someone@example.com", True),
     ("hyphenated name", "open-code", "someone@example.com", True),
     ("address only", "A Person", "opencode@localhost", True),
+    ("worker name", "worker", "worker@local", True),
+    ("worker variant", "Worker Fast", "worker-fast@example.com", True),
     ("human", "Claude Smith", "claude@example.com", False),
     ("unrelated", "Arlirad", "arlirad@nodivia.pl", False),
 )

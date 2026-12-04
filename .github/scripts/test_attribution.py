@@ -161,9 +161,26 @@ def main():
         assert ("committer: OpenCode <opencode@localhost>"
                 in result.stdout), result.stdout
 
+        # The worker subagent identity is a tool identity too, even though its
+        # name never mentions OpenCode.
+        worker = commit(root, "worker authored", "No trailers.",
+                        author="worker <worker@local>")
+        result = run(root, "--range", f"{tool_committer}..{worker}")
+        assert result.returncode == 1, (result.stdout, result.stderr)
+        assert f"{worker} worker authored\n" in result.stdout, result.stdout
+        assert "author: worker <worker@local>" in result.stdout, result.stdout
+
+        worker_committer = commit(
+            root, "worker committed", "No trailers.",
+            committer="Worker <worker@local>")
+        result = run(root, "--range", f"{worker}..{worker_committer}")
+        assert result.returncode == 1, (result.stdout, result.stderr)
+        assert ("committer: Worker <worker@local>"
+                in result.stdout), result.stdout
+
         human = commit(root, "human author", "No trailers.",
                        author="Claude Smith <claude@example.com>")
-        expect_clean(root, tool_committer, human)
+        expect_clean(root, worker_committer, human)
 
         custom = commit(root, "custom identity", "No trailers.",
                         author="Agent Bot <agent@example.com>")
