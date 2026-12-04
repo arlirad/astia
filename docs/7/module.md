@@ -228,7 +228,7 @@ task context.
   destructor arrays, registry, and unload policy.
 - `kernel/src/mod/module_driver.cpp`: typed PCI/MSI-X, DMA/user-buffer,
   logging, and registered-I/O helpers.
-- `kernel/src/elf/loader/reloc.cpp`: C++ task-shaped entrypoint and symbol resolution.
+- `kernel/src/exec/elf/loader/reloc.cpp`: C++ task-shaped entrypoint and symbol resolution.
 - `kernel/modules/tests/typed_*`: typed contract and header fixtures.
 - `kernel/tests/elf_test.cpp`: ET_REL and executable loader coverage.
 - `kernel/modules/virtio-blk/run-qemu.sh`: read/write, flush, read-only, and attached

@@ -497,7 +497,7 @@ class GenerateTest(unittest.TestCase):
         self.assertIn("null path returns EINVAL", execve)
         self.assertIn("ENAMETOOLONG", execve)
         self.assertIn("libc/src/sys/unistd.c", execve)
-        self.assertIn("kernel/src/elf/loader/exec.cpp", execve)
+        self.assertIn("kernel/src/exec/elf/loader/exec.cpp", execve)
         waitpid = (REPO_ROOT / "docs/2/proc/process/waitpid.md").read_text()
         self.assertIn("astia_waitpid_options", waitpid)
         self.assertIn("WNOHANG", waitpid)

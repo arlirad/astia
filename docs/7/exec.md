@@ -69,10 +69,10 @@ entry point and startup stack.
 
 ## ELF API INVENTORY
 
-The ELF core parser and validation primitives live in `kernel/src/elf/elf.cpp`.
-The ET_REL loader lives in `kernel/src/elf/loader/reloc.cpp`; ET_EXEC/ET_DYN
-image loaders live in `kernel/src/elf/loader/exec.cpp`. All loaders share the
-private on-disk parser definitions in `kernel/src/elf/loader/internal.hpp`;
+The ELF core parser and validation primitives live in `kernel/src/exec/elf/elf.cpp`.
+The ET_REL loader lives in `kernel/src/exec/elf/loader/reloc.cpp`; ET_EXEC/ET_DYN
+image loaders live in `kernel/src/exec/elf/loader/exec.cpp`. All loaders share the
+private on-disk parser definitions in `kernel/src/exec/elf/loader/internal.hpp`;
 there is no second parser.
 
 | Entry point | Production callsites | Test coverage |
