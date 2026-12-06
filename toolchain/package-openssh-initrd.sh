@@ -24,6 +24,9 @@ test -f "$base" || {
 }
 mkdir -p "$(dirname -- "$output")"
 (cd "$stage" && "$cpio" -id --quiet --no-absolute-filenames) <"$base"
+# The root-first kernel mounts tmpfs and devfs on existing directories and
+# never creates them itself.
+mkdir -p "$stage/tmp" "$stage/dev"
 
 for binary in ssh ssh-keygen; do
     test -f "$openssh_build/output/$binary" || {
