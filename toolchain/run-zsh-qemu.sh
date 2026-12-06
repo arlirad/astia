@@ -278,6 +278,13 @@ for runtime in "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"; do
     fi
 done
 mkdir -p "$work/root/etc/daemond"
+# The resolver reads /etc/hosts; ship localhost so the guest can resolve it
+# even when the libc fallback is not available.
+cat >"$work/root/etc/hosts" <<'EOF'
+127.0.0.1 localhost
+::1 localhost
+EOF
+chmod 0644 "$work/root/etc/hosts"
 # Mark this as the development initrd: the kernel mounts / as a writable
 # overlay over the immutable archive when this file is present.
 mkdir -p "$work/root/etc/astia"

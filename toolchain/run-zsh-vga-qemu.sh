@@ -277,6 +277,14 @@ test -x "$work/root/sbin/init"
 test -x "$work/root/bin/zsh"
 test -f "$work/root/etc/zshenv"
 
+# The resolver reads /etc/hosts; ship localhost so the guest can resolve it
+# even when the libc fallback is not available.
+cat >"$work/root/etc/hosts" <<'EOF'
+127.0.0.1 localhost
+::1 localhost
+EOF
+chmod 0644 "$work/root/etc/hosts"
+
 if [ -n "${ASTIA_PKG_REPO:-}${ASTIA_PKG_REPO_GUEST:-}" ] && [ -n "$guest_repo" ]; then
     cat >"$work/root/etc/pkg.yaml" <<EOF
 repos:
