@@ -139,6 +139,7 @@ fi
 # land in the command output; strip them before comparing.
 filter_guest_log() {
     printf '%s\n' "$1" |
+        sed -E 's/\x1b\[[0-9;]*m//g' |
         grep -v -E '^\[ *[0-9]+\.[0-9]+ +(INFO|WARN|ERROR|PANIC)\]'
 }
 
