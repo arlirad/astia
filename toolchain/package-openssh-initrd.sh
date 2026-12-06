@@ -166,6 +166,11 @@ chmod 0644 "$stage/etc/ssh/ssh_host_ed25519_key.pub" \
 passwd_file=$stage/etc/passwd
 group_file=$stage/etc/group
 mkdir -p "$stage/etc"
+cat >"$stage/etc/hosts" <<'EOF'
+127.0.0.1 localhost
+::1 localhost
+EOF
+chmod 0644 "$stage/etc/hosts"
 touch "$passwd_file" "$group_file"
 if ! grep -q '^root:' "$passwd_file"; then
     printf '%s\n' 'root::0:0:root:/root:/bin/zsh' >>"$passwd_file"
