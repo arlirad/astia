@@ -156,7 +156,8 @@ if ! "$cpio" -it --quiet --no-absolute-filenames <"$base_initrd" >/dev/null 2>&1
 fi
 
 rm -rf "$work"
-mkdir -p "$work/root/sbin" "$work/root/bin" "$work/root/etc" "$work/root/mod"
+mkdir -p "$work/root/sbin" "$work/root/bin" "$work/root/etc" "$work/root/mod" \
+    "$work/root/tmp" "$work/root/dev"
 
 (cd "$work/root" && "$cpio" -id --quiet --no-absolute-filenames) <"$base_initrd"
 
@@ -318,7 +319,7 @@ fi
 # The image is a system with its own package database: ship .pkg so pkg list,
 # remove and upgrades work inside the guest, and the headers the packages
 # installed so the database matches what is on disk.
-packed='mod sbin bin etc lib .pkg'
+packed='mod sbin bin etc lib tmp dev .pkg'
 (cd "$work/root" && find $packed -print |
     "$cpio" -o --format=newc --quiet) >"$work/initrd.cpio"
 initrd=$("$root/toolchain/compress-initrd.sh" "$work/initrd.cpio")
