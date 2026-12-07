@@ -79,6 +79,7 @@ if [ ! -f "$cache" ] || [ ! -f "$libc_build/.astia-config-key" ] ||
         -DASTIA_BUILD_TESTS=OFF \
         -DASTIA_LIBC_SHARED_BUILTINS="$builtins" \
         -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_INCLUDEDIR=lib/include \
         -DCMAKE_INSTALL_PREFIX="$sysroot"
     printf '%s\n' "$libc_revision" >"$libc_build/.astia-config-key"
 fi
@@ -90,15 +91,15 @@ cmake --install "$libc_build"
 # (kernel) version instead: uname reports the version compiled into the kernel,
 # and tests such as coreutils compare against the header.  Prefer the header
 # CMake generated for this build; fall back to the metadata derived above.
-mkdir -p "$sysroot/include/astia"
+mkdir -p "$sysroot/lib/include/astia"
 if [ -n "${ASTIA_VERSION_INCLUDE_DIR:-}" ] &&
     [ -f "$ASTIA_VERSION_INCLUDE_DIR/astia/version.h" ]; then
     install -m 0644 "$ASTIA_VERSION_INCLUDE_DIR/astia/version.h" \
-        "$sysroot/include/astia/version.h"
+        "$sysroot/lib/include/astia/version.h"
     install -m 0644 "$ASTIA_VERSION_INCLUDE_DIR/astia/version.hpp" \
-        "$sysroot/include/astia/version.hpp"
+        "$sysroot/lib/include/astia/version.hpp"
 else
-    "$python" - "$build/version.json" "$sysroot/include/astia" <<'PY'
+    "$python" - "$build/version.json" "$sysroot/lib/include/astia" <<'PY'
 import json
 import pathlib
 import sys
@@ -151,7 +152,7 @@ image_revision=$(
             "$root/toolchain/astia-x86_64-clang.cmake" "$clang_path"
         "$clang" --version
         printf '%s\n' "$common_flags" "$resource_dir/include" \
-            "$sysroot/include" "$target" "$sysroot"
+            "$sysroot/lib/include" "$target" "$sysroot"
     } | sha256sum | awk '{print $1}'
 )
 crt0_key=$(printf '%s\n' "$image_revision" | sha256sum | awk '{print $1}')
@@ -172,7 +173,7 @@ if [ ! -f "$build/image/init_libc.o" ] ||
     [ ! -f "$build/image/init_libc.key" ] ||
     [ "$(cat "$build/image/init_libc.key")" != "$init_key" ]; then
     compile_flags -fno-builtin -nostdinc \
-        -isystem "$resource_dir/include" -isystem "$sysroot/include" -c \
+        -isystem "$resource_dir/include" -isystem "$sysroot/lib/include" -c \
         -o "$build/image/init_libc.o" "$root/kernel/tests/init_libc.c"
     printf '%s\n' "$init_key" >"$build/image/init_libc.key"
 fi
