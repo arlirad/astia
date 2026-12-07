@@ -181,16 +181,16 @@ compile_flags() {
 }
 
 compile_flags -fno-builtin -nostdinc \
-    -isystem "$resource_dir/include" -isystem "$sysroot/include" \
+    -isystem "$resource_dir/include" -isystem "$sysroot/lib/include" \
     -c -o "$work/runner.o" "$root/toolchain/zsh-runner.c"
 compile_flags -fno-builtin -nostdinc \
-    -isystem "$resource_dir/include" -isystem "$sysroot/include" \
+    -isystem "$resource_dir/include" -isystem "$sysroot/lib/include" \
     -c -o "$work/line-reader.o" "$root/toolchain/line-reader.c"
 compile_flags -fno-builtin -nostdinc \
-    -isystem "$resource_dir/include" -isystem "$sysroot/include" \
+    -isystem "$resource_dir/include" -isystem "$sysroot/lib/include" \
     -c -o "$work/line-reader-runner.o" "$root/toolchain/line-reader-runner.c"
 compile_flags -fno-builtin -nostdinc \
-    -isystem "$resource_dir/include" -isystem "$sysroot/include" \
+    -isystem "$resource_dir/include" -isystem "$sysroot/lib/include" \
     -c -o "$work/pty-test.o" "$root/toolchain/pty-test.c"
 compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
     -Wl,-e,_start -Wl,-Ttext-segment=0x40000000 \
@@ -213,7 +213,7 @@ compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
 daemond_objects=
 for daemond_source in daemond.c units.c stop.c reply.c; do
     compile_flags -fno-builtin -nostdinc \
-        -isystem "$resource_dir/include" -isystem "$sysroot/include" \
+        -isystem "$resource_dir/include" -isystem "$sysroot/lib/include" \
         -I "$root/daemond" \
         -c -o "$work/daemond-${daemond_source%.c}.o" "$root/daemond/$daemond_source"
 done

@@ -196,7 +196,7 @@ rm -f "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so" \
     "$work/root/sbin/init" "$work/root/bin/zsh"
 
 common_flags="--target=$target -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone"
-include_flags="-nostdinc -isystem $resource_dir/include -isystem $sysroot/include"
+include_flags="-nostdinc -isystem $resource_dir/include -isystem $sysroot/lib/include"
 runner_source="$root/toolchain/ttv0-zsh-runner.c"
 if [ "$fallback" = serial ]; then
     runner_source="$root/toolchain/zsh-runner.c"

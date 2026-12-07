@@ -140,7 +140,7 @@ esac
 resource=$($clang --target="$target" -print-resource-dir)
 builtins=$resource/lib/linux/libclang_rt.builtins-x86_64.a
 test -f "$builtins" || { echo "Clang builtins archive missing: $builtins" >&2; exit 1; }
-common="--target=$target -ffreestanding -fno-builtin -fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone -nostdinc -isystem $resource/include -isystem $sysroot/include -I$suite/include -I$suite/conformance/interfaces/testfrmw"
+common="--target=$target -ffreestanding -fno-builtin -fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone -nostdinc -isystem $resource/include -isystem $sysroot/lib/include -I$suite/include -I$suite/conformance/interfaces/testfrmw"
 
 $clang $common -c "$suite/lib/common.c" -o "$work/obj/common.o"
 
