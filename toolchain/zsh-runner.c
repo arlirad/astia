@@ -25,8 +25,11 @@ int main(void) {
     char* envp[] = {(char*) "HOME=/", (char*) "PATH=/bin", (char*) "TERM=xterm", NULL};
 
     const int child = spawnve("/bin/zsh", argv, envp);
-    if (child < 0)
+    if (child < 0) {
+        fprintf(stderr, "init: cannot start /bin/zsh: errno=%d\n", errno);
+
         return 10;
+    }
 
     int status = 0;
 
