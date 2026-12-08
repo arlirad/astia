@@ -44,6 +44,23 @@ COMMANDS = [
     ("echo SMOKE_END", b"SMOKE_END"),
 ]
 
+# Optional C++ leg: install the compiler from the repository, then build and
+# run a program that uses iostream, a container and exception unwinding.  The
+# package is large, so the caller should give the guest more memory.
+CPP_COMMANDS = [
+    (f"pkg -i --repo {REPOSITORY} gcc", None),
+    (
+        "printf '%s\\n' '#include <iostream>' '#include <vector>' "
+        "'int main(){std::vector<int> v{1,2,3};"
+        'std::cout<<"cpp ok "<<v.size()<<std::endl;'
+        'try{throw 7;}catch(int x){std::cout<<"caught "<<x<<std::endl;}'
+        "return 0;}' > /tmp/cpp.cc",
+        None,
+    ),
+    ("g++ -std=c++17 /tmp/cpp.cc -o /tmp/cpp", None),
+    ("/tmp/cpp", b"caught 7"),
+]
+
 
 def qemu_command(qemu: str, kernel: str, initrd: str) -> list[str]:
     accel = os.environ.get("SMOKE_ACCEL")
@@ -71,6 +88,9 @@ def main() -> int:
         return 2
 
     kernel, initrd = sys.argv[1], sys.argv[2]
+    commands = list(COMMANDS)
+    if os.environ.get("SMOKE_CPP"):
+        commands += CPP_COMMANDS
     qemu = os.environ.get("QEMU", "qemu-system-x86_64")
 
     for path in (kernel, initrd):
@@ -85,7 +105,7 @@ def main() -> int:
         stderr=subprocess.STDOUT,
     )
 
-    lines = [f'{command}; echo "RC{index}=$?"' for index, (command, _) in enumerate(COMMANDS)]
+    lines = [f'{command}; echo "RC{index}=$?"' for index, (command, _) in enumerate(commands)]
 
     output = bytearray()
     seen_prompts = 0
@@ -110,15 +130,15 @@ def main() -> int:
             output.extend(chunk)
             seen_prompts = output.count(PROMPT)
 
-            while next_command < len(COMMANDS) and seen_prompts > next_command:
+            while next_command < len(commands) and seen_prompts > next_command:
                 if os.environ.get("SMOKE_DEBUG"):
                     print(f"smoke: sending {next_command}", file=sys.stderr, flush=True)
                 process.stdin.write((lines[next_command] + "\n").encode())
                 process.stdin.flush()
                 next_command += 1
 
-            last = len(COMMANDS) - 1
-            if next_command == len(COMMANDS) and re.search(rb"RC%d=\d" % last, output):
+            last = len(commands) - 1
+            if next_command == len(commands) and re.search(rb"RC%d=\d" % last, output):
                 break
     finally:
         try:
@@ -135,7 +155,7 @@ def main() -> int:
     print(output.decode(errors="replace"))
 
     failed = False
-    for index, (command, marker) in enumerate(COMMANDS):
+    for index, (command, marker) in enumerate(commands):
         status = re.search(rb"RC%d=(\d+)" % index, output)
         if status is None:
             print(f"smoke: `{command}` did not report a status", file=sys.stderr)

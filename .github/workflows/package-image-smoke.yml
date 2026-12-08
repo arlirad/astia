@@ -69,3 +69,10 @@ jobs:
               build/kernel/src/astiakrn_runtime \
               build/dev-initrd/initrd.cpio
           done
+
+      - name: Install gcc from the repository and run a C++ program
+        run: |
+          SMOKE_CPP=1 SMOKE_MEMORY=4G SMOKE_TIMEOUT=1200 \
+            python3 toolchain/smoke-package-image.py \
+              build/kernel/src/astiakrn_runtime \
+              build/dev-initrd/initrd.cpio
