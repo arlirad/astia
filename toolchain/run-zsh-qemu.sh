@@ -161,9 +161,12 @@ mkdir -p "$work/root/sbin" "$work/root/bin" "$work/root/etc" "$work/root/mod" \
 
 (cd "$work/root" && "$cpio" -id --quiet --no-absolute-filenames) <"$base_initrd"
 
-# The package repository owns the dynamic runtime and init: drop the fixture's
-# copies so pkg installs its own instead of refusing the collision.
-rm -f "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so" "$work/root/sbin/init"
+# The package repository owns the dynamic runtime, startup objects and init:
+# drop the fixture's copies so pkg installs and tracks its own instead of
+# refusing the collision (`lib/crt0.o exists and is not managed by pkg`).
+rm -f "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so" "$work/root/sbin/init" \
+      "$work/root/lib/crt0.o" "$work/root/lib/libstdc++.so.6" \
+      "$work/root/lib/libgcc_s.so.1"
 
 if [ -n "${ASTIA_DEV_INITRD_MODULES:-}" ]; then
     mkdir -p "$work/root/mod"
