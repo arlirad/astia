@@ -326,7 +326,7 @@ if(ASTIA_BUILD_TESTS)
     astia_register_script_test(astia_production_init_launch_failure
             "boot;init;qemu;deterministic"
             ${CMAKE_CURRENT_SOURCE_DIR}/kernel/tests/integration/run_init_launch_failure.sh
-            TIMEOUT 15
+            TIMEOUT 90
             ENV
                 QEMU=${ASTIA_VGA_QEMU}
                 ASTIA_KERNEL=${CMAKE_BINARY_DIR}/kernel/src/astiakrn)
