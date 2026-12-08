@@ -320,11 +320,12 @@ complete TCP/IP implementation: protocol and hardware coverage remain limited,
 and there is no claim of general network conformance. See
 [`docs/7/net.md`](docs/7/net.md).
 
-The USB work is an experimental, bounded xHCI/HID foundation with host tests
-and opt-in QEMU smoke coverage. The HID boot-keyboard path enumerates a device,
+The USB work is an experimental, bounded xHCI foundation with host tests and
+opt-in QEMU smoke coverage. The HID boot-keyboard path enumerates a device,
 sets boot protocol, polls its interrupt endpoint, and forwards decoded input to
-the terminal; it is not a general USB stack and class-driver, hotplug, and
-hardware support remain incomplete. See
+the terminal. Android RNDIS and CDC-NCM tethering use USB bulk endpoints to
+expose an Ethernet netdev to the existing network modules. It is not a general USB stack;
+class-driver, hotplug, and hardware support remain incomplete. See
 [`kernel/modules/usb/README.md`](kernel/modules/usb/README.md). The `ps2-keyboard` module owns
 the first 8042 port and forwards decoded set-2 input to the terminal.
 
