@@ -237,6 +237,8 @@ endif()
 
 file(GLOB_RECURSE _astia_dev_initrd_sources CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/daemond/*"
+    "${CMAKE_SOURCE_DIR}/mountd/*.c"
+    "${CMAKE_SOURCE_DIR}/mountd/*.h"
     "${CMAKE_SOURCE_DIR}/libc/*")
 list(FILTER _astia_dev_initrd_sources EXCLUDE REGEX "/\\.git(/|$)")
 
