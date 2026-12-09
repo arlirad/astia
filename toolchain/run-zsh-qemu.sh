@@ -231,6 +231,19 @@ compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
     "$work/daemond-stop.o" "$work/daemond-reply.o" \
     "$sysroot/lib/libastia_libc.a" "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
 
+for mountd_source in config.c mountd.c; do
+    compile_flags -fno-builtin -nostdinc \
+        -isystem "$resource_dir/include" -isystem "$sysroot/lib/include" \
+        -I "$root/mountd" \
+        -c -o "$work/mountd-${mountd_source%.c}.o" "$root/mountd/$mountd_source"
+done
+
+compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
+    -Wl,-e,_start -Wl,-Ttext-segment=0x40000000 \
+    -o "$work/mountd" "$zsh_build/astia/image/crt0.o" \
+    "$work/mountd-config.o" "$work/mountd-mountd.o" \
+    "$sysroot/lib/libastia_libc.a" "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
+
 
 # The userspace toolset comes from the package repository, delivered exactly
 # as an installed system receives it.  The tree keeps the kernel, modules,
@@ -268,6 +281,7 @@ for package in kernel init daemond; do
 done
 
 cp "$work/daemond" "$work/root/sbin/daemond"
+cp "$work/mountd" "$work/root/sbin/mountd"
 cp "$work/runner" "$work/root/sbin/init"
 if [ "$line_reader" = 1 ]; then
     cp "$work/line-reader-runner" "$work/root/sbin/init"
@@ -281,7 +295,7 @@ for runtime in "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"; do
         exit 1
     fi
 done
-mkdir -p "$work/root/etc/daemond"
+mkdir -p "$work/root/etc/daemond" "$work/root/etc/mountd"
 # The resolver reads /etc/hosts; ship localhost so the guest can resolve it
 # even when the libc fallback is not available.
 cat >"$work/root/etc/hosts" <<'EOF'

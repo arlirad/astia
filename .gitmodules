@@ -28,3 +28,6 @@
 [submodule "frontend"]
 	path = frontend
 	url = https://github.com/arlirad/astiaportal.git
+[submodule "mountd"]
+	path = mountd
+	url = https://github.com/arlirad/mountd.git
