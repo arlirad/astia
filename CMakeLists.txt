@@ -249,7 +249,8 @@ set(_astia_dev_initrd_modules
     "${CMAKE_BINARY_DIR}/modules/ip/ip.km"
     "${CMAKE_BINARY_DIR}/modules/udp/udp.km"
     "${CMAKE_BINARY_DIR}/modules/tcp/tcp.km"
-    "${CMAKE_BINARY_DIR}/modules/ext4/ext4.km")
+    "${CMAKE_BINARY_DIR}/modules/ext4/ext4.km"
+    "${CMAKE_BINARY_DIR}/modules/fat32/fat.km")
 add_custom_command(
     OUTPUT "${_astia_dev_initrd_archive}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${_astia_dev_initrd_run}"
