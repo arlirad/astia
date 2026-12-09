@@ -296,6 +296,17 @@ for runtime in "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"; do
     fi
 done
 mkdir -p "$work/root/etc/daemond" "$work/root/etc/mountd"
+# /tmp is mounted by mountd now, not by the kernel.  The directory ships in
+# the archive; this entry gives it a tmpfs with the usual sticky mode.
+cat >"$work/root/etc/mountd/00-tmp.yaml" <<'EOF'
+description: volatile temporary files
+type: tmpfs
+target: /tmp
+source: nodes=256
+create: yes
+mode: 1777
+required: yes
+EOF
 # The resolver reads /etc/hosts; ship localhost so the guest can resolve it
 # even when the libc fallback is not available.
 cat >"$work/root/etc/hosts" <<'EOF'
