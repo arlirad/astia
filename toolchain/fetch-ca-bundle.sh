@@ -60,4 +60,14 @@ if [ "$cached" != "$output" ]; then
     install -m 0644 "$cached" "$output"
 fi
 
+# OpenSSL's default verify paths are <openssldir>/cert.pem and <openssldir>/certs,
+# and the images point openssldir at /etc/ssl.  Keep cert.pem beside the bundle
+# so every OpenSSL client (wget, for one) finds the trust store without its own
+# CA configuration.
+case "$output" in
+    */ssl/certs/ca-certificates.crt)
+        install -m 0644 "$cached" "${output%/certs/ca-certificates.crt}/cert.pem"
+        ;;
+esac
+
 echo "ca-certificates: installed $output (Mozilla bundle $version)"
