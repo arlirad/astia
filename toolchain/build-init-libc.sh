@@ -63,6 +63,7 @@ version=$("$python" -c 'import json, sys; print(json.load(open(sys.argv[1]))["ve
 libc_revision=$(
     {
         find "$root/libc" -type f -exec sha256sum {} +
+        find "$root/utils/astiautils" -type f -exec sha256sum {} +
         find "$root/kernel/include/astia/api" -type f -exec sha256sum {} +
         sha256sum "$root/toolchain/build-init-libc.sh" \
             "$root/toolchain/astia-x86_64-clang.cmake" "$clang_path" \
@@ -85,6 +86,20 @@ if [ ! -f "$cache" ] || [ ! -f "$libc_build/.astia-config-key" ] ||
 fi
 cmake --build "$libc_build" -j "${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}"
 cmake --install "$libc_build"
+
+# The shared userspace helper library rides along in the same sysroot, so
+# components can include <astia/utils/...> and link -lastiautils.
+if [ -f "$root/utils/astiautils/build.sh" ]; then
+    ASTIA_SYSROOT="$sysroot" ASTIAUTILS_BUILD="$build/astiautils-output" \
+        sh "$root/utils/astiautils/build.sh"
+    mkdir -p "$sysroot/lib/include/astia/utils"
+    install -m 0644 "$root/utils/astiautils/include/astia/utils/"*.h \
+        "$sysroot/lib/include/astia/utils/"
+    install -m 0755 "$build/astiautils-output/lib/libastiautils.so.1.0.0" \
+        "$sysroot/lib/libastiautils.so.1.0.0"
+    ln -sfn libastiautils.so.1.0.0 "$sysroot/lib/libastiautils.so.1"
+    ln -sfn libastiautils.so.1 "$sysroot/lib/libastiautils.so"
+fi
 
 # libc is a standalone component and generates astia/version.h from its own
 # release tags.  Userspace built against this sysroot has to see the Astia
