@@ -31,3 +31,6 @@
 [submodule "mountd"]
 	path = mountd
 	url = https://github.com/arlirad/mountd.git
+[submodule "utils/astiautils"]
+	path = utils/astiautils
+	url = https://github.com/arlirad/astiautils.git

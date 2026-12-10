@@ -10,7 +10,7 @@ set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
-components='kernel libc dl init daemond pkg pkgsrv utils/coreutils utils/sysutils frontend'
+components='kernel libc dl init daemond pkg pkgsrv utils/coreutils utils/sysutils utils/astiautils frontend'
 
 # shellcheck disable=SC2086
 exec git -C "$root" submodule update --init --depth 1 $components
