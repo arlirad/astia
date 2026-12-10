@@ -270,10 +270,10 @@ fi
     exit 1
 }
 
-# This initrd boots the kernel passed to QEMU and the tree's init and daemond
-# builds, so drop the packaged copies and overlay the tree files.  The state
-# then describes exactly what the image contains.
-for package in kernel init daemond; do
+# This initrd boots the kernel passed to QEMU and the tree's init, daemond and
+# mountd builds, so drop the packaged copies and overlay the tree files.  The
+# state then describes exactly what the image contains.
+for package in kernel init daemond mountd; do
     "$pkg_host" --root "$work/root" -r "$package" || {
         echo "dev initrd: cannot remove packaged $package" >&2
         exit 1
