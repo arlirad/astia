@@ -27,10 +27,14 @@ Text and stream commands:
 - [`echo`](echo.md)
 - [`grep`](grep.md)
 - [`head`](head.md)
+- [`printf`](printf.md)
+- [`seq`](seq.md)
 - [`sort`](sort.md)
 - [`tail`](tail.md)
 - [`tee`](tee.md)
+- [`tr`](tr.md)
 - [`wc`](wc.md)
+- [`xargs`](xargs.md)
 
 Filesystem commands:
 
@@ -62,6 +66,7 @@ System commands:
 - [`reboot`](reboot.md)
 - [`true`](true.md)
 - [`false`](false.md)
+- [`test`](test.md)
 - [`uname`](uname.md)
 
 Service command:
