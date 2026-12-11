@@ -2,57 +2,52 @@
 
 ## NAME
 
-touch - create files or update timestamps
+touch - change file timestamps
 
 ## SYNOPSIS
 
 ```text
-touch [-acm] FILE...
+touch [OPTION]... FILE...
 touch --help
 touch --version
 ```
 
 ## DESCRIPTION
 
-For each FILE, create it if it does not exist or update its timestamps.
-Missing files are created with mode `0666` filtered by the process umask.
-
-By default, both access and modification times are set to the current time.
-`-a` selects only the access time, and `-m` selects only the modification
-time. If both are requested, the command uses the native `utime` path; the
-single-field forms use `utimensat` with `UTIME_NOW`. If the native interface
-rejects `UTIME_NOW`, the command reads the current time and retries with
-explicit timestamps.
-
-`-c` prevents creation. If a FILE is missing and `-c` is present, that
-operand is skipped.
+Update the access and modification times of each FILE to the current time.
+A FILE that does not exist is created empty, unless `-c`. With no time
+option both times change; `-a` and `-m` restrict the selection.
 
 ## OPTIONS
 
-- `-c`, `--no-create`: Do not create missing files.
-- `-a`, `--access`: Update only the access time.
-- `-m`, `--modify`: Update only the modification time.
-- `--`: End option parsing.
-- `-h`, `--help`: Print the command help.
+- `-a`: Change only the access time.
+- `-c`, `--no-create`: Do not create any files.
+- `-d`, `--date=STRING`: Parse STRING and use it instead of the current
+  time. Supported forms: `@SECONDS[.FRACTION]`, `now`, `today`,
+  `yesterday`, `tomorrow`, `YYYY-MM-DD[ T]HH:MM[:SS]` and `HH:MM[:SS]`
+  (today).
+- `-f`: Ignored, for compatibility.
+- `-h`, `--no-dereference`: Affect each symbolic link instead of the file it
+  references.
+- `-m`: Change only the modification time.
+- `-r`, `--reference=FILE`: Use FILE's times instead of the current time.
+- `-t`, `--stamp=STAMP`: Use `[[CC]YY]MMDDhhmm[.ss]` instead of the current
+  time.
+- `--time=WORD`: Change only the named time: `atime`, `access`, `use`,
+  `mtime` or `modify`.
+- `--help`: Print the command help.
 - `--version`: Print the Astia coreutils version.
 
-## OUTPUT
-
-No output is produced on success.
+Note that `-h` means no-dereference, as in the standard tool; help is only
+`--help`.
 
 ## EXIT STATUS
 
-- `0`: Every operand was created or updated.
-- `1`: A file could not be inspected, created, or updated.
-- `2`: No FILE operand was supplied.
-
-## ERRORS
-
-Diagnostics are written to standard error. An unknown option prints
-`touch: unknown option`. Filesystem failures use the system error text.
+- `0`: Every FILE was updated.
+- `1`: A FILE could not be created, a timestamp could not be set, or a date
+  was invalid.
 
 ## NOTES
 
-The command does not support explicit timestamps or reference files. The
-`-a` and `-m` options select the supported native timestamp fields; they do
-not fake unsupported timestamp behavior.
+A `-d` string outside the listed forms is rejected; the standard tool's
+full date grammar is not available.

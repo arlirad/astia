@@ -2,53 +2,75 @@
 
 ## NAME
 
-id - print effective user and group identity
+id - print user and group identity
 
 ## SYNOPSIS
 
 ```text
-id
+id [OPTION]... [USER]...
 id --help
 id --version
 ```
 
 ## DESCRIPTION
 
-Print the effective user ID, effective group ID, and supplementary group
-list with account and group names where they can be resolved.
+Print user and group information for each USER operand, or for the current
+process when no USER is given. A USER is an account name or a numeric UID
+that exists in the account database.
 
-Supplementary groups are read with `getgroups` into a fixed array of 16
-entries. An unresolvable group ID is printed numerically.
+The default record prints the real user and group IDs, the effective ones
+when they differ, and the full group list. The group list starts with the
+primary group and continues with the supplementary groups, without
+duplicates. Account and group names are printed in parentheses when they can
+be resolved.
 
 ## OPTIONS
 
-- `-h`, `--help`: Print the command help when it is the first argument.
-- `--version`: Print the Astia coreutils version when it is the first argument.
+- `-a`: Ignored, for compatibility with other versions.
+- `-Z`, `--context`: Print only the security context. Astia has no SELinux,
+  so this reports an error and exits.
+- `-g`, `--group`: Print only the effective group ID.
+- `-G`, `--groups`: Print all group IDs.
+- `-n`, `--name`: Print a name instead of a number, for `-u`, `-g` and `-G`.
+- `-r`, `--real`: Print the real ID instead of the effective one, with `-u`,
+  `-g` or `-G`.
+- `-u`, `--user`: Print only the effective user ID.
+- `-z`, `--zero`: Delimit entries with NUL instead of whitespace; not
+  permitted in the default format.
+- `-h`, `--help`: Print the command help.
+- `--version`: Print the Astia coreutils version.
 
-There are no identity-selection options such as `-u`, `-g`, or `-G`.
+Only one of `-u`, `-g`, `-G` and `-Z` may be given.
 
 ## OUTPUT
 
-One line in this form:
+The default record:
 
 ```text
-uid=UID(NAME) gid=GID(NAME) groups=GID(NAME)[,GID(NAME)...]
+uid=UID(NAME) gid=GID(NAME)[ euid=UID(NAME)][ egid=GID(NAME)] groups=GID(NAME)[,GID(NAME)...]
 ```
+
+`euid=` and `egid=` appear only when they differ from the real IDs. With
+`-u`, `-g` or `-G` the selected value is printed alone, terminated by a
+newline (or a NUL with `-z`). With `-zG` and several USER operands each record
+ends with two NULs.
 
 ## EXIT STATUS
 
 - `0`: The identity was printed.
-- `1`: The effective account or group could not be resolved, supplementary
-  groups could not be read, or writing failed.
-- `2`: An unexpected argument was supplied.
+- `1`: An option combination or operand was invalid, a USER was unknown, a
+  name could not be resolved, or writing failed.
 
 ## ERRORS
 
-Diagnostics are written to standard error. Resolution failures print
-`id: cannot resolve effective account`; a supplementary-group failure prints
-`id: cannot read supplementary groups`.
+Diagnostics are written to standard error, for example
+`id: 'nosuch': no such user`, `id: cannot print "only" of more than one
+choice`, `id: printing only names or real IDs requires -u, -g, or -G`,
+`id: option --zero not permitted in default format`,
+`id: --context (-Z) works only on an SELinux-enabled kernel` and
+`id: cannot find name for user ID N`.
 
 ## NOTES
 
-Only effective IDs are reported. The command does not support a user operand
-or a real-ID mode.
+Unresolvable group IDs are printed as bare numbers, as the standard tool
+does.
