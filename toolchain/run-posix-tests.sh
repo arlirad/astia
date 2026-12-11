@@ -167,10 +167,21 @@ $clang $common -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
     "$crt0" "$runner_object" "$sysroot/lib/libastia_libc.a" "$builtins"
 
 cp "$zsh_binary" "$work/root/bin/zsh"
+
+# The kernel's test lifecycle runs /bin/init_libc after /sbin/init.  The
+# POSIX harness only needs it to succeed quickly: the full libc boot test
+# takes far longer than the per-test timeout.
+printf 'int main(void) { return 0; }\n' >"$work/init_libc_stub.c"
+$clang $common -c "$work/init_libc_stub.c" -o "$work/init_libc_stub.o"
+$clang $common -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
+    -Wl,-e,_start -Wl,-Ttext-segment=0x40000000 -o "$work/root/bin/init_libc" \
+    "$crt0" "$work/init_libc_stub.o" "$sysroot/lib/libastia_libc.a" "$builtins"
 ASTIA_SYSROOT="$sysroot" ASTIA_CRT0="$crt0" COREUTILS_BUILD="$work/coreutils" \
     "$root/utils/coreutils/build.sh" >"$work/logs/coreutils.build.log" 2>&1
 cp "$work/coreutils/bin/"* "$work/root/bin/"
-(cd "$work/root" && find sbin bin etc -print |
+# The kernel mounts a tmpfs over /tmp and devfs over /dev and expects the
+# archive to own the mount points; the dynamic runtime lives in lib.
+(cd "$work/root" && find sbin bin etc tmp dev lib -print |
     "$cpio" -o --format=newc --quiet) >"$work/initrd.cpio"
 
 failed=0
@@ -178,7 +189,7 @@ while IFS= read -r test_name; do
     test_id=$(printf '%s' "$test_name" | tr / _)
     printf '%s %s\n' "$test_name" "/bin/posix-$test_id" >"$work/root/etc/posix-tests"
     test_initrd=$work/initrd-$test_id.cpio
-    (cd "$work/root" && find sbin bin etc -print |
+    (cd "$work/root" && find sbin bin etc tmp dev lib -print |
         "$cpio" -o --format=newc --quiet) >"$test_initrd"
     log=$work/logs/$test_id.qemu.log
     set +e
