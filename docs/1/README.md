@@ -28,6 +28,7 @@ Text and stream commands:
 - [`grep`](grep.md)
 - [`head`](head.md)
 - [`sort`](sort.md)
+- [`tail`](tail.md)
 - [`tee`](tee.md)
 - [`wc`](wc.md)
 
