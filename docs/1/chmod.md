@@ -7,52 +7,56 @@ chmod - change file mode bits
 ## SYNOPSIS
 
 ```text
-chmod [-R] MODE FILE...
+chmod [OPTION]... MODE FILE...
+chmod [OPTION]... --reference=RFILE FILE...
 chmod --help
 chmod --version
 ```
 
 ## DESCRIPTION
 
-Change the permission bits of each FILE to MODE. MODE is either an octal
-number no greater than `07777` or a symbolic mode.
+Change the mode of each FILE to MODE. MODE is an octal number or a
+symbolic mode: `[ugoa]*([-+=]([rwxXst]*|[ugo]))+`, comma-separated.
 
-A symbolic mode is one or more clauses separated by commas. Each clause has
-an optional `u`, `g`, `o`, or `a` prefix, an operator `+`, `-`, or `=`, and
-zero or more permission letters `r`, `w`, `x`, `X`, `s`, `t`, `u`, `g`, or
-`o`. A clause without an explicit prefix applies to all classes and filters
-the bits being set through the process umask. The `X` permission sets execute
-only for directories or files that already have an execute bit. The `u`, `g`,
-and `o` letters copy the corresponding class from the current mode.
+With `-R`, change directory trees recursively. Symbolic links found in the
+tree are left alone; the walk opens each directory with no-follow
+semantics.
 
-With `-R`, every directory operand is changed and then traversed. Symbolic
-links are not traversed.
+With `--reference=RFILE`, use RFILE's mode instead of a MODE operand.
 
 ## OPTIONS
 
-- `-R`, `--recursive`: Change directory trees recursively.
-- `--`: End option parsing.
+- `-c`, `--changes`: Like `-v` but report only when a change is made.
+- `-f`, `--silent`, `--quiet`: Suppress most error messages. The exit status
+  still reports the failure.
+- `-v`, `--verbose`: Print a diagnostic for every file processed.
+- `-R`, `--recursive`: Change files and directories recursively.
+- `--reference=RFILE`: Use RFILE's mode instead of MODE values.
+- `--preserve-root`: Do not traverse `/` with `-R` (the default).
+- `--no-preserve-root`: Do not treat `/` specially.
 - `-h`, `--help`: Print the command help.
 - `--version`: Print the Astia coreutils version.
 
+Clustered short options such as `-Rv` are accepted.
+
 ## OUTPUT
 
-No output is produced on success.
+With `-c` or `-v`:
+
+```text
+mode of 'FILE' changed from 0644 (rw-r--r--) to 0600 (rw-------)
+mode of 'FILE' retained as 0644 (rw-r--r--)
+```
+
+The second line appears only with `-v`.
 
 ## EXIT STATUS
 
-- `0`: Every requested change succeeded.
-- `1`: A mode was invalid or a file could not be inspected or changed.
-- `2`: MODE or FILE operands are missing.
-
-## ERRORS
-
-Diagnostics are written to standard error. An invalid symbolic or octal mode
-prints `chmod: invalid mode`. Filesystem failures use the system error text.
-Processing continues with later operands where the command structure allows
-it.
+- `0`: Every mode was applied.
+- `1`: A mode was invalid, a file was inaccessible, or a change failed.
 
 ## NOTES
 
-An operand beginning with `-` is treated as an option unless it also parses as
-a valid symbolic mode.
+The `X` permission applies to directories and to files that already have an
+execute bit. Without an explicit `who`, the umask restricts the affected
+bits.

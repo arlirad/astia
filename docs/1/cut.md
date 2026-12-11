@@ -2,65 +2,65 @@
 
 ## NAME
 
-cut - select fields from each input line
+cut - print selected parts of lines
 
 ## SYNOPSIS
 
 ```text
-cut -f LIST [-d DELIM] [FILE]...
+cut OPTION... [FILE]...
 cut --help
 cut --version
 ```
 
 ## DESCRIPTION
 
-Write selected delimiter-separated fields from each line of each FILE. With
-no FILE, read standard input. An operand of `-` also names standard input.
+Print selected parts of lines from each FILE to standard output. With no
+FILE, read standard input; `-` also names standard input.
 
-The default delimiter is a tab. `-d DELIM` selects the field delimiter: DELIM
-is either one byte or one of the escapes `\t`, `\n`, and `\\`. `-f LIST` is
-required.
+Exactly one of `-b`, `-c` and `-f` must be given. LIST is a comma-separated
+set of ranges: `N`, `N-M`, `N-` (to end of line) and `-M` (from 1).
+Positions and fields are numbered from 1. Overlapping ranges are merged.
 
-LIST is a comma-separated list of field numbers and ranges. Field numbers are
-positive decimal values with no fixed upper limit beyond the largest value the
-parser can represent (an `unsigned long`); a value that overflows it is
-rejected. Each item is one of `N`, `N-M`, `N-`, or `-M`; `N-` selects through
-the end of the line and `-M` selects fields 1 through M. Selected fields are
-written in input order and joined with the delimiter.
+With `-f`, fields are separated by the delimiter (TAB by default); a line
+without the delimiter is printed whole unless `-s`. With `-b`/`-c`, selected
+bytes (characters) are printed, and `--output-delimiter` separates the
+selected ranges.
+
+In the C locale bytes and characters are the same.
 
 ## OPTIONS
 
-- `-f LIST`: Select fields. This option is required.
-- `-d DELIM`: Use DELIM as the delimiter. DELIM is a single byte or one of
-  `\t`, `\n`, and `\\`.
-- `--`: End option parsing.
+- `-b`, `--bytes=LIST`: Select only these bytes.
+- `-c`, `--characters=LIST`: Select only these characters.
+- `-d`, `--delimiter=DELIM`: Use DELIM instead of TAB for the field
+  delimiter. DELIM is exactly one byte; an empty DELIM means the NUL byte.
+- `-f`, `--fields=LIST`: Select only these fields; also print any line that
+  contains no delimiter character, unless `-s`.
+- `-s`, `--only-delimited`: Do not print lines not containing delimiters.
+- `--complement`: Complement the set of selected bytes, characters or
+  fields.
+- `--output-delimiter=STRING`: Use STRING as the output delimiter; the
+  default is the input delimiter.
+- `-z`, `--zero-terminated`: Line delimiter is NUL, not newline.
 - `-h`, `--help`: Print the command help.
 - `--version`: Print the Astia coreutils version.
 
-## OUTPUT
-
-One output line is written for every input line, including the final line
-when the input has no trailing newline. An empty selection produces an empty
-line.
-
 ## EXIT STATUS
 
-- `0`: Every input was processed.
-- `1`: The delimiter is invalid, or a file could not be opened, read, or
-  written.
-- `2`: The options, LIST, or operand form is invalid.
+- `0`: Every line was processed.
+- `1`: An option, list or delimiter was invalid, or a file could not be
+  opened or read.
 
 ## ERRORS
 
-Diagnostics are written to standard error. An unknown option prints
-`cut: unknown option`. Invalid or missing option operands print the usage
-line. An empty or multi-character delimiter prints
-`cut: the delimiter must be a single character`. A field number too large for
-the parser prints `cut: field number is too large`.
+Diagnostics are written to standard error, for example
+`cut: only one list may be specified`, `cut: fields are numbered from 1`,
+`cut: invalid field range`,
+`cut: the delimiter must be a single character`,
+`cut: an input delimiter makes sense` only `when operating on fields`, and
+`cut: you must specify a list of bytes, characters, or fields`.
 
 ## NOTES
 
-The delimiter is a single byte; an empty argument, a multi-byte argument other
-than the escapes above, and a multibyte UTF-8 character are rejected. NUL
-delimiters are not supported. The command does not support byte or character
-selection.
+Unlike previous Astia versions, `-d` does not accept `\t` or `\n` escapes:
+the standard tool takes one literal byte.

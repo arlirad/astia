@@ -2,61 +2,60 @@
 
 ## NAME
 
-wc - print line, word, and byte counts
+wc - print newline, word, and byte counts
 
 ## SYNOPSIS
 
 ```text
-wc [-l] [-w] [-c] [FILE]...
+wc [OPTION]... [FILE]...
+wc [OPTION]... --files0-from=FILE
 wc --help
 wc --version
 ```
 
 ## DESCRIPTION
 
-Count newline bytes, words, and bytes for each FILE. With no FILE, read
-standard input. An operand of `-` also names standard input.
+Print newline, word, and byte counts for each FILE, and a total line when
+more than one FILE is given. A word is a nonempty sequence of non white
+space delimited by white space characters or by start or end of input. With
+no FILE, read standard input; `-` also names standard input.
 
-With no field option, all three counts are printed. Otherwise only the
-selected counts are printed. Counts always appear in the order lines, words,
-bytes, regardless of option order. A file name follows the counts when a file
-operand was read.
+The counts are always printed in this order: newlines, words, characters,
+bytes, maximum line length. When no count option is given, newlines, words
+and bytes are printed.
 
-When more than one operand is supplied, a final `total` line contains the
-sums of the successfully counted inputs. A failed operand still counts toward
-the operand total.
-
-Words are runs of non-whitespace bytes. Whitespace is space, tab, newline,
-vertical tab, form feed, and carriage return.
+In the C locale characters and bytes are the same. The maximum line length
+counts TAB to the next multiple of 8, printable bytes as one column, and
+other control bytes as zero.
 
 ## OPTIONS
 
-- `-l`: Print newline counts.
-- `-w`: Print word counts.
-- `-c`: Print byte counts.
-- `--`: End option parsing.
-- `-h`, `--help`: Print the command help when it is the sole argument.
-- `--version`: Print the Astia coreutils version when it is the sole argument.
-
-Short options may be combined.
+- `-c`, `--bytes`: Print the byte counts.
+- `-m`, `--chars`: Print the character counts.
+- `-l`, `--lines`: Print the newline counts.
+- `-L`, `--max-line-length`: Print the maximum line length.
+- `-w`, `--words`: Print the word counts.
+- `--files0-from=FILE`: Read the file names from FILE, NUL-terminated; `-`
+  means standard input. File operands cannot be combined with it.
+- `--total=WHEN`: When to print the total line: `auto` (default, only for
+  more than one file), `always`, `only` or `never`.
+- `-h`, `--help`: Print the command help.
+- `--version`: Print the Astia coreutils version.
 
 ## OUTPUT
 
-One line per input, optionally followed by a `total` line.
+Each count is right-aligned to a common width, the same one the standard
+tool uses: one column when a single count is printed for a single file,
+otherwise as wide as the largest count (at least seven columns for
+non-regular inputs). The name follows the last count, then a newline.
 
 ## EXIT STATUS
 
-- `0`: Every input was counted.
-- `1`: A file could not be opened, read, or written, or an option was invalid.
-
-## ERRORS
-
-Diagnostics are written to standard error. An unknown option prints
-`wc: unknown option`. File failures use the operand name and processing
-continues.
+- `0`: Every count was printed.
+- `1`: A file could not be opened or read, a file name was empty, or writing
+  failed.
 
 ## NOTES
 
-The command does not support character counts, maximum line length, or
-file-list operands. There is no usage error for an empty operand list because
-standard input is the default.
+Only the exact operand `-` selects standard input; a one-character file name
+is opened as a file.

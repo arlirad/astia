@@ -2,57 +2,70 @@
 
 ## NAME
 
-cp - copy files and directory trees
+cp - copy files and directories
 
 ## SYNOPSIS
 
 ```text
-cp [-r] SOURCE DEST
+cp [OPTION]... [-T] SOURCE DEST
+cp [OPTION]... SOURCE... DIRECTORY
+cp [OPTION]... -t DIRECTORY SOURCE...
 cp --help
 cp --version
 ```
 
 ## DESCRIPTION
 
-Copy SOURCE to DEST. If DEST is an existing directory, the copy is created
-inside it with the final component of SOURCE as its name.
+Copy SOURCE to DEST, or multiple SOURCE(s) to DIRECTORY. A SOURCE or DEST of
+`-` is standard input or standard output. Directories require `-r`/`-R` or
+`-a`.
 
-A directory SOURCE requires `-r`. Without `-r`, a directory source is
-rejected. Recursive copies recreate directory entries and recreate symbolic
-links as symbolic links. A directory cannot be copied into itself.
+Copying a file onto itself (directly or through a link) is an error.
+Without `-r`, a directory operand is refused.
 
-SOURCE or DEST may be `-`, naming standard input or standard output. When DEST
-names an existing regular file, the file is truncated before it is written.
-Copying a file onto itself is rejected.
+A symbolic link named on the command line is followed by default; links
+found inside a recursive walk are copied as links.
 
 ## OPTIONS
 
-- `-r`, `--recursive`: Copy directory trees recursively.
-- `--`: End option parsing.
+- `-a`, `--archive`: Same as `-dR --preserve=all`.
+- `-d`: Same as `--no-dereference --preserve=links`.
+- `-f`, `--force`: If an existing destination cannot be opened, remove it
+  and try again.
+- `-i`, `--interactive`: Prompt before overwrite.
+- `-l`, `--link`: Hard link files instead of copying.
+- `-s`, `--symbolic-link`: Make symbolic links instead of copying.
+- `-L`, `--dereference`: Always follow symbolic links in SOURCE.
+- `-H`: Follow command-line symbolic links in SOURCE.
+- `-P`, `--no-dereference`: Never follow symbolic links in SOURCE.
+- `-p`, `--preserve[=ATTR_LIST]`: Preserve mode and timestamps (`mode` and
+  `timestamps` are what Astia keeps; other attributes are accepted and
+  ignored).
+- `-n`, `--no-clobber`: Do not overwrite an existing file.
+- `-R`, `-r`, `--recursive`: Copy directories recursively.
+- `-t`, `--target-directory=DIRECTORY`: Copy all SOURCE arguments into
+  DIRECTORY.
+- `-T`, `--no-target-directory`: Treat DEST as a normal file.
+- `-u`, `--update`: Copy only when SOURCE is newer than the destination or
+  the destination is missing.
+- `-v`, `--verbose`: Explain what is being done.
+- `-x`: One file system (accepted, no effect).
+- `--strip-trailing-slashes`: Remove trailing slashes from each SOURCE.
 - `-h`, `--help`: Print the command help.
 - `--version`: Print the Astia coreutils version.
 
 ## OUTPUT
 
-No output is produced on success.
+With `-v`, `'SOURCE' -> 'DEST'` for each copied file.
 
 ## EXIT STATUS
 
-- `0`: The copy succeeded.
-- `1`: A source or destination operation failed.
-- `2`: The operand count is invalid.
-
-## ERRORS
-
-Diagnostics are written to standard error. Reported conditions include
-`cp: unknown option`, `cp: source`, `cp: destination`,
-`cp: source and destination are the same file`,
-`cp: omitting directory (use -r)`, and
-`cp: cannot copy a directory into itself`.
+- `0`: Every source was copied (or deliberately skipped).
+- `1`: A copy failed, a target was not a directory, or a prompt was
+  declined.
 
 ## NOTES
 
-Created files use the source permission bits filtered by the process umask.
-The command does not preserve ownership, timestamps, or extended attributes.
-Recursive traversal uses an explicit stack and does not follow symbolic links
-inside the copied tree.
+Prompts are written to standard error and read from standard input:
+`cp: overwrite 'DEST'? `. With `-p` a directory's mode and timestamps are
+restored after its subtree is complete.

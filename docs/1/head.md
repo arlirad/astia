@@ -2,56 +2,55 @@
 
 ## NAME
 
-head - print the first lines of files
+head - print the beginning of files
 
 ## SYNOPSIS
 
 ```text
-head [-n NUMBER] [-qv] [FILE]...
+head [OPTION]... [FILE]...
+head -NUM[-c] [FILE]...
 head --help
 head --version
 ```
 
 ## DESCRIPTION
 
-Copy the first NUMBER lines of each FILE to standard output. NUMBER defaults
-to 10. With no FILE, read standard input. An operand of `-` also names
-standard input.
+Print the first 10 lines of each FILE. With more than one FILE a header
+names each one, and `-` names standard input. With no FILE, read standard
+input.
 
-NUMBER must be a non-negative decimal integer. A value of zero produces no
-output. The `-n` value may be attached (`-n5`) or supplied as the next
-argument (`-n 5`).
-
-When more than one file is read, a header line names each file before its
-content. `-q` suppresses headers, and `-v` always prints them. Headers use the
-form `==> name <==` with a blank line between consecutive headers.
+A count is a decimal number with an optional suffix: `b` (512), `k` or `K`
+(1024), `kB` (1000), `M` (1024²), `MB` (1000²), `G` (1024³) and `GB`
+(1000³). A negative count prints all but the last N units.
 
 ## OPTIONS
 
-- `-n NUMBER`: Print NUMBER lines instead of 10.
-- `-q`, `--quiet`, `--silent`: Never print file headers.
-- `-v`, `--verbose`: Always print file headers.
-- `--`: End option parsing.
+- `-c [-]NUM`, `--bytes=[-]NUM`: Print the first NUM bytes; with `-NUM`,
+  print all but the last NUM bytes.
+- `-n [-]NUM`, `--lines=[-]NUM`: Print the first NUM lines instead of the
+  first 10; with `-NUM`, print all but the last NUM lines.
+- `-q`, `--quiet`, `--silent`: Never print file name headers.
+- `-v`, `--verbose`: Always print file name headers.
+- `-z`, `--zero-terminated`: Line delimiter is NUL, not newline.
 - `-h`, `--help`: Print the command help.
 - `--version`: Print the Astia coreutils version.
 
+The historical `-NUM` form is the same as `-n NUM`, and `-NUMc` as
+`-c NUM`. The last of `-c` and `-n` wins.
+
 ## OUTPUT
 
-The selected leading bytes of each input, including headers when enabled.
+The selected prefix of each input, in operand order, with
+`==> FILE <==` headers when requested. Lines include their terminator; the
+last, unterminated line counts as a line.
 
 ## EXIT STATUS
 
-- `0`: Every input was copied.
-- `1`: A file could not be opened, read, written, or closed.
-- `2`: An option or NUMBER is invalid.
-
-## ERRORS
-
-Diagnostics are written to standard error. Invalid options and counts print
-the usage line and return `2`.
+- `0`: Every file was copied.
+- `1`: A file could not be opened or read, or writing failed.
+- `2`: An option or count was invalid.
 
 ## NOTES
 
-The command counts newline bytes. A final line without a newline is included
-when it falls within the requested count. Suffixes such as `k` or `m` are not
-supported.
+Reading stops as soon as the requested prefix is complete, so `head` on a
+pipe does not consume the rest of the input.

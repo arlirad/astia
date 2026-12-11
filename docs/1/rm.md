@@ -2,59 +2,57 @@
 
 ## NAME
 
-rm - remove files and directory trees
+rm - remove files and directories
 
 ## SYNOPSIS
 
 ```text
-rm [-f] [-r] FILE...
+rm [OPTION]... FILE...
 rm --help
 rm --version
 ```
 
 ## DESCRIPTION
 
-Remove each FILE. A directory requires `-r` or `-R`; without a recursive
-option a directory is rejected. With a recursive option, the directory is
-emptied and removed.
+Remove each FILE. A directory requires `-r`/`-R` (remove its contents and
+then it) or `-d` (remove an empty directory); otherwise it is rejected.
 
 Recursive removal opens directories with no-follow semantics and checks the
 identity of each directory before removing it. Symbolic links are never
-traversed. A changed directory identity aborts removal with a loop error.
-
-The resolved filesystem root and the operands `.` and `..` are always
-refused.
-
-`-f` suppresses errors for paths that no longer exist. With `-f` and no
-operands, the command succeeds.
+traversed. The filesystem root is refused unless `--no-preserve-root` is
+given, and the operands `.` and `..` are always refused.
 
 ## OPTIONS
 
-- `-f`, `--force`: Ignore missing paths and allow an empty operand list.
-- `-r`, `--recursive`, `-R`: Remove directory trees recursively.
-- `--`: End option parsing.
+- `-d`, `--dir`: Remove empty directories.
+- `-f`, `--force`: Ignore nonexistent files and arguments, never prompt.
+- `-i`: Prompt before every removal.
+- `-I`: Prompt once before removing more than three files, or when removing
+  recursively.
+- `--interactive[=WHEN]`: Prompt according to WHEN: `never`, `once` (like
+  `-I`) or `always` (like `-i`); without WHEN, prompt always.
+- `-r`, `-R`, `--recursive`: Remove directory trees recursively.
+- `-v`, `--verbose`: Print a message for each removed entry.
+- `--preserve-root`: Do not remove `/` (the default).
+- `--no-preserve-root`: Do not treat `/` specially.
 - `-h`, `--help`: Print the command help.
 - `--version`: Print the Astia coreutils version.
 
+The last of `-f`, `-i` and `-n`-style options wins.
+
 ## OUTPUT
 
-No output is produced on success.
+With `-v`, `removed 'FILE'` for files and `removed directory 'DIR'` for
+directories, in removal order (children before their directory).
 
 ## EXIT STATUS
 
-- `0`: Every requested path was removed or was absent under `-f`.
-- `1`: At least one path could not be removed.
-- `2`: No operand was supplied without `-f`.
-
-## ERRORS
-
-Diagnostics are written to standard error. Unknown options print
-`rm: unknown option`. The root, `.`, and `..` protections print explicit
-refusals. Filesystem failures use the system error text. Processing continues
-with later operands.
+- `0`: Every operand was removed (or ignored under `-f`).
+- `1`: At least one operand could not be removed, or a prompt was declined
+  where a removal was still pending.
 
 ## NOTES
 
-The command does not support interactive prompts, verbose output, or
-directory-only removal. Recursive removal is resistant to symbolic-link
-races but is not a general transaction.
+Prompts are written to standard error and read from standard input:
+`rm: remove regular file 'x'? `, `rm: remove directory 'x'? ` and
+`rm: descend into directory 'x'? `.

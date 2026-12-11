@@ -27,8 +27,9 @@ numeric group ID, size, modification time, name, and the target of a symbolic
 link. The detailed listing does not follow symbolic link operands.
 
 Output is colored only when standard output is a terminal and `NO_COLOR` is
-not present. Column layout is used only when standard output is a terminal
-and its width is available.
+not present: directories blue, symbolic links cyan, executable files green
+and device nodes bright yellow. Column layout is used only when standard
+output is a terminal and its width is available.
 
 ## OPTIONS
 
@@ -60,4 +61,5 @@ Diagnostics are written to standard error. An unknown option prints
 
 The command uses numeric owner and group IDs in long format. It does not
 support recursive listing, sorting selection, human-readable sizes, or
-time-based ordering.
+time-based ordering. Colors cannot be configured; `NO_COLOR` only disables
+them.

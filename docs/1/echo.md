@@ -7,41 +7,45 @@ echo - write arguments to standard output
 ## SYNOPSIS
 
 ```text
-echo [-n] [ARG]...
+echo [-neE] [STRING]...
 echo --help
 echo --version
 ```
 
 ## DESCRIPTION
 
-Write ARG values to standard output separated by single spaces, followed by a
-newline. A first argument exactly equal to `-n` suppresses the final newline.
-
-No escape sequences are interpreted. Options other than a leading `-n` are
-written as ordinary arguments.
+Write the STRING arguments to standard output separated by single spaces and
+followed by a newline. `--help` and `--version` are only recognized when they
+are the sole argument.
 
 ## OPTIONS
 
-- `-n`: Suppress the final newline. Only the first argument is recognized.
+- `-n`: Do not output the trailing newline.
+- `-e`: Enable interpretation of backslash escapes.
+- `-E`: Disable interpretation of backslash escapes (the default).
+- `--help`: Print the command help.
+- `--version`: Print the Astia coreutils version.
 
-`-h`, `--help`, and `--version` are recognized only when they are the sole
-argument.
+Leading arguments made only of `n`, `e` and `E` are options; anything else,
+including `-` and `--`, is echoed literally. The last of `-e` and `-E` wins.
 
-## OUTPUT
+## ESCAPES
 
-The arguments and, unless suppressed, one trailing newline.
+With `-e` (or when `POSIXLY_CORRECT` is set), the following sequences are
+recognized:
+
+- `\\`, `\a`, `\b`, `\e`, `\f`, `\n`, `\r`, `\t`, `\v`
+- `\c`: Produce no further output, including no trailing newline.
+- `\0NNN`: The byte with octal value NNN (one to three digits).
+- `\xHH`: The byte with hexadecimal value HH (one or two digits).
+
+An unrecognized escape keeps its backslash.
 
 ## EXIT STATUS
 
-- `0`: The output was written.
-- `1`: Writing to standard output failed.
-
-## ERRORS
-
-A write failure is reported through the exit status. There is no usage error
-for extra arguments.
+- `0`: The strings were written.
+- `1`: Writing failed.
 
 ## NOTES
 
-The command does not support `-e`, `-E`, backslash escapes, or combined
-options.
+Use `printf` when arguments may start with `-`.

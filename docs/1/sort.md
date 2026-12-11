@@ -7,49 +7,66 @@ sort - sort lines of text
 ## SYNOPSIS
 
 ```text
-sort [-r] [-u] [FILE]...
+sort [OPTION]... [FILE]...
 sort --help
 sort --version
 ```
 
 ## DESCRIPTION
 
-Read all input lines, sort them, and write the result to standard output.
-With no FILE, read standard input. An operand of `-` also names standard
-input. Multiple inputs are concatenated before sorting.
+Write the sorted concatenation of all FILE(s) to standard output. With no
+FILE, read standard input; `-` also names standard input.
 
-Comparison is bytewise in C-locale order. The trailing newline is excluded
-from the comparison key but is preserved in the output. `-r` reverses the
-comparison order. `-u` removes lines with equal keys after sorting.
+The default comparison is byte order in the C locale. Ordering options
+change it, and `-k` restricts it to key fields. Unless `-s` is given, lines
+whose keys compare equal are ordered by a final whole-line byte comparison.
+The sort is stable, so `-s` keeps the input order of equal keys and `-u`
+keeps the first of each equal run.
 
-All input lines are held in memory before sorting. A file that cannot be
-opened or read aborts the command and later files are not processed.
+## ORDERING OPTIONS
 
-## OPTIONS
+- `-b`, `--ignore-leading-blanks`: Ignore leading blanks.
+- `-d`, `--dictionary-order`: Consider only blanks and alphanumeric
+  characters.
+- `-f`, `--ignore-case`: Fold lower case to upper case.
+- `-g`, `--general-numeric-sort`: Compare as general numerical values
+  (exponents, infinities; unparsable text sorts first).
+- `-h`, `--human-numeric-sort`: Compare human readable numbers (`2K`, `1G`).
+- `-i`, `--ignore-nonprinting`: Consider only printable characters.
+- `-M`, `--month-sort`: Compare `(unknown) < JAN < ... < DEC`.
+- `-n`, `--numeric-sort`: Compare by string numerical value.
+- `-r`, `--reverse`: Reverse the result of comparisons.
+- `-V`, `--version-sort`: Natural sort of version numbers within text.
 
-- `-r`: Reverse the sort order.
-- `-u`: Remove adjacent duplicate keys after sorting.
-- `--`: End option parsing.
+## OTHER OPTIONS
+
+- `-c`, `--check`: Check that the input is sorted; do not sort.
+- `-C`, `--check-quiet`: Like `-c` but do not report the first disorder.
+- `-k`, `--key=KEYDEF`: Sort by a key. KEYDEF is
+  `F[.C][OPTS][,F[.C][OPTS]]`: field and character positions (1-based) and
+  optional modifiers `bdfgiMhnRrV`. A key with any ordering modifier uses
+  only its own, otherwise it inherits the global options.
+- `-m`, `--merge`: Merge already sorted files.
+- `-o`, `--output=FILE`: Write the result to FILE instead of standard
+  output.
+- `-s`, `--stable`: Disable the last-resort comparison.
+- `-t`, `--field-separator=SEP`: Use SEP instead of the non-blank to blank
+  transition.
+- `-u`, `--unique`: Output only the first line of each run of equal keys.
+- `-z`, `--zero-terminated`: Line delimiter is NUL, not newline.
+- `--sort=WORD`: Select an ordering: `general-numeric`, `human-numeric`,
+  `month`, `numeric` or `version` (random is not supported).
 - `-h`, `--help`: Print the command help.
 - `--version`: Print the Astia coreutils version.
 
-## OUTPUT
-
-The sorted lines. The final line keeps its original trailing-newline state.
-
 ## EXIT STATUS
 
-- `0`: The input was sorted and written.
-- `1`: A file could not be opened or read, a write failed, or memory was
-  exhausted.
-
-## ERRORS
-
-Diagnostics are written to standard error. An unknown option prints
-`sort: unknown option`. A missing input file prints its name and returns `1`.
+- `0`: The output was written (for `-c`, the input was sorted).
+- `1`: `-c` found disorder (or a duplicate with `-u`).
+- `2`: An option, key or file was invalid, or writing failed.
 
 ## NOTES
 
-The sort is not stable, so equal keys may appear in any order. There are no
-field, numeric, locale, or key-selection options. Uniqueness compares the same
-newline-stripped keys used for sorting.
+Fields without `-t` are runs of non-blank characters; with `-t` every byte
+after the separator starts a new field. Lines are always terminated on
+output, and the last, unterminated input line is completed.

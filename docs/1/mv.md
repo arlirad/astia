@@ -2,59 +2,62 @@
 
 ## NAME
 
-mv - move or rename a file
+mv - move (rename) files
 
 ## SYNOPSIS
 
 ```text
-mv SOURCE DEST
+mv [OPTION]... [-T] SOURCE DEST
+mv [OPTION]... SOURCE... DIRECTORY
+mv [OPTION]... -t DIRECTORY SOURCE...
 mv --help
 mv --version
 ```
 
 ## DESCRIPTION
 
-Move SOURCE to DEST. If DEST is an existing directory, SOURCE is moved inside
-it with its final component as the name.
+Rename SOURCE to DEST, or move SOURCE(s) into DIRECTORY. When the
+destination is an existing directory (and `-T` is not given) each source is
+moved into it under its base name.
 
-The command first calls `rename`. A same-filesystem move is a single atomic
-rename. When `rename` reports `EXDEV`, a regular file is copied to a temporary
-entry in the destination directory, fsynced, closed, and renamed over the
-destination. A symbolic link is recreated under a temporary name and renamed
-the same way. The source is removed only after that rename succeeds.
+A move within one filesystem is a rename. Across filesystems regular files
+and symbolic links are copied and the source removed; a directory is
+refused rather than half-moved.
 
-A directory is never copied across filesystems: the command fails with
-`mv: cannot move a directory across filesystems`, leaves the source and
-destination unchanged, and exits `1`.
-
-Exactly two operands are required.
+Moving a file onto itself is an error.
 
 ## OPTIONS
 
-- `--`: End option parsing.
+- `-b`, `--backup[=CONTROL]`: Make a backup of each existing destination
+  file.
+- `-f`, `--force`: Do not prompt before overwriting (the default).
+- `-i`, `--interactive`: Prompt before overwrite.
+- `-n`, `--no-clobber`: Do not overwrite an existing file.
+- `-S`, `--suffix=SUFFIX`: Override the usual backup suffix (`~`).
+- `-t`, `--target-directory=DIRECTORY`: Move all SOURCE arguments into
+  DIRECTORY.
+- `-T`, `--no-target-directory`: Treat DEST as a normal file.
+- `-u`, `--update`: Move only when SOURCE is newer than the destination or
+  the destination is missing.
+- `-v`, `--verbose`: Explain what is being done.
+- `-Z`, `--context`: Accepted and ignored (no SELinux).
+- `--strip-trailing-slashes`: Remove trailing slashes from each SOURCE.
 - `-h`, `--help`: Print the command help.
 - `--version`: Print the Astia coreutils version.
 
+The last of `-f`, `-i` and `-n` wins.
+
 ## OUTPUT
 
-No output is produced on success.
+With `-v`, `renamed 'SOURCE' -> 'DEST'` for each moved file.
 
 ## EXIT STATUS
 
-- `0`: The move succeeded.
-- `1`: The source could not be moved, the destination could not be written,
-  or an unknown option was supplied.
-- `2`: The operand count is invalid.
-
-## ERRORS
-
-Diagnostics are written to standard error. Reported conditions include
-`mv: unknown option`, `mv: source`, `mv: destination`, and
-`mv: cannot move a directory across filesystems`.
+- `0`: Every source was moved (or deliberately skipped).
+- `1`: A move failed, a destination was not a directory, or a prompt was
+  declined.
 
 ## NOTES
 
-The final cross-filesystem replacement is atomic, but the preceding copy is
-not. The fallback does not preserve ownership, timestamps, or extended
-attributes. The command does not support interactive, no-clobber, or force
-options.
+Prompts are written to standard error and read from standard input:
+`mv: overwrite 'DEST'? `.
