@@ -28,12 +28,12 @@ static int run_mountd(void) {
 }
 
 static int start_dbusd(void) {
-    char* argv[] = {(char*) "/bin/dbusd", (char*) "--config",
+    char* argv[] = {(char*) "/sbin/dbusd", (char*) "--config",
                     (char*) "/etc/dbusd/bus.yaml", NULL};
 
-    const int child = spawnve("/bin/dbusd", argv, NULL);
+    const int child = spawnve("/sbin/dbusd", argv, NULL);
     if (child < 0) {
-        fprintf(stderr, "init: cannot start /bin/dbusd: errno=%d\n", errno);
+        fprintf(stderr, "init: cannot start /sbin/dbusd: errno=%d\n", errno);
 
         return -1;
     }
