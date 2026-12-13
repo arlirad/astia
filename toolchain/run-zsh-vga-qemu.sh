@@ -292,7 +292,7 @@ repos:
     url: ${guest_repo}
 EOF
 fi
-(cd "$work/root" && find mod sbin bin etc lib .pkg -print |
+(cd "$work/root" && find mod sbin bin etc lib var -print |
     "$cpio" -o --format=newc --quiet) >"$work/initrd.cpio"
 initrd=$("$root/toolchain/compress-initrd.sh" "$work/initrd.cpio")
 

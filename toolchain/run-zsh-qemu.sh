@@ -344,10 +344,10 @@ if command -v readelf >/dev/null 2>&1; then
         exit 1
     }
 fi
-# The image is a system with its own package database: ship .pkg so pkg list,
-# remove and upgrades work inside the guest, and the headers the packages
-# installed so the database matches what is on disk.
-packed='mod sbin bin etc lib tmp dev var .pkg'
+# The image is a system with its own package database: ship var (which holds
+# /var/pkg) so pkg list, remove and upgrades work inside the guest, and the
+# headers the packages installed so the database matches what is on disk.
+packed='mod sbin bin etc lib tmp dev var'
 (cd "$work/root" && find $packed -print |
     "$cpio" -o --format=newc --quiet) >"$work/initrd.cpio"
 initrd=$("$root/toolchain/compress-initrd.sh" "$work/initrd.cpio")
