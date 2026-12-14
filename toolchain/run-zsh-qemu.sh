@@ -327,6 +327,17 @@ repos:
     url: ${guest_repo}
 EOF
 fi
+# Administrator hook: installing or upgrading the kernel package rebuilds the
+# unified kernel image from /etc/uki.yaml.  Hooks are administrator config by
+# design, so the image provides this one rather than a package archive.
+mkdir -p "$work/root/etc/pkg/hooks"
+cat >"$work/root/etc/pkg/hooks/uki.yaml" <<'EOF'
+description: rebuild the unified kernel image
+command: ukify
+on:
+  - kernel
+EOF
+chmod 0644 "$work/root/etc/pkg/hooks/uki.yaml"
 
 if [ -n "$dev_initrd_build_root" ]; then
     ASTIA_USERSPACE_CACHE=${ASTIA_USERSPACE_CACHE:-$dev_initrd_build_root/userspace/cache} \
