@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3, 4, 5]
     permissions:
       contents: read
     env:
@@ -109,7 +109,7 @@ jobs:
           python3 .github/scripts/ctest_shard.py \
             --test-dir build-userspace \
             --shard "${{ matrix.shard }}" \
-            --shards 3 \
+            --shards 6 \
             --output "$GITHUB_WORKSPACE/build-userspace/tests-shard-${{ matrix.shard }}.txt" \
             --cost-data "$GITHUB_WORKSPACE/.ctest-cost-data/userspace-${{ matrix.shard }}/CTestCostData.txt"
 
