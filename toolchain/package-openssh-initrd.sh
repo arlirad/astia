@@ -99,6 +99,20 @@ if [ -n "$ld_so" ]; then
     chmod 0755 "$stage/lib/ld.astia.so"
 fi
 
+# The guest shell is a package binary: its shared dependencies must be in the
+# initrd too, or zsh dies in the dynamic loader before a command runs.
+for runtime in libm.so libncursesw.so.6 libtinfo.so.6; do
+    if [ -f "$openssh_build/lib/$runtime" ]; then
+        mkdir -p "$stage/lib"
+        cp "$openssh_build/lib/$runtime" "$stage/lib/$runtime"
+        chmod 0755 "$stage/lib/$runtime"
+    fi
+done
+if [ -d "$openssh_build/lib/terminfo" ]; then
+    mkdir -p "$stage/lib"
+    cp -R "$openssh_build/lib/terminfo" "$stage/lib/terminfo"
+fi
+
 if [ -n "${OPENSSH_MODULES:-}" ]; then
     mkdir -p "$stage/mod"
     for module in $OPENSSH_MODULES; do
