@@ -70,8 +70,9 @@ chmod 0755 "$build/output/ssh" "$build/output/ssh-keygen" \
     "$build/output/sshd" "$build/output/sshd-session" "$build/bin/zsh"
 
 # zsh's runtime dependencies travel with it: without them the login shell
-# cannot start, and the ssh session dies before running the command.
-for runtime in libm.so libncursesw.so.6 libtinfo.so.6; do
+# cannot start, and the ssh session dies before running the command.  sshd
+# itself links the authd-provided libpam, which in turn needs libdbus.
+for runtime in libm.so libncursesw.so.6 libtinfo.so.6 libpam.so.0 libdbus-1.so.3; do
     if [ -f "$package_root/lib/$runtime" ]; then
         cp "$package_root/lib/$runtime" "$build/lib/$runtime"
     fi

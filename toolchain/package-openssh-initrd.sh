@@ -100,8 +100,9 @@ if [ -n "$ld_so" ]; then
 fi
 
 # The guest shell is a package binary: its shared dependencies must be in the
-# initrd too, or zsh dies in the dynamic loader before a command runs.
-for runtime in libm.so libncursesw.so.6 libtinfo.so.6; do
+# initrd too, or zsh dies in the dynamic loader before a command runs.  sshd
+# links the authd-provided libpam, which needs libdbus.
+for runtime in libm.so libncursesw.so.6 libtinfo.so.6 libpam.so.0 libdbus-1.so.3; do
     if [ -f "$openssh_build/lib/$runtime" ]; then
         mkdir -p "$stage/lib"
         cp "$openssh_build/lib/$runtime" "$stage/lib/$runtime"
