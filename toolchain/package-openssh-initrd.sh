@@ -99,6 +99,14 @@ if [ -n "$ld_so" ]; then
     chmod 0755 "$stage/lib/ld.astia.so"
 fi
 
+# Binaries link more than libc (zsh needs ncurses/terminfo and libm), and the
+# guest has no package manager to resolve them at boot.
+for library in "$openssh_build/lib/"*.so*; do
+    test -e "$library" || continue
+    cp "$library" "$stage/lib/"
+    chmod 0755 "$stage/lib/$(basename -- "$library")"
+done
+
 if [ -n "${OPENSSH_MODULES:-}" ]; then
     mkdir -p "$stage/mod"
     for module in $OPENSSH_MODULES; do

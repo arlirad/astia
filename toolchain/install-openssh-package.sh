@@ -57,8 +57,12 @@ mkdir -p "$build/output" "$build/etc" "$build/lib" "$build/bin"
 rm -rf "$build/sysroot"
 mkdir -p "$build/sysroot"
 cp -a "$package_root/lib" "$build/sysroot/lib"
-cp "$package_root/lib/libc.so" "$build/lib/libc.so"
-cp "$package_root/lib/ld.astia.so" "$build/lib/ld.astia.so"
+# The shell and sshd may link more than libc (zsh pulls ncurses/terminfo and
+# libm), so stage every shared library the installed packages provide.
+for library in "$package_root"/lib/*.so*; do
+    test -e "$library" || continue
+    cp -a "$library" "$build/lib/"
+done
 
 cp "$package_root/bin/ssh" "$build/output/ssh"
 cp "$package_root/bin/ssh-keygen" "$build/output/ssh-keygen"
