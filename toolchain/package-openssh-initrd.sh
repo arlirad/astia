@@ -39,7 +39,7 @@ test -f "$openssh_build/etc/sshd_config" || {
     exit 1
 }
 
-mkdir -p "$stage/usr/bin" "$stage/usr/sbin" "$stage/usr/libexec" \
+mkdir -p "$stage/usr/bin" "$stage/usr/sbin" "$stage/libexec" \
     "$stage/etc/ssh" "$stage/var/empty" "$stage/run" "$stage/root" "$stage/home/user"
 cp "$openssh_build/output/ssh" "$stage/usr/bin/ssh"
 cp "$openssh_build/output/ssh-keygen" "$stage/usr/bin/ssh-keygen"
@@ -52,15 +52,15 @@ for binary in sshd sshd-session; do
         case "$binary" in
             sshd) cp "$openssh_build/output/$binary" "$stage/usr/sbin/sshd" ;;
             sshd-session)
-                cp "$openssh_build/output/$binary" "$stage/usr/libexec/sshd-session"
+                cp "$openssh_build/output/$binary" "$stage/libexec/sshd-session"
                 ;;
         esac
     fi
 done
 chmod 0755 "$stage/usr/bin/ssh" "$stage/usr/bin/ssh-keygen"
 [ ! -f "$stage/usr/sbin/sshd" ] || chmod 0755 "$stage/usr/sbin/sshd"
-[ ! -f "$stage/usr/libexec/sshd-session" ] ||
-    chmod 0755 "$stage/usr/libexec/sshd-session"
+[ ! -f "$stage/libexec/sshd-session" ] ||
+    chmod 0755 "$stage/libexec/sshd-session"
 chmod 0755 "$stage/var/empty" "$stage/run" "$stage/root" "$stage/home/user"
 
 if [ -n "${OPENSSH_TEST_TARGET:-}" ]; then
