@@ -69,4 +69,16 @@ cp "$package_root/bin/zsh" "$build/bin/zsh"
 chmod 0755 "$build/output/ssh" "$build/output/ssh-keygen" \
     "$build/output/sshd" "$build/output/sshd-session" "$build/bin/zsh"
 
+# zsh's runtime dependencies travel with it: without them the login shell
+# cannot start, and the ssh session dies before running the command.
+for runtime in libm.so libncursesw.so.6 libtinfo.so.6; do
+    if [ -f "$package_root/lib/$runtime" ]; then
+        cp "$package_root/lib/$runtime" "$build/lib/$runtime"
+    fi
+done
+if [ -d "$package_root/lib/terminfo" ]; then
+    rm -rf "$build/lib/terminfo"
+    cp -R "$package_root/lib/terminfo" "$build/lib/terminfo"
+fi
+
 printf 'openssh: staged %s\n' "$build/output"
