@@ -45,6 +45,10 @@ cp "$openssh_build/output/ssh" "$stage/usr/bin/ssh"
 cp "$openssh_build/output/ssh-keygen" "$stage/usr/bin/ssh-keygen"
 chmod 0755 "$stage/usr/bin/ssh" "$stage/usr/bin/ssh-keygen"
 cp "$openssh_build/etc/sshd_config" "$stage/etc/ssh/sshd_config"
+# The smoke has no authd/D-Bus, and with PAM enabled the account
+# check would deny every login.  It authenticates with keys only, so
+# the PAM path (password auth) is not exercised here.
+sed -i 's/^UsePAM yes$/UsePAM no/' "$stage/etc/ssh/sshd_config"
 chmod 0644 "$stage/etc/ssh/sshd_config"
 
 for binary in sshd sshd-session; do
