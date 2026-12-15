@@ -157,7 +157,7 @@ fi
 
 rm -rf "$work"
 mkdir -p "$work/root/sbin" "$work/root/bin" "$work/root/etc" "$work/root/mod" \
-    "$work/root/tmp" "$work/root/dev"
+    "$work/root/tmp" "$work/root/dev" "$work/root/root"
 
 (cd "$work/root" && "$cpio" -id --quiet --no-absolute-filenames) <"$base_initrd"
 
@@ -269,6 +269,12 @@ fi
     echo "dev initrd: cannot install the astia package group" >&2
     exit 1
 }
+# SSH is deliberately outside the astia group; the dev image installs it so
+# the machine can be reached without a VT.
+"$pkg_host" --root "$work/root" -i openssh || {
+    echo "dev initrd: cannot install openssh" >&2
+    exit 1
+}
 
 # This initrd boots the kernel passed to QEMU and the tree's init, daemond and
 # mountd builds, so drop the packaged copies and overlay the tree files.  The
@@ -296,6 +302,50 @@ for runtime in "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"; do
     fi
 done
 mkdir -p "$work/root/etc/daemond" "$work/root/etc/mountd"
+chmod 0700 "$work/root/root"
+# SSH: the host key and a dev authorized key are generated on the build host.
+# The packaged unit ships disabled, so enable it here.
+mkdir -p "$work/root/etc/ssh" "$work/root/var/empty"
+chmod 0700 "$work/root/var/empty"
+if [ ! -f "$work/root/etc/ssh/ssh_host_ed25519_key" ]; then
+    ssh-keygen -q -t ed25519 -N '' -f "$work/root/etc/ssh/ssh_host_ed25519_key"
+fi
+chmod 0600 "$work/root/etc/ssh/ssh_host_ed25519_key"
+if [ ! -f "$work/ssh-dev-key" ]; then
+    ssh-keygen -q -t ed25519 -N '' -f "$work/ssh-dev-key"
+fi
+cp "$work/ssh-dev-key.pub" "$work/root/etc/ssh/authorized_keys"
+chmod 0644 "$work/root/etc/ssh/authorized_keys"
+echo "dev ssh key: $work/ssh-dev-key" >&2
+# Dev image: allow root (password seeded by seed-root) and the user account.
+sed -i -e 's/^PermitRootLogin no$/PermitRootLogin yes/' \
+    -e 's/^AllowUsers .*$/AllowUsers root user/' \
+    "$work/root/etc/ssh/sshd_config"
+if [ -f "$work/root/etc/daemond/disabled/sshd.yaml" ]; then
+    mv "$work/root/etc/daemond/disabled/sshd.yaml" "$work/root/etc/daemond/sshd.yaml"
+fi
+if ! grep -q '^sshd:' "$work/root/etc/passwd" 2>/dev/null; then
+    echo 'sshd:x:74:74:sshd:/var/empty:/bin/false' >>"$work/root/etc/passwd"
+    echo 'sshd:x:74:' >>"$work/root/etc/group"
+fi
+# Dev image convenience: set the root password to "root" once authd is up.
+cat >"$work/root/bin/seed-root" <<'EOF'
+#!/bin/sh
+for i in 1 2 3 4 5; do
+    printf 'root\nroot\n' | /bin/authd --passwd root && exit 0
+    sleep 1
+done
+exit 1
+EOF
+chmod 0755 "$work/root/bin/seed-root"
+cat >"$work/root/etc/daemond/seed-root.yaml" <<'EOF'
+description: Set the root password in the dev image
+exec: /bin/sh
+args:
+  - /bin/seed-root
+restart: on-failure
+restart-limit: 2
+EOF
 # /tmp is mounted by mountd now, not by the kernel.  The directory ships in
 # the archive; this entry gives it a tmpfs with the usual sticky mode.
 cat >"$work/root/etc/mountd/00-tmp.yaml" <<'EOF'
@@ -358,7 +408,7 @@ fi
 # The image is a system with its own package database: ship var (which holds
 # /var/pkg) so pkg list, remove and upgrades work inside the guest, and the
 # headers the packages installed so the database matches what is on disk.
-packed='mod sbin bin etc lib tmp dev var'
+packed='mod sbin bin etc lib libexec tmp dev var root'
 (cd "$work/root" && find $packed -print |
     "$cpio" -o --format=newc --quiet) >"$work/initrd.cpio"
 initrd=$("$root/toolchain/compress-initrd.sh" "$work/initrd.cpio")

@@ -14,9 +14,16 @@ set(ASTIA_VERSION_ARTIFACT "${CMAKE_BINARY_DIR}/generated/astia-version.json"
 set(ASTIA_VERSION_INCLUDE_DIR "${CMAKE_BINARY_DIR}/generated/include"
         CACHE INTERNAL "Generated Astia version headers")
 
+set(_astia_version_root "${CMAKE_SOURCE_DIR}")
+if(EXISTS "${CMAKE_SOURCE_DIR}/kernel/.git")
+    # Release tags live in the kernel repository (astiakrn); the integration
+    # tree carries none, so the pinned kernel is the version source.
+    set(_astia_version_root "${CMAKE_SOURCE_DIR}/kernel")
+endif()
+
 set(_astia_version_command
         "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../tools/astia_version.py"
-        --root "${CMAKE_SOURCE_DIR}" --output "${ASTIA_VERSION_ARTIFACT}")
+        --root "${_astia_version_root}" --output "${ASTIA_VERSION_ARTIFACT}")
 if(NOT "${ASTIA_VERSION_OVERRIDE}" STREQUAL "")
     list(APPEND _astia_version_command --override "${ASTIA_VERSION_OVERRIDE}")
 endif()
@@ -65,6 +72,11 @@ file(WRITE "${ASTIA_VERSION_INCLUDE_DIR}/astia/version.hpp"
         "#pragma once\n"
         "\n"
         "#include <astia/version.h>\n")
+
+# The kernel's own copy of this module guards on ASTIA_VERSION.  Without it the
+# kernel re-derives the version from the integration tree and overwrites the
+# header, so record the decision here.
+set(ASTIA_VERSION "${ASTIA_VERSION_version}")
 
 set(ASTIA_PACKAGE_VERSION "${ASTIA_VERSION_package_version}" CACHE INTERNAL
         "Version embedded in Astia package metadata")
