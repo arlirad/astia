@@ -63,38 +63,15 @@ int main(void) {
     const int dbusd   = start_dbusd();
     const int daemond = start_daemond();
 
-    char* argv[] = {(char*) "/bin/zsh", (char*) "-f", (char*) "-i", NULL};
-    char* envp[] = {(char*) "HOME=/", (char*) "PATH=/bin", (char*) "TERM=xterm", NULL};
+    (void) dbusd;
+    (void) daemond;
 
-    const int child = spawnve("/bin/zsh", argv, envp);
-    if (child < 0) {
-        fprintf(stderr, "init: cannot start /bin/zsh: errno=%d\n", errno);
+    /* The ttys are served by getty units, so init keeps reaping children
+     * instead of starting a shell on the console. */
+    for (;;) {
+        int status = 0;
 
-        return 10;
+        if (waitpid(-1, &status, 0) < 0 && errno != EINTR)
+            return 9;
     }
-
-    int status = 0;
-
-    if (waitpid(child, &status, 0) != child)
-        return 11;
-
-    if (daemond > 0) {
-        (void) kill(daemond, SIGTERM);
-
-        int daemon_status = 0;
-
-        while (waitpid(daemond, &daemon_status, 0) < 0 && errno == EINTR) {
-        }
-    }
-
-    if (dbusd > 0) {
-        (void) kill(dbusd, SIGTERM);
-
-        int dbusd_status = 0;
-
-        while (waitpid(dbusd, &dbusd_status, 0) < 0 && errno == EINTR) {
-        }
-    }
-
-    return status;
 }
