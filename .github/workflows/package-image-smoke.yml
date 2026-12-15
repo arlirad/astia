@@ -21,6 +21,9 @@ jobs:
     timeout-minutes: 60
     env:
       LLVM_VERSION: "18"
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 3G
     steps:
       - name: Check out repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -32,11 +35,20 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            binutils clang-${LLVM_VERSION} cmake cpio e2fsprogs gzip \
+            binutils ccache clang-${LLVM_VERSION} cmake cpio e2fsprogs gzip \
             libcurl4-openssl-dev lld-${LLVM_VERSION} llvm-${LLVM_VERSION} \
             mtools ninja-build pkg-config python3 qemu-system-x86 xorriso \
             xxd zstd
           echo "/usr/lib/llvm-${LLVM_VERSION}/bin" >> "$GITHUB_PATH"
+
+      - name: Restore compiler cache
+        uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: ${{ runner.os }}-ccache-clang-${{ env.LLVM_VERSION }}-package-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-clang-${{ env.LLVM_VERSION }}-package-smoke-
+            ${{ runner.os }}-ccache-clang-${{ env.LLVM_VERSION }}-
 
       - name: Configure
         run: |
@@ -49,6 +61,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_COMPILER=clang-${LLVM_VERSION} \
             -DCMAKE_CXX_COMPILER=clang++-${LLVM_VERSION} \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld
 
       - name: Build the package-installed dev initrd
@@ -76,3 +90,7 @@ jobs:
             python3 toolchain/smoke-package-image.py \
               build/kernel/src/astiakrn_runtime \
               build/dev-initrd/initrd.cpio
+
+      - name: Report compiler cache statistics
+        if: always()
+        run: ccache --show-stats

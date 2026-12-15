@@ -40,11 +40,23 @@ file(REMOVE_RECURSE "${_unsafe_binary_dir}")
 
 file(REMOVE_RECURSE "${_clean_binary_dir}")
 file(MAKE_DIRECTORY "${_clean_binary_dir}")
+
+# Reuse the caller's compiler cache when one is installed: this test rebuilds
+# the whole integration tree in a fresh directory, and CI restores .ccache for
+# exactly that.  Without ccache the flags are omitted so a plain tree builds.
+find_program(_ccache_program ccache)
+set(_ccache_args)
+if(_ccache_program)
+    list(APPEND _ccache_args
+        -DCMAKE_C_COMPILER_LAUNCHER=ccache
+        -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+endif()
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -S "${_source_dir}" -B "${_clean_binary_dir}"
             -G "${ASTIA_GENERATOR}"
             -DASTIA_BUILD_TESTS=ON
             -DASTIA_CROSS_USERSPACE=ON
+            ${_ccache_args}
             "-DASTIA_DEV_INITRD_RUN=${_clean_binary_dir}/dev initrd"
             "-DASTIA_DEV_INITRD_ZSH_BUILD=${_clean_binary_dir}/zsh build"
             "-DASTIA_DEV_INITRD_NANO_BUILD=${_clean_binary_dir}/nano build"
