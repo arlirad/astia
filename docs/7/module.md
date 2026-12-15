@@ -11,7 +11,8 @@
 | `<astia/module.hpp>` | Generic lifecycle and typed ownership: `module_main`, PCI/MSI-X helpers, net device aliases, copy-in/out, logging, `make_resident()`. |
 | `<astia/dev/capabilities.hpp>` | Generic capabilities: granted PIO windows (`io_port_window`, `claim_io_window`), IRQ lines (`irq_line`), module-owned routes (`irq_route`). |
 | `<astia/dev/uart_platform.hpp>` | UART platform capability line. |
-| `<astia/dev/tty_input.hpp>` | Input sink (`tty_input_write`). |
+| `<astia/dev/tty_input.hpp>` | Terminal input sink (`tty_input_write`) used by the input core. |
+| `<astia/input/device.hpp>` | Keyboard input core (`input::device_handle`, open/close/submit/reset). |
 | `<astia/mm/*>`, `<astia/io.hpp>`, `<astia/net.hpp>` | Memory, I/O and network contracts as before. |
 
 The generic module header carries no device-specific entry points. A device
@@ -156,7 +157,7 @@ policy. The raw `pio_bus` is kernel-private.
 
 The PS/2 keyboard module is the example consumer: it owns line 1 and the 8042
 port pair, calls `route.claim(handler)`, reads its ports through the platform
-window, forwards decoded bytes with `tty_input_write`, and marks itself
+window, submits normalized key events to the input core, and marks itself
 resident.
 
 ## Relocation and placement

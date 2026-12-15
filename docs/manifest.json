@@ -1567,6 +1567,17 @@
       {
         "section": 7,
         "kind": "overview",
+        "name": "input",
+        "slug": "docs-input-7",
+        "aliases": [
+          "docs-7-input"
+        ],
+        "title": "input(7)",
+        "sourcePath": "docs/7/input.md"
+      },
+      {
+        "section": 7,
+        "kind": "overview",
         "name": "module",
         "slug": "docs-module-7",
         "aliases": [

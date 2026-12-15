@@ -34,8 +34,11 @@ for the lifetime of the device.
 The renderer uses the AEX2 PSF1 font layout (the bundled Spleen PSF asset;
 see `docs/NOTICE` for its BSD license and attribution),
 8-pixel glyph cells, ANSI SGR palette attributes, cursor movement, and
-scrolling. Keyboard drivers can route bytes through the existing
-`virtual_tty::inject_input` path; no separate input protocol is introduced.
+scrolling. Keyboard drivers submit normalized key events to the input core
+(`input(7)`), which owns the US layout, lock state, xterm chord encoding and
+typematic repeat and forwards the mapped bytes through the existing
+`virtual_tty::inject_input` path. The tty remains the line-discipline
+boundary; there is no second terminal input protocol.
 
 The PVH QEMU `-kernel` path currently supplies no framebuffer descriptor. In
 that case framebuffer discovery succeeds without claiming a device and
