@@ -73,5 +73,10 @@ file(WRITE "${ASTIA_VERSION_INCLUDE_DIR}/astia/version.hpp"
         "\n"
         "#include <astia/version.h>\n")
 
+# The kernel's own copy of this module guards on ASTIA_VERSION.  Without it the
+# kernel re-derives the version from the integration tree and overwrites the
+# header, so record the decision here.
+set(ASTIA_VERSION "${ASTIA_VERSION_version}")
+
 set(ASTIA_PACKAGE_VERSION "${ASTIA_VERSION_package_version}" CACHE INTERNAL
         "Version embedded in Astia package metadata")
