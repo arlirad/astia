@@ -1,0 +1,14 @@
+[Unit]
+Description=Download the Astia UKI to the EFI system partition
+Wants=network-online.target
+After=network-online.target
+ConditionPathIsMountPoint=/boot/efi
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/astia-uki-pull
+TimeoutStartSec=5min
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

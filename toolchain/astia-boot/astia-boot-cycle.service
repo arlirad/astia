@@ -1,0 +1,14 @@
+[Unit]
+Description=Hand every second Linux boot to Astia
+Wants=astia-uki-pull.service
+After=network-online.target astia-uki-pull.service
+ConditionPathIsMountPoint=/boot/efi
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/astia-boot-cycle
+StandardOutput=journal+console
+TimeoutStartSec=2min
+
+[Install]
+WantedBy=multi-user.target

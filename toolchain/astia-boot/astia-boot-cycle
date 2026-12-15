@@ -1,0 +1,77 @@
+#!/bin/sh
+# Hand every second Linux boot over to Astia.
+#
+# The counter is advanced once per Linux boot. Odd boots stay in Linux; even
+# boots set BootNext to the Astia UKI entry and reboot. Booting Astia does not
+# touch the counter, so the sequence is Linux, Linux->Astia, Astia, Linux, ...
+set -eu
+
+state=${ASTIA_BOOT_STATE:-/var/lib/astia-boot-cycle}
+dry_run=${ASTIA_BOOT_CYCLE_DRY_RUN:-0}
+
+mkdir -p "$state"
+
+# One increment per boot, even if the unit is started by hand more than once.
+boot_id=$(cat /proc/sys/kernel/random/boot_id)
+last_id=$(cat "$state/boot-id" 2>/dev/null || true)
+
+if [ "$last_id" = "$boot_id" ]; then
+    exit 0
+fi
+
+count=$(cat "$state/count" 2>/dev/null || echo 0)
+case "$count" in
+'' | *[!0-9]*) count=0 ;;
+esac
+
+count=$((count + 1))
+printf '%s\n' "$boot_id" >"$state/boot-id"
+printf '%s\n' "$count" >"$state/count"
+
+if [ $((count % 2)) -ne 0 ]; then
+    logger -t astia-boot-cycle "boot $count: staying in Linux" || true
+    exit 0
+fi
+
+esp=${ASTIA_UKI_ESP:-$(findmnt -no TARGET /boot/efi || true)}
+image=$esp/EFI/astia/astia.efi
+
+if [ -z "$esp" ] || [ ! -s "$image" ]; then
+    logger -t astia-boot-cycle "boot $count: $image is missing; staying in Linux" || true
+    exit 0
+fi
+
+find_entry() {
+    efibootmgr 2>/dev/null |
+        sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\*\? [Aa]stia.*/\1/p' |
+        head -n 1
+}
+
+entry=$(find_entry)
+
+if [ -z "$entry" ]; then
+    espdev=$(findmnt -no SOURCE /boot/efi)
+    disk=/dev/$(lsblk -no PKNAME "$espdev")
+    part=$(lsblk -no PARTN "$espdev")
+
+    if [ -n "$disk" ] && [ -n "$part" ]; then
+        efibootmgr --create --disk "$disk" --part "$part" \
+            --label "Astia" --loader '\EFI\astia\astia.efi' >/dev/null
+        entry=$(find_entry)
+    fi
+fi
+
+if [ -z "$entry" ]; then
+    logger -t astia-boot-cycle "boot $count: cannot find or create the Astia entry; staying in Linux" || true
+    exit 0
+fi
+
+if [ "$dry_run" = 1 ]; then
+    echo "astia-boot-cycle: would set BootNext=$entry and reboot (boot $count)"
+    exit 0
+fi
+
+efibootmgr --bootnext "$entry" >/dev/null
+logger -t astia-boot-cycle "boot $count: rebooting into Astia ($entry)" || true
+sync
+systemctl reboot

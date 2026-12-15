@@ -1,0 +1,98 @@
+#!/bin/sh
+# Fetch the current Astia UKI and install it on the EFI system partition.
+#
+# The image is validated before it replaces the working copy. A failed
+# download or checksum leaves the previous image untouched.
+set -eu
+
+url=${ASTIA_UKI_URL:-https://astia.nodivia.pl/astia.uki}
+esp=${ASTIA_UKI_ESP:-$(findmnt -no TARGET /boot/efi || true)}
+
+if [ -z "$esp" ] || [ ! -d "$esp" ]; then
+    echo "astia-uki-pull: /boot/efi is not mounted" >&2
+    exit 1
+fi
+
+dir=$esp/EFI/astia
+target=$dir/astia.efi
+legacy=$dir/astia-uki-main-dev.efi
+tmp=$(mktemp /var/tmp/astia.uki.XXXXXX)
+hash_file=$(mktemp /var/tmp/astia.sha256.XXXXXX)
+
+cleanup() {
+    rm -f "$tmp" "$hash_file" "$dir/.astia.efi.new"
+}
+trap cleanup EXIT INT TERM
+
+echo "astia-uki-pull: waiting for $url"
+attempt=0
+
+until curl -fsSI --connect-timeout 5 --max-time 10 "$url" >/dev/null 2>&1; do
+    attempt=$((attempt + 1))
+    if [ "$attempt" -ge 24 ]; then
+        echo "astia-uki-pull: network not ready after 2 minutes" >&2
+        exit 1
+    fi
+    sleep 5
+done
+
+echo "astia-uki-pull: downloading $url"
+curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors --connect-timeout 10 \
+    -o "$tmp" "$url"
+
+size=$(stat -c %s "$tmp")
+if [ "$size" -lt 1048576 ]; then
+    echo "astia-uki-pull: image is too small ($size bytes)" >&2
+    exit 1
+fi
+
+if [ "$(head -c 2 "$tmp")" != "MZ" ]; then
+    echo "astia-uki-pull: image is not a PE/EFI binary" >&2
+    exit 1
+fi
+
+curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors --connect-timeout 10 \
+    -o "$hash_file" "$url.sha256"
+expected=$(awk 'NR == 1 { print $1 }' "$hash_file")
+actual=$(sha256sum "$tmp" | awk '{ print $1 }')
+
+if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
+    echo "astia-uki-pull: checksum mismatch (expected ${expected:-missing}, got $actual)" >&2
+    exit 1
+fi
+
+mkdir -p "$dir"
+
+# The first setup used a 60 MB raw dev image. Its space is available for the
+# compressed image, but only remove it once the new image is already verified
+# and the combined free space is known to be sufficient.
+legacy_bytes=0
+if [ -f "$legacy" ]; then
+    legacy_bytes=$(stat -c %s "$legacy")
+fi
+
+target_bytes=0
+if [ -f "$target" ]; then
+    target_bytes=$(stat -c %s "$target")
+fi
+
+avail_kb=$(df --output=avail -k "$esp" | tail -n 1)
+needed_kb=$(( (size + target_bytes + 1023) / 1024 + 1024 ))
+legacy_kb=$(( (legacy_bytes + 1023) / 1024 ))
+
+if [ $((avail_kb + legacy_kb)) -lt "$needed_kb" ]; then
+    echo "astia-uki-pull: not enough free space on $esp (need ${needed_kb} KiB, have $((avail_kb + legacy_kb)) KiB)" >&2
+    exit 1
+fi
+
+if [ -f "$legacy" ]; then
+    rm -f "$legacy"
+fi
+
+cp "$tmp" "$dir/.astia.efi.new"
+chmod 0644 "$dir/.astia.efi.new"
+sync
+mv -f "$dir/.astia.efi.new" "$target"
+sync
+
+echo "astia-uki-pull: installed $target ($size bytes, sha256 $actual)"
