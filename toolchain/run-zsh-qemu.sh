@@ -406,7 +406,7 @@ if command -v readelf >/dev/null 2>&1; then
     }
 fi
 # The image is a system with its own package database: ship var (which holds
-# /var/pkg) so pkg list, remove and upgrades work inside the guest, and the
+# /var/pkg) so pkg -l, -r and upgrades work inside the guest, and the
 # headers the packages installed so the database matches what is on disk.
 packed='mod sbin bin etc lib libexec tmp dev var root'
 (cd "$work/root" && find $packed -print |
