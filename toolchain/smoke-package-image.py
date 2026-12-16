@@ -35,7 +35,7 @@ COMMANDS = [
     ("nano --version", b"GNU nano"),
     ("curl --version", b"curl 8"),
     ("wget --version", b"GNU Wget"),
-    ("pkg list", b"zsh"),
+    ("pkg -l", b"zsh"),
     # The URL wraps on the 80-column console, so the status is the check.
     (f"pkg -s --repo {REPOSITORY}", None),
     (f"curl -fsS -o /tmp/index.json {REPOSITORY}x86_64/index.json", None),
