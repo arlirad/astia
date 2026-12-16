@@ -179,6 +179,13 @@ if [ -n "${ASTIA_DEV_INITRD_MODULES:-}" ]; then
     IFS=$old_ifs
 fi
 
+# devd matches a device against these manifests; the file stem is the module
+# name, so flatten the per-module directories into /mod.
+for manifest in "$root"/kernel/modules/*/module.yaml; do
+    [ -f "$manifest" ] || continue
+    cp "$manifest" "$work/root/mod/$(basename "$(dirname "$manifest")").yaml"
+done
+
 compile_flags() {
     "$clang" --target="$target" -ffreestanding -fno-pic -fno-pie \
         -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone "$@"
@@ -244,6 +251,25 @@ compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
     "$work/mountd-config.o" "$work/mountd-mountd.o" \
     "$sysroot/lib/libastia_libc.a" "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
 
+# devd is a normal dynamic user program: libastiautils is only shipped as a
+# shared library, and the package set installs it at runtime.
+for devd_source in devd.c match.c module.c netlink.c rules.c; do
+    "$clang" --target="$target" -ffreestanding -fno-builtin -fPIE \
+        -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone \
+        -nostdinc -isystem "$resource_dir/include" \
+        -isystem "$sysroot/lib/include" -isystem "$sysroot/include" \
+        -I "$root/devd" -Wall -Wextra -Werror \
+        -c -o "$work/devd-${devd_source%.c}.o" "$root/devd/$devd_source"
+done
+
+"$clang" --target="$target" -ffreestanding -fno-builtin -fPIE \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone \
+    -nostdlib -Wl,-Bdynamic -Wl,-pie -Wl,-e,_start \
+    -Wl,--dynamic-linker=/lib/ld.astia.so -Wl,-rpath-link,"$sysroot/lib" \
+    -o "$work/devd" "$zsh_build/astia/image/crt0.o" "$work"/devd-*.o \
+    "$sysroot/lib/libc.so" -L"$sysroot/lib" -lastiautils \
+    "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
+
 
 # The userspace toolset comes from the package repository, delivered exactly
 # as an installed system receives it.  The tree keeps the kernel, modules,
@@ -288,6 +314,7 @@ done
 
 cp "$work/daemond" "$work/root/sbin/daemond"
 cp "$work/mountd" "$work/root/sbin/mountd"
+cp "$work/devd" "$work/root/sbin/devd"
 cp "$work/runner" "$work/root/sbin/init"
 if [ "$line_reader" = 1 ]; then
     cp "$work/line-reader-runner" "$work/root/sbin/init"
@@ -302,6 +329,11 @@ for runtime in "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"; do
     fi
 done
 mkdir -p "$work/root/etc/daemond" "$work/root/etc/mountd"
+cat >"$work/root/etc/daemond/devd.yaml" <<'EOF'
+description: Device module loader
+exec: /sbin/devd
+restart: on-failure
+EOF
 chmod 0700 "$work/root/root"
 # SSH: the host key and a dev authorized key are generated on the build host.
 # The packaged unit ships disabled, so enable it here.

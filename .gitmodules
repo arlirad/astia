@@ -34,3 +34,6 @@
 [submodule "utils/astiautils"]
 	path = utils/astiautils
 	url = https://github.com/arlirad/astiautils.git
+[submodule "devd"]
+	path = devd
+	url = https://github.com/arlirad/devd.git
