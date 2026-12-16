@@ -8,9 +8,9 @@
 > A small, freestanding operating-system project for learning, experimentation,
 > and systems programming on QEMU.
 
-Astia is a hobby operating-system project with an x86_64 kernel, a bounded
-AArch64 QEMU `virt` early-boot stage, asynchronous I/O, and a QEMU-first
-development workflow.
+Astia is a hobby operating-system project with an x86_64 kernel, bounded
+AArch64 and ARMv7-A QEMU `virt` early-boot stages, asynchronous I/O, and a
+QEMU-first development workflow.
 
 - [Build the kernel](#build-and-run)
 - [Run the interactive userspace](#userspace-and-qemu-workflows)
@@ -31,7 +31,11 @@ The project is under active development and is not a production-ready general
 purpose operating system. The supported x86_64 configurations are
 `ARCH=x86_64` with `PLATFORM=virt` or `pc` and `BOOT=virt`. The AArch64
 configuration is `ARCH=aarch64`, `PLATFORM=virt`, `BOOT=virt`; it stops at the
-early-boot stage and does not enter the generic kernel graph.
+early-boot stage and does not enter the generic kernel graph. The ARMv7
+configuration is `ARCH=armv7`, `PLATFORM=virt`, `BOOT=virt`; it builds a
+self-contained 32-bit early-boot stage (device tree, MMU, GICv2, timer,
+context switching and unprivileged mode) that does not enter the generic
+kernel graph either.
 
 ## What Astia is not
 
