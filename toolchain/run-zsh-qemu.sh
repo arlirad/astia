@@ -301,6 +301,7 @@ fi
     echo "dev initrd: cannot install the astia package group" >&2
     exit 1
 }
+
 # SSH is deliberately outside the astia group; the dev image installs it so
 # the machine can be reached without a VT.
 "$pkg_host" --root "$work/root" -i openssh || {
@@ -341,6 +342,12 @@ exec: /sbin/devd
 restart: on-failure
 EOF
 chmod 0700 "$work/root/root"
+# A stable machine id: libdbus otherwise generates one (with entropy) on the
+# first system bus connection, which stalls early logins for seconds.
+mkdir -p "$work/root/var/lib/dbus" "$work/root/etc"
+printf 'b7f1c2d3e4a5968778695a4b3c2d1e0f\n' >"$work/root/var/lib/dbus/machine-id"
+cp "$work/root/var/lib/dbus/machine-id" "$work/root/etc/machine-id"
+chmod 0444 "$work/root/var/lib/dbus/machine-id" "$work/root/etc/machine-id"
 # SSH: the host key and a dev authorized key are generated on the build host.
 # The packaged unit ships disabled, so enable it here.
 mkdir -p "$work/root/etc/ssh" "$work/root/var/empty"
@@ -446,6 +453,28 @@ fi
 # The image is a system with its own package database: ship var (which holds
 # /var/pkg) so pkg -l, -r and upgrades work inside the guest, and the
 # headers the packages installed so the database matches what is on disk.
+# Bring-up aid: a locally built sshd-session can replace the packaged one.
+if [ -n "${ASTIA_DEBUG_SSHD_SESSION:-}" ]; then
+    mkdir -p "$work/root/libexec"
+    cp "$ASTIA_DEBUG_SSHD_SESSION" "$work/root/libexec/sshd-session"
+    chmod 0755 "$work/root/libexec/sshd-session"
+fi
+
+# Bring-up aid: a locally built PAM shim can replace the packaged one.
+if [ -n "${ASTIA_DEBUG_LIBPAM:-}" ]; then
+    mkdir -p "$work/root/lib"
+    cp "$ASTIA_DEBUG_LIBPAM" "$work/root/lib/libpam.so.0"
+    cp "$ASTIA_DEBUG_LIBPAM" "$work/root/lib/libpam.so"
+    chmod 0755 "$work/root/lib/libpam.so.0" "$work/root/lib/libpam.so"
+fi
+
+# Bring-up aid: a locally built libdbus can replace the packaged one.
+if [ -n "${ASTIA_DEBUG_LIBDBUS:-}" ]; then
+    mkdir -p "$work/root/lib"
+    cp "$ASTIA_DEBUG_LIBDBUS" "$work/root/lib/libdbus-1.so.3"
+    chmod 0755 "$work/root/lib/libdbus-1.so.3"
+fi
+
 packed='mod sbin bin etc lib libexec tmp dev var root'
 (cd "$work/root" && find $packed -print |
     "$cpio" -o --format=newc --quiet) >"$work/initrd.cpio"
