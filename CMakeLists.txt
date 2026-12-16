@@ -239,10 +239,13 @@ file(GLOB_RECURSE _astia_dev_initrd_sources CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/daemond/*"
     "${CMAKE_SOURCE_DIR}/mountd/*.c"
     "${CMAKE_SOURCE_DIR}/mountd/*.h"
+    "${CMAKE_SOURCE_DIR}/devd/*"
     "${CMAKE_SOURCE_DIR}/libc/*")
 list(FILTER _astia_dev_initrd_sources EXCLUDE REGEX "/\\.git(/|$)")
 
 set(_astia_dev_initrd_archive "${_astia_dev_initrd_run}/initrd.cpio")
+file(GLOB _astia_dev_initrd_manifests CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/kernel/modules/*/module.yaml")
 set(_astia_dev_initrd_modules
     "${CMAKE_BINARY_DIR}/modules/usb/usb.km"
     "${CMAKE_BINARY_DIR}/modules/ps2-keyboard/ps2-keyboard.km"
@@ -281,6 +284,7 @@ add_custom_command(
         "${CMAKE_SOURCE_DIR}/kernel/tests/init_libc.c"
         "${CMAKE_BINARY_DIR}/kernel/tests/fixtures/boot_initrd.cpio"
         ${_astia_dev_initrd_modules}
+        ${_astia_dev_initrd_manifests}
         ${_astia_dev_initrd_sources}
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     USES_TERMINAL
