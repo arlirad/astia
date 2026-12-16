@@ -39,12 +39,16 @@ test -f "$openssh_build/etc/sshd_config" || {
     exit 1
 }
 
-mkdir -p "$stage/usr/bin" "$stage/usr/sbin" "$stage/usr/libexec" \
+mkdir -p "$stage/usr/bin" "$stage/usr/sbin" "$stage/libexec" \
     "$stage/etc/ssh" "$stage/var/empty" "$stage/run" "$stage/root" "$stage/home/user"
 cp "$openssh_build/output/ssh" "$stage/usr/bin/ssh"
 cp "$openssh_build/output/ssh-keygen" "$stage/usr/bin/ssh-keygen"
 chmod 0755 "$stage/usr/bin/ssh" "$stage/usr/bin/ssh-keygen"
 cp "$openssh_build/etc/sshd_config" "$stage/etc/ssh/sshd_config"
+# The smoke has no authd/D-Bus, and with PAM enabled the account
+# check would deny every login.  It authenticates with keys only, so
+# the PAM path (password auth) is not exercised here.
+sed -i 's/^UsePAM yes$/UsePAM no/' "$stage/etc/ssh/sshd_config"
 chmod 0644 "$stage/etc/ssh/sshd_config"
 
 for binary in sshd sshd-session; do
@@ -52,15 +56,15 @@ for binary in sshd sshd-session; do
         case "$binary" in
             sshd) cp "$openssh_build/output/$binary" "$stage/usr/sbin/sshd" ;;
             sshd-session)
-                cp "$openssh_build/output/$binary" "$stage/usr/libexec/sshd-session"
+                cp "$openssh_build/output/$binary" "$stage/libexec/sshd-session"
                 ;;
         esac
     fi
 done
 chmod 0755 "$stage/usr/bin/ssh" "$stage/usr/bin/ssh-keygen"
 [ ! -f "$stage/usr/sbin/sshd" ] || chmod 0755 "$stage/usr/sbin/sshd"
-[ ! -f "$stage/usr/libexec/sshd-session" ] ||
-    chmod 0755 "$stage/usr/libexec/sshd-session"
+[ ! -f "$stage/libexec/sshd-session" ] ||
+    chmod 0755 "$stage/libexec/sshd-session"
 chmod 0755 "$stage/var/empty" "$stage/run" "$stage/root" "$stage/home/user"
 
 if [ -n "${OPENSSH_TEST_TARGET:-}" ]; then
@@ -100,8 +104,9 @@ if [ -n "$ld_so" ]; then
 fi
 
 # The guest shell is a package binary: its shared dependencies must be in the
-# initrd too, or zsh dies in the dynamic loader before a command runs.
-for runtime in libm.so libncursesw.so.6 libtinfo.so.6; do
+# initrd too, or zsh dies in the dynamic loader before a command runs.  sshd
+# links the authd-provided libpam, which needs libdbus.
+for runtime in libm.so libncursesw.so.6 libtinfo.so.6 libpam.so.0 libdbus-1.so.3; do
     if [ -f "$openssh_build/lib/$runtime" ]; then
         mkdir -p "$stage/lib"
         cp "$openssh_build/lib/$runtime" "$stage/lib/$runtime"
