@@ -301,6 +301,7 @@ fi
     echo "dev initrd: cannot install the astia package group" >&2
     exit 1
 }
+
 # SSH is deliberately outside the astia group; the dev image installs it so
 # the machine can be reached without a VT.
 "$pkg_host" --root "$work/root" -i openssh || {
@@ -339,8 +340,22 @@ cat >"$work/root/etc/daemond/devd.yaml" <<'EOF'
 description: Device module loader
 exec: /sbin/devd
 restart: on-failure
+# The device modules appear asynchronously; units that need them order after
+# this group and wait for the ready file devd creates once the initial
+# device snapshot has been replayed.
+ready-file: /run/devd.ready
+provides:
+  - devices
 EOF
 chmod 0700 "$work/root/root"
+mkdir -p "$work/root/run/sshd"
+chmod 0755 "$work/root/run" "$work/root/run/sshd"
+# A stable machine id: libdbus otherwise generates one (with entropy) on the
+# first system bus connection, which stalls early logins for seconds.
+mkdir -p "$work/root/var/lib/dbus" "$work/root/etc"
+printf 'b7f1c2d3e4a5968778695a4b3c2d1e0f\n' >"$work/root/var/lib/dbus/machine-id"
+cp "$work/root/var/lib/dbus/machine-id" "$work/root/etc/machine-id"
+chmod 0444 "$work/root/var/lib/dbus/machine-id" "$work/root/etc/machine-id"
 # SSH: the host key and a dev authorized key are generated on the build host.
 # The packaged unit ships disabled, so enable it here.
 mkdir -p "$work/root/etc/ssh" "$work/root/var/empty"
@@ -362,6 +377,14 @@ sed -i -e 's/^PermitRootLogin no$/PermitRootLogin yes/' \
 if [ -f "$work/root/etc/daemond/disabled/sshd.yaml" ]; then
     mv "$work/root/etc/daemond/disabled/sshd.yaml" "$work/root/etc/daemond/sshd.yaml"
 fi
+# Network consumers must not race the device modules: dhcpcd needs eth0 and
+# sshd needs the socket stack, both of which appear with the device snapshot.
+for unit in dhcpcd sshd; do
+    unit_file="$work/root/etc/daemond/$unit.yaml"
+    if [ -f "$unit_file" ] && ! grep -q '^after:' "$unit_file"; then
+        printf 'after:\n  - devices\n' >>"$unit_file"
+    fi
+done
 if ! grep -q '^sshd:' "$work/root/etc/passwd" 2>/dev/null; then
     echo 'sshd:x:74:74:sshd:/var/empty:/bin/false' >>"$work/root/etc/passwd"
     echo 'sshd:x:74:' >>"$work/root/etc/group"
@@ -371,7 +394,8 @@ cat >"$work/root/bin/seed-root" <<'EOF'
 #!/bin/sh
 for i in 1 2 3 4 5; do
     printf 'root\nroot\n' | /bin/authd --passwd root && exit 0
-    sleep 1
+    spin=0
+    while [ $spin -lt 200000 ]; do spin=$((spin + 1)); done
 done
 exit 1
 EOF
@@ -381,6 +405,16 @@ description: Set the root password in the dev image
 exec: /bin/sh
 args:
   - /bin/seed-root
+restart: on-failure
+restart-limit: 2
+EOF
+# PS/2 input announces no discoverable device, so devd cannot autoload it:
+# the input set is loaded explicitly instead.
+cat >"$work/root/etc/daemond/input.yaml" <<'EOF'
+description: Static input modules
+exec: /bin/modopen
+args:
+  - /mod/ps2-keyboard.km
 restart: on-failure
 restart-limit: 2
 EOF
@@ -446,7 +480,29 @@ fi
 # The image is a system with its own package database: ship var (which holds
 # /var/pkg) so pkg -l, -r and upgrades work inside the guest, and the
 # headers the packages installed so the database matches what is on disk.
-packed='mod sbin bin etc lib libexec tmp dev var root'
+# Bring-up aid: a locally built sshd-session can replace the packaged one.
+if [ -n "${ASTIA_DEBUG_SSHD_SESSION:-}" ]; then
+    mkdir -p "$work/root/libexec"
+    cp "$ASTIA_DEBUG_SSHD_SESSION" "$work/root/libexec/sshd-session"
+    chmod 0755 "$work/root/libexec/sshd-session"
+fi
+
+# Bring-up aid: a locally built PAM shim can replace the packaged one.
+if [ -n "${ASTIA_DEBUG_LIBPAM:-}" ]; then
+    mkdir -p "$work/root/lib"
+    cp "$ASTIA_DEBUG_LIBPAM" "$work/root/lib/libpam.so.0"
+    cp "$ASTIA_DEBUG_LIBPAM" "$work/root/lib/libpam.so"
+    chmod 0755 "$work/root/lib/libpam.so.0" "$work/root/lib/libpam.so"
+fi
+
+# Bring-up aid: a locally built libdbus can replace the packaged one.
+if [ -n "${ASTIA_DEBUG_LIBDBUS:-}" ]; then
+    mkdir -p "$work/root/lib"
+    cp "$ASTIA_DEBUG_LIBDBUS" "$work/root/lib/libdbus-1.so.3"
+    chmod 0755 "$work/root/lib/libdbus-1.so.3"
+fi
+
+packed='mod sbin bin etc lib libexec tmp dev var root run'
 (cd "$work/root" && find $packed -print |
     "$cpio" -o --format=newc --quiet) >"$work/initrd.cpio"
 initrd=$("$root/toolchain/compress-initrd.sh" "$work/initrd.cpio")
