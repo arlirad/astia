@@ -340,8 +340,16 @@ cat >"$work/root/etc/daemond/devd.yaml" <<'EOF'
 description: Device module loader
 exec: /sbin/devd
 restart: on-failure
+# The device modules appear asynchronously; units that need them order after
+# this group and wait for the ready file devd creates once the initial
+# device snapshot has been replayed.
+ready-file: /run/devd.ready
+provides:
+  - devices
 EOF
 chmod 0700 "$work/root/root"
+mkdir -p "$work/root/run/sshd"
+chmod 0755 "$work/root/run" "$work/root/run/sshd"
 # A stable machine id: libdbus otherwise generates one (with entropy) on the
 # first system bus connection, which stalls early logins for seconds.
 mkdir -p "$work/root/var/lib/dbus" "$work/root/etc"
@@ -369,6 +377,14 @@ sed -i -e 's/^PermitRootLogin no$/PermitRootLogin yes/' \
 if [ -f "$work/root/etc/daemond/disabled/sshd.yaml" ]; then
     mv "$work/root/etc/daemond/disabled/sshd.yaml" "$work/root/etc/daemond/sshd.yaml"
 fi
+# Network consumers must not race the device modules: dhcpcd needs eth0 and
+# sshd needs the socket stack, both of which appear with the device snapshot.
+for unit in dhcpcd sshd; do
+    unit_file="$work/root/etc/daemond/$unit.yaml"
+    if [ -f "$unit_file" ] && ! grep -q '^after:' "$unit_file"; then
+        printf 'after:\n  - devices\n' >>"$unit_file"
+    fi
+done
 if ! grep -q '^sshd:' "$work/root/etc/passwd" 2>/dev/null; then
     echo 'sshd:x:74:74:sshd:/var/empty:/bin/false' >>"$work/root/etc/passwd"
     echo 'sshd:x:74:' >>"$work/root/etc/group"
@@ -378,7 +394,8 @@ cat >"$work/root/bin/seed-root" <<'EOF'
 #!/bin/sh
 for i in 1 2 3 4 5; do
     printf 'root\nroot\n' | /bin/authd --passwd root && exit 0
-    sleep 1
+    spin=0
+    while [ $spin -lt 200000 ]; do spin=$((spin + 1)); done
 done
 exit 1
 EOF
@@ -388,6 +405,16 @@ description: Set the root password in the dev image
 exec: /bin/sh
 args:
   - /bin/seed-root
+restart: on-failure
+restart-limit: 2
+EOF
+# PS/2 input announces no discoverable device, so devd cannot autoload it:
+# the input set is loaded explicitly instead.
+cat >"$work/root/etc/daemond/input.yaml" <<'EOF'
+description: Static input modules
+exec: /bin/modopen
+args:
+  - /mod/ps2-keyboard.km
 restart: on-failure
 restart-limit: 2
 EOF
@@ -475,7 +502,7 @@ if [ -n "${ASTIA_DEBUG_LIBDBUS:-}" ]; then
     chmod 0755 "$work/root/lib/libdbus-1.so.3"
 fi
 
-packed='mod sbin bin etc lib libexec tmp dev var root'
+packed='mod sbin bin etc lib libexec tmp dev var root run'
 (cd "$work/root" && find $packed -print |
     "$cpio" -o --format=newc --quiet) >"$work/initrd.cpio"
 initrd=$("$root/toolchain/compress-initrd.sh" "$work/initrd.cpio")
