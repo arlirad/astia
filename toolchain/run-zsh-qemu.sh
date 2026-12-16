@@ -186,6 +186,12 @@ for manifest in "$root"/kernel/modules/*/module.yaml; do
     cp "$manifest" "$work/root/mod/$(basename "$(dirname "$manifest")").yaml"
 done
 
+# An empty mod/boot switches the kernel to on-demand loading: devfs is
+# resident, and devd loads every other module as devices appear.  Filesystem
+# modules are not device-triggered, so mounting a disk image now needs an
+# explicit loader - a mount-triggered load is the follow-up.
+mkdir -p "$work/root/mod/boot"
+
 compile_flags() {
     "$clang" --target="$target" -ffreestanding -fno-pic -fno-pie \
         -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone "$@"
