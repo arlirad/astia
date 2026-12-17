@@ -56,8 +56,8 @@ the ports:
   `BOOT=virt`; launches `/init`.
 - **mips** - 32-bit MIPS generic init reaches heap, devfs, proc, scheduler,
   and dynamic loading; `/sbin/init` is next.
-- **mips64** - 64-bit MIPS Malta generic graph is compiling; three ABI blockers
-  remain.
+- **mips64** - 64-bit big-endian MIPS Malta early boot is merged; the generic
+  graph has three ABI integration blockers before `kmain_entry`.
 - **sparc** - 32-bit SPARC `sun4m`; the generic graph reaches `kmain_entry`,
   with mod/devfs and proc as current failures.
 - **sparc64** - 64-bit SPARC `sun4u` early-boot bring-up; generic graph work
