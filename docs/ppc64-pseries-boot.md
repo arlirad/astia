@@ -262,12 +262,22 @@ reaped. Current state on the `ppc64-m2` branch:
   (`SF|EE|PR|FP|ME|IR|DR`), user `r2 = 0`, SLB entries for the stack
   (index 30, VSID `0x2002c`) and image (index 31, VSID `0x2001c`), image HPTE
   `PP=1` read-only/executable and stack HPTE `PP=2` read/write, non-executable.
-- Open: a Machine Check occurs after the `rfid` and before the first `sc`
-  (no syscall is logged). On pseries the MCE is intercepted by SLOF, so the
-  original fault PC is lost; QEMU's SRR1 is only MSR bits (no ISA error-type
-  field). Next: install a user-mode fault vector, make `/init`'s first
-  instruction a stack-marker store, and compare HPTE/SLB entries for every
-  address touched on entry.
+- Open: the first user fetch raises an Instruction Storage Interrupt
+  (`vector=0x0400`, `SRR0=0x100000000`, `SRR1=0x800000004000d030`). Earlier
+  Machine Checks were a secondary cascade: exceptions taken from problem
+  state ran in real mode on the interrupted user `r1`/`r2`, which faulted at
+  a non-existent physical stack address and through the user TOC; the fatal
+  stubs now switch to a dedicated exception stack and load the kernel TOC.
+- The ISI itself is a VSID mismatch: `address_space.translate(0x100000000)`
+  searched with `want_v = 0x2001000` (segment VSID `0x2001`), while the
+  hardware SLB entry for the same ESID holds VSID `0x2001c`. Root tables
+  inherit `slb_installed` from their parent, so `activate()` can skip
+  reinstalling a segment whose SLB slot was later overwritten by another
+  root. Next fix: stop inheriting the installed flag for user-owned
+  segments (or verify the hardware entry before skipping), keeping kernel
+  segments at their low indices to avoid SLB multi-hit.
+  On pseries the MCE is intercepted by SLOF, so QEMU's SRR1 is only MSR bits
+  (no ISA error-type field).
 
 Additional ppc64 fixes in this phase: PAPR `H_PROTECT`/`H_REMOVE` argument
 order (`R4` flags, `R5` HPTE index, `R6` value), a self-deadlock in
