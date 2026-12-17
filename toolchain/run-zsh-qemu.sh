@@ -18,6 +18,7 @@ case "$arch" in
         builtins_name=libclang_rt.builtins-x86_64.a
         arch_flags=-mno-red-zone
         image_base=0x40000000
+        base_flag="-Wl,-Ttext-segment=$image_base"
         qemu_default=qemu-system-x86_64
         ;;
     aarch64)
@@ -25,6 +26,8 @@ case "$arch" in
         builtins_name=libclang_rt.builtins-aarch64.a
         arch_flags="-mno-outline-atomics -mstrict-align"
         image_base=0x50000000
+        # lld rejects -Ttext-segment; --image-base sets the same thing.
+        base_flag="-Wl,--image-base=$image_base"
         qemu_default=qemu-system-aarch64
         ;;
     *)
@@ -44,6 +47,12 @@ if [ -z "$builtins" ]; then
     exit 1
 fi
 sysroot=$zsh_build/sysroot
+# x86_64 starts the runner from the tree-built startup object; the aarch64
+# packages carry crt0.o in the libc sysroot.
+crt0=$zsh_build/astia/image/crt0.o
+if [ "$arch" = aarch64 ]; then
+    crt0=$sysroot/lib/crt0.o
+fi
 
 case "$work" in
     ''|/)
@@ -225,21 +234,21 @@ compile_flags -fno-builtin -nostdinc \
     -isystem "$resource_dir/include" -isystem "$sysroot/lib/include" \
     -c -o "$work/pty-test.o" "$root/toolchain/pty-test.c"
 compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
-    -Wl,-e,_start -Wl,-Ttext-segment=$image_base \
-    -o "$work/runner" "$zsh_build/astia/image/crt0.o" "$work/runner.o" \
+    -Wl,-e,_start $base_flag \
+    -o "$work/runner" "$crt0" "$work/runner.o" \
     "$sysroot/lib/libastia_libc.a" "$builtins"
 compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
-    -Wl,-e,_start -Wl,-Ttext-segment=$image_base \
-    -o "$work/line-reader" "$zsh_build/astia/image/crt0.o" "$work/line-reader.o" \
+    -Wl,-e,_start $base_flag \
+    -o "$work/line-reader" "$crt0" "$work/line-reader.o" \
     "$sysroot/lib/libastia_libc.a" "$builtins"
 compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
-    -Wl,-e,_start -Wl,-Ttext-segment=$image_base \
-    -o "$work/line-reader-runner" "$zsh_build/astia/image/crt0.o" \
+    -Wl,-e,_start $base_flag \
+    -o "$work/line-reader-runner" "$crt0" \
     "$work/line-reader-runner.o" "$sysroot/lib/libastia_libc.a" \
     "$builtins"
 compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
-    -Wl,-e,_start -Wl,-Ttext-segment=$image_base \
-    -o "$work/pty-test" "$zsh_build/astia/image/crt0.o" "$work/pty-test.o" \
+    -Wl,-e,_start $base_flag \
+    -o "$work/pty-test" "$crt0" "$work/pty-test.o" \
     "$sysroot/lib/libastia_libc.a" "$builtins"
 
 daemond_objects=
@@ -253,8 +262,8 @@ done
 # Keep every object quoted: the clean-build test deliberately runs in a
 # directory whose name contains a space.
 compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
-    -Wl,-e,_start -Wl,-Ttext-segment=$image_base \
-    -o "$work/daemond" "$zsh_build/astia/image/crt0.o" \
+    -Wl,-e,_start $base_flag \
+    -o "$work/daemond" "$crt0" \
     "$work/daemond-daemond.o" "$work/daemond-units.o" \
     "$work/daemond-stop.o" "$work/daemond-reply.o" \
     "$sysroot/lib/libastia_libc.a" "$builtins"
@@ -502,6 +511,42 @@ fi
 if [ "$arch" = aarch64 ]; then
     exec "$qemu" -M virt -m 128M -kernel "$kernel" -initrd "$initrd" \
         -serial stdio -display none -monitor none -no-reboot
+fi
+if [ "$arch" = aarch64 ]; then
+    # Bare-metal ELF QEMU does not put the initrd in the generated DTB, so
+    # dump QEMU's own DTB, declare the loader-placed initrd in /chosen and
+    # boot with it (same flow as kernel/scripts/run-aarch64-generic-smoke.sh).
+    initrd_address=0x48000000
+    initrd_size=$(wc -c <"$initrd")
+    initrd_end=$(printf '0x%x' $((initrd_address + initrd_size)))
+    dtc_bin=${DTC:-dtc}
+    "$qemu" \
+        -machine "virt,secure=off,virtualization=off,gic-version=3,dumpdtb=$work/base.dtb" \
+        -cpu cortex-a57 -m 256M -smp 1 -display none -monitor none -nic none
+    "$dtc_bin" -I dtb -O dts -o "$work/base.dts" "$work/base.dtb" 2>/dev/null
+    python3 - "$work/base.dts" "$initrd_address" "$initrd_end" <<'PY'
+import sys
+from pathlib import Path
+
+path, start, end = sys.argv[1], sys.argv[2], sys.argv[3]
+text = Path(path).read_text()
+at = text.find("chosen {")
+if at < 0:
+    raise SystemExit("QEMU DTB has no /chosen node")
+at = text.find("\n", at) + 1
+props = (
+    f"\t\tlinux,initrd-start = <0x0 {start}>;\n"
+    f"\t\tlinux,initrd-end = <0x0 {end}>;\n"
+)
+Path(path).write_text(text[:at] + props + text[at:])
+PY
+    "$dtc_bin" -I dts -O dtb -o "$work/initrd.dtb" "$work/base.dts" >/dev/null 2>&1
+    exec "$qemu" \
+        -machine virt,secure=off,virtualization=off,gic-version=3 \
+        -cpu cortex-a57 -m 256M -smp 1 \
+        -display none -monitor none -serial stdio -no-reboot -nic none \
+        -kernel "$kernel" -dtb "$work/initrd.dtb" \
+        -device "loader,file=$initrd,addr=$initrd_address,force-raw=on"
 fi
 exec "$qemu" -m 128M -kernel "$kernel" -initrd "$initrd" \
     -device rtl8139,netdev=net0 -netdev user,id=net0 \
