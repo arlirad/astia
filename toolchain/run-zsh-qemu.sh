@@ -244,17 +244,23 @@ compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
     "$work/daemond-stop.o" "$work/daemond-reply.o" \
     "$sysroot/lib/libastia_libc.a" "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
 
-for mountd_source in config.c mountd.c; do
+for mountd_source in config.c mountd.c provider.c; do
     compile_flags -fno-builtin -nostdinc \
         -isystem "$resource_dir/include" -isystem "$sysroot/lib/include" \
-        -I "$root/mountd" \
+        -I "$root/mountd" -I "$root/utils/astiautils/include" \
         -c -o "$work/mountd-${mountd_source%.c}.o" "$root/mountd/$mountd_source"
 done
+
+compile_flags -fno-builtin -nostdinc \
+    -isystem "$resource_dir/include" -isystem "$sysroot/lib/include" \
+    -I "$root/utils/astiautils/include" \
+    -c -o "$work/mountd-yaml.o" "$root/utils/astiautils/src/yaml.c"
 
 compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
     -Wl,-e,_start -Wl,-Ttext-segment=0x40000000 \
     -o "$work/mountd" "$zsh_build/astia/image/crt0.o" \
-    "$work/mountd-config.o" "$work/mountd-mountd.o" \
+    "$work/mountd-config.o" "$work/mountd-mountd.o" "$work/mountd-provider.o" \
+    "$work/mountd-yaml.o" \
     "$sysroot/lib/libastia_libc.a" "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
 
 # devd is a normal dynamic user program: libastiautils is only shipped as a
