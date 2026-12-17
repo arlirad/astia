@@ -8,9 +8,9 @@
 > A small, freestanding operating-system project for learning, experimentation,
 > and systems programming on QEMU.
 
-Astia is a hobby operating-system project with an x86_64 kernel, bounded
-AArch64 and ARMv7-A QEMU `virt` early-boot stages, asynchronous I/O, and a
-QEMU-first development workflow.
+Astia is a hobby operating-system project with x86_64 and AArch64 QEMU
+`virt` reference ports, additional architecture bring-up ports, asynchronous
+I/O, and a QEMU-first development workflow.
 
 - [Build the kernel](#build-and-run)
 - [Run the interactive userspace](#userspace-and-qemu-workflows)
@@ -24,18 +24,52 @@ Astia is a freestanding operating-system project. Its production target is
 x86_64, with QEMU `virt` and `pc` platform selections, both loaded through the
 x86/HVM (PVH) direct-boot ABI with `BOOT=virt`. It combines a C++20 kernel, a
 native libc and ABI, loadable device modules, and small native userspace
-programs. An AArch64 `virt` target builds a bounded early-boot stage; see
-[`docs/aarch64-virt-boot.md`](docs/aarch64-virt-boot.md).
+programs. The other ports provide architecture-specific bring-up stages or
+partial generic-graph progress; see
+[`architecture(7)`](docs/7/architecture.md) for the current boundaries.
 
 The project is under active development and is not a production-ready general
-purpose operating system. The supported x86_64 configurations are
-`ARCH=x86_64` with `PLATFORM=virt` or `pc` and `BOOT=virt`. The AArch64
-configuration is `ARCH=aarch64`, `PLATFORM=virt`, `BOOT=virt`; it stops at the
-early-boot stage and does not enter the generic kernel graph. The ARMv7
-configuration is `ARCH=armv7`, `PLATFORM=virt`, `BOOT=virt`; it builds a
-self-contained 32-bit early-boot stage (device tree, MMU, GICv2, timer,
-context switching and unprivileged mode) that does not enter the generic
-kernel graph either.
+purpose operating system. x86_64 is the production port. The remaining ports
+are supported bring-up configurations with the boundaries listed below.
+
+## Supported architecture targets
+
+The architecture roster is grouped by the ABI and review concerns shared by
+the ports:
+
+- **armv7** - `ARCH=armv7`, 32-bit ARM `virt` early boot is merged; the generic
+  graph compiles and links, with `page_map` remaining before `kmain_entry`.
+- **aarch64** - `ARCH=aarch64`, `PLATFORM=virt`, `BOOT=virt`; reference 64-bit
+  ARM port that launches `/init`. See
+  [`docs/aarch64-virt-boot.md`](docs/aarch64-virt-boot.md).
+- **ppc32** - 32-bit big-endian PowerPC `ppce500`; M2 is green and
+  `kmain_entry` reaches mod/devfs and proc failures.
+- **ppc64** - 64-bit big-endian PowerPC `pseries`; M1 reaches `kmain_entry`
+  and completes all init steps, with userspace/initrd next. The owner document
+  is `docs/ppc64-pseries-boot.md`.
+- **riscv32** - 32-bit RISC-V `virt` early-boot bring-up is green, including
+  timer and clean-shutdown smoke coverage.
+- **riscv64** - 64-bit RISC-V `virt` early boot is merged; the generic graph
+  links and needs boot-info handoff before `kmain_entry`.
+- **i686** - 32-bit x86 generic graph reaches its init sequence; an initrd is
+  still needed to launch `/init`. The owner document is
+  `docs/i686-pc-boot.md`.
+- **x86_64** - 64-bit production target with `PLATFORM=virt` or `pc` and
+  `BOOT=virt`; launches `/init`.
+- **mips** - 32-bit MIPS generic init reaches heap, devfs/mod, `/dev`, proc,
+  scheduler, and dynamic loading; the O32 initrd fixture is next before
+  `/sbin/init`.
+- **mips64** - 64-bit big-endian MIPS Malta early boot is merged; the generic
+  graph has three ABI integration blockers before `kmain_entry`.
+- **sparc** - 32-bit SPARC `sun4m`; the generic graph reaches `kmain_entry`,
+  with mod/devfs and proc as current failures.
+- **sparc64** - 64-bit SPARC `sun4u` early-boot bring-up; generic graph work
+  remains. The owner documents are `docs/sparc64-sun4u-boot.md` and
+  `docs/sparc64-roadmap.md`.
+
+The full cross-port layer and the 32-bit, 64-bit, and big-endian coordination
+groups are documented in
+[`docs/7/architecture.md`](docs/7/architecture.md).
 
 ## What Astia is not
 
@@ -60,8 +94,8 @@ experimental, or still being integrated; see
   Ethernet/IP/UDP/TCP protocol modules, USB/xHCI/HID, and a PS/2 keyboard.
 - **Initrds**: raw `newc`/`crc` cpio archives and single-member gzip or zstd
   containers.
-- **Boot paths**: x86_64 QEMU `virt`/`pc` through PVH, an AArch64 `virt`
-  early-boot stage, and an opt-in UEFI (UKI) stub.
+- **Boot paths**: x86_64 QEMU `virt`/`pc` through PVH, architecture-specific
+  QEMU bring-up stages, and an opt-in UEFI (UKI) stub.
 - **QEMU workflows**: interactive native zsh, optional GNU nano, boot tests,
   and hardware-driver fixtures.
 
@@ -157,8 +191,8 @@ cmake --build kernel/build
 The x86_64 platform selection accepts `PLATFORM=virt` or `PLATFORM=pc`; `BOOT`
 remains `virt`.
 
-Build the AArch64 `virt` early-boot stage (not a full kernel boot;
-see `docs/aarch64-virt-boot.md`):
+Build the AArch64 `virt` reference target (see
+`docs/aarch64-virt-boot.md`):
 
 ```sh
 cmake -S kernel -B kernel/build/aarch64 -G Ninja \
@@ -424,8 +458,9 @@ are documented in [`docs/ctest.md`](docs/ctest.md).
 ## Current limitations and roadmap
 
 - x86-64 `PLATFORM=virt` or `pc` with `BOOT=virt` is the supported production
-  target. The AArch64 `virt` target is a bounded early-boot stage with no full
-  kernel boot, userspace, modules, SMP, or generic IRQ/timer subsystem.
+  target. The other architecture targets are at the boundaries listed in
+  [`docs/7/architecture.md`](docs/7/architecture.md); most are bounded
+  early-boot stages without full userspace.
 - ext4 is read-write, including journal replay, legacy indirect-block
   layouts, and inline-data images. xattrs, ACLs, encryption, case folding,
   fsck, external journals, and parallel journal transactions are unsupported.
@@ -448,17 +483,15 @@ are documented in [`docs/ctest.md`](docs/ctest.md).
   registration details are not a general source-compatibility promise; rebuild
   ET_REL modules with the matching kernel.
 
-Near-term work is tracked in
-[`docs/aarch64-virt-boot.md`](docs/aarch64-virt-boot.md),
-[`docs/7/ext4.md`](docs/7/ext4.md), and
-[`kernel/README.md`](kernel/README.md): AArch64 `virt` progression beyond the
-early-boot stage, safe module-facing filesystem ownership and mount APIs,
-broader architecture and platform policy providers, and tighter
-process/AIO/mapping ownership boundaries.
+Near-term work is tracked in [`docs/7/ext4.md`](docs/7/ext4.md) and
+[`kernel/README.md`](kernel/README.md): safe module-facing filesystem
+ownership and mount APIs, broader architecture and platform policy providers,
+and tighter process/AIO/mapping ownership boundaries.
 
 ## Documentation
 
 - [Kernel guide](kernel/README.md)
+- [Architecture and porting overview](docs/7/architecture.md)
 - [Module ABI](docs/7/module.md)
 - [Versioning](docs/7/versioning.md)
 - [Signal semantics](docs/7/signals.md)
