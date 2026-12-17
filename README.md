@@ -37,20 +37,19 @@ are supported bring-up configurations with the boundaries listed below.
 The architecture roster is grouped by the ABI and review concerns shared by
 the ports:
 
-- **ARMv7-A** - `ARCH=armv7`, 32-bit ARM `virt` early boot is merged; the
-  generic graph compiles and links, with `page_map` remaining before
-  `kmain_entry`.
+- **ARMv7-A** - The ARMv7 configuration is ARCH=armv7, PLATFORM=virt, BOOT=virt on QEMU virt/Cortex-A15. Its generic graph completes the init sequence and reaches /sbin/init; launching /init awaits an ARMv7 userland/initrd. The bring-up proof smoke passes. Allwinner A10/sun4i is unsupported.
 - **aarch64** - `ARCH=aarch64`, `PLATFORM=virt`, `BOOT=virt`; reference 64-bit
   ARM port whose generic graph reaches `kmain_entry` and whose minimal
   ring-3 `/init` fixture passes. Full dev-initrd parity remains. See
   [`docs/aarch64-virt-boot.md`](docs/aarch64-virt-boot.md).
-- **ppc32** - 32-bit big-endian PowerPC `ppce500`; M1 is green and
-  `kmain_entry` runs, with heap as the first failure; M2 is in flight.
-- **ppc64** - 64-bit big-endian PowerPC `pseries`; M1 reaches `kmain_entry`
-  and completes all init steps, with userspace/initrd next. The owner document
-  is `docs/ppc64-pseries-boot.md`.
-- **riscv32** - 32-bit RISC-V `virt` early-boot bring-up is green, including
-  timer and clean-shutdown smoke coverage.
+- **ppc32** - 32-bit big-endian PowerPC `ppce500`; the generic init sequence
+  completes on the in-flight M2 branch, with `/sbin/init` not launched yet.
+- **ppc64** - 64-bit big-endian PowerPC `pseries`; the generic graph completes
+  all init steps, with userspace/initrd next. The owner document is
+  `docs/ppc64-pseries-boot.md`.
+- **riscv32** - 32-bit RISC-V `virt` early-boot bring-up is green; the
+  in-flight generic graph reaches `init result=ok`, with `/sbin/init` not
+  launched yet.
 - **riscv64** - 64-bit RISC-V `virt` early boot is merged; the generic graph
   links and needs boot-info handoff before `kmain_entry`.
 - **i686** - 32-bit x86 generic graph reaches its init sequence; an initrd is

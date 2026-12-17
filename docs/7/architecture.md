@@ -10,11 +10,11 @@ Astia currently coordinates twelve architecture ports:
 
 | Port | Coordination group | Current boundary |
 | --- | --- | --- |
-| ARMv7-A (`ARCH=armv7`) | 32-bit | Early boot merged; generic graph compiles and links, with `page_map` remaining before `kmain_entry` |
+| ARMv7-A (`ARCH=armv7`) | 32-bit | `ARCH=armv7`, `PLATFORM=virt`, `BOOT=virt` on QEMU virt/Cortex-A15; generic graph completes init and reaches `/sbin/init`; `/init` launch awaits ARMv7 userland/initrd. Bring-up proof smoke passes; Allwinner A10/sun4i unsupported |
 | `aarch64` | 64-bit | Reference QEMU `virt` port; generic graph reaches `kmain_entry` and the minimal ring-3 `/init` fixture passes; full dev-initrd parity remains |
-| `ppc32` | 32-bit, big-endian | Early boot merged; M1 is green and `kmain_entry` runs, with heap as the first failure; M2 is in flight |
-| `ppc64` | 64-bit, big-endian | M1 complete locally: generic graph reaches `kmain_entry` and all init steps complete; userspace/initrd is next |
-| `riscv32` | 32-bit | QEMU `virt` early-boot bring-up is green; timer and clean-shutdown smoke passes |
+| `ppc32` | 32-bit, big-endian | Generic init sequence completes on the in-flight M2 branch; `/sbin/init` not launched |
+| `ppc64` | 64-bit, big-endian | Generic graph completes all init steps; userspace/initrd next |
+| `riscv32` | 32-bit | Early-boot bring-up green; in-flight generic graph reaches `init result=ok`, with `/sbin/init` not launched |
 | `riscv64` | 64-bit | Early boot merged; generic graph links, with boot-info handoff needed before `kmain_entry` |
 | `i686` | 32-bit | Generic graph reaches its init sequence; an initrd is still needed to launch `/init` |
 | `x86_64` | 64-bit | Production port; launches `/init` |
