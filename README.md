@@ -45,7 +45,8 @@ the ports:
   `kmain_entry` reaches mod/devfs and proc failures.
 - **ppc64** - 64-bit big-endian PowerPC `pseries` stage through `kmain_entry`;
   userspace is next. The owner document is `docs/ppc64-pseries-boot.md`.
-- **riscv32** - 32-bit RISC-V `virt` early-boot bring-up.
+- **riscv32** - 32-bit RISC-V `virt` early-boot bring-up is green, including
+  timer and clean-shutdown smoke coverage.
 - **riscv64** - 64-bit RISC-V `virt` early boot is merged; the generic graph
   links and needs boot-info handoff before `kmain_entry`.
 - **i686** - 32-bit x86 generic graph reaches its init sequence; an initrd is
