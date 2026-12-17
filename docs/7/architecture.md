@@ -4,6 +4,105 @@
 
 `architecture - public subsystem and architecture include boundaries`
 
+## PORT ROSTER
+
+Astia currently coordinates twelve architecture ports:
+
+| Port | Coordination group | Current boundary |
+| --- | --- | --- |
+| `armv7` | 32-bit | Early boot merged; generic graph compiles and links, with `page_map` remaining before `kmain_entry` |
+| `aarch64` | 64-bit | QEMU `virt` early-boot stage |
+| `ppc32` | 32-bit, big-endian | Early boot merged; M2 is green and `kmain_entry` reaches mod/devfs and proc failures |
+| `ppc64` | 64-bit, big-endian | QEMU `pseries` stage reaching `kmain_entry`; userspace is next |
+| `riscv32` | 32-bit | QEMU `virt` early-boot bring-up |
+| `riscv64` | 64-bit | Early boot merged; generic graph links, with boot-info handoff needed before `kmain_entry` |
+| `i686` | 32-bit | Generic graph reaches its init sequence; an initrd is still needed to launch `/init` |
+| `x86_64` | 64-bit | Production port; launches `/init` |
+| `mips` | 32-bit | Generic init reaches heap, devfs, proc, scheduler, and dynamic loading; `/sbin/init` is next |
+| `mips64` | 64-bit | Malta generic graph is compiling; three ABI blockers remain |
+| `sparc` | 32-bit | Generic graph reaches `kmain_entry`; mod/devfs and proc are the current failures |
+| `sparc64` | 64-bit | QEMU `sun4u` early-boot bring-up; generic graph work remains |
+
+The coordination groups describe shared ABI and review concerns.  The
+32-bit group covers `armv7`, `ppc32`, `riscv32`, `i686`, `mips`, and `sparc`.
+The 64-bit group covers `aarch64`, `ppc64`, `riscv64`, `x86_64`, `mips64`, and
+`sparc64`.  `ppc32`, `ppc64`, and the relevant device-tree paths are also
+reviewed as big-endian ports.  A port can move from early boot to the generic
+graph and then to `/init`; the table records the current boundary rather than
+future intent.
+
+Per-port implementation details belong in the port documents.  The committed
+AArch64 reference is
+[AArch64 QEMU virt early boot](../aarch64-virt-boot.md).  The i686,
+PPC64, and SPARC64 owner documents are `docs/i686-pc-boot.md`,
+`docs/ppc64-pseries-boot.md`, `docs/sparc64-sun4u-boot.md`, and
+`docs/sparc64-roadmap.md` in their port branches and will become stable
+integration links when those port documentation changes land.  The ARMv7,
+PPC32, RISC-V, MIPS, and SPARC port documents are maintained by their port
+owners as their bring-up work lands.
+
+## SHARED PORTING LAYERS
+
+Ports share a small set of machine-independent building blocks.  The shared
+port skeleton, introduced in `f9729a73`, supplies the CMake and linker
+composition that each port wrapper specializes with a target triple,
+machine flags, and boot/platform names.  The bounded FDT core in
+`kernel/src/boot/fdt.cpp` is used by ports with a device-tree handoff; each
+platform visitor owns its address-cell, endian, and device-policy decisions.
+
+The serial layer has two reusable hardware paths.  The NS16550 implementation
+(`a5e70bfb`) handles the register-width, register-shift, and access-policy
+variants used by several ports.  The PL011 path is the `hw_serial` platform
+implementation used by the ARM `virt` stages.  A port document must state
+which console path it uses and which firmware or device-tree property
+selects it.
+
+The `timer_source` contract separates a port's clock and interrupt mechanism
+from generic timekeeping policy.  Early stages may prove a bounded timer
+window locally; a port enters the generic graph only after it supplies the
+timer, interrupt, context, memory, and platform contracts expected by that
+graph.  `common.hpp` is the shared page-geometry chain.  Ports with a
+different hardware page size select it through `ASTIA_PAGE_SIZE_OVERRIDE`
+instead of duplicating generic page-policy definitions.
+
+## TOOLCHAIN AND REVIEW POLICY
+
+The default port toolchain is Clang 23 with `ld.lld`.  A port that needs a
+backend unavailable in LLD uses the GNU cross tools under `tools/cross` and
+documents the required target, linker, and version in its port document.
+The compiler used to build a port and the pinned formatter used to review
+the source are separate requirements: source checks use `clang-format
+18.1.8` through the repository style script.
+
+Port changes are reviewed in the port branch first, then integrated with the
+shared ledger and the affected architecture group.  The merge gate covers
+the focused port smoke test, the relevant host tests, formatting and style
+checks, and the shared architecture-boundary checks.  Keep the port's
+boot-stage and roadmap document with the port change, record shared-layer
+changes in the ledger, and update this overview only when the documented
+boundary has changed.
+
+## FROM EARLY BOOT TO `/init`
+
+Bring-up is staged:
+
+1. Capture the firmware handoff and establish a port-owned stack and console.
+2. Parse the platform description, establish the minimum memory policy, and
+   prove interrupts and a timer with a bounded smoke test.
+3. Implement the generic architecture contracts: page maps, context and CPU
+   state, interrupt routing, timer source, platform facts, boot information,
+   and panic reporting.
+4. Link the generic kernel graph and run it far enough to identify the first
+   failing init step.
+5. Add the initrd handoff, userspace address-space and syscall path, ELF
+   loading, and the ABI details needed to start `/init`.
+
+The generic graph and userspace stages are intentionally separate acceptance
+points.  An early-boot marker or a successful `kmain_entry` does not claim
+that the port can launch userspace.  The owner document is authoritative for
+the exact marker sequence, smoke command, and remaining architecture
+contracts.
+
 ## PUBLIC SUBSYSTEM DEPENDENCY BOUNDARIES
 
 The architecture check covers the small set of public namespaces that already
@@ -61,9 +160,10 @@ the selected public contract.
 Architecture headers are split into two layers:
 
 * the generic tree, `kernel/include/astia/arch/`, which is visible to all code;
-* one overlay tree per port, `kernel/include/arch/x86_64/` and
+* one overlay tree per port, such as `kernel/include/arch/x86_64/` and
   `kernel/include/arch/aarch64/`, which is placed before the generic include
-  root by `kernel/CMakeLists.txt`.
+  root by `kernel/CMakeLists.txt`.  The same overlay convention applies to
+  the other ports in the roster.
 
 The include order is overlay first, generic second.  A header with the same
 `<astia/arch/...>` name in both trees therefore resolves to the selected
