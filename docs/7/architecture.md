@@ -10,17 +10,17 @@ Astia currently coordinates twelve architecture ports:
 
 | Port | Coordination group | Current boundary |
 | --- | --- | --- |
-| ARMv7-A (`ARCH=armv7`) | 32-bit | `ARCH=armv7`, `PLATFORM=virt`, `BOOT=virt` on QEMU virt/Cortex-A15; generic graph completes init and reaches `/sbin/init`; `/init` launch awaits ARMv7 userland/initrd. Bring-up proof smoke passes; Allwinner A10/sun4i unsupported |
+| ARMv7-A (`ARCH=armv7`) | 32-bit | User-mode `/init` merged (#428, `cf785766`); `ARCH=armv7`, `PLATFORM=virt`, `BOOT=virt` on QEMU virt/Cortex-A15. Bring-up proof smoke passes; Allwinner A10/sun4i unsupported |
 | `aarch64` | 64-bit | Reference QEMU `virt` port; generic graph reaches `kmain_entry` and the minimal ring-3 `/init` fixture passes; full dev-initrd parity remains |
-| `ppc32` | 32-bit, big-endian | Generic init sequence completes on the in-flight M2 branch; `/sbin/init` not launched |
-| `ppc64` | 64-bit, big-endian | Generic graph completes all init steps; userspace/initrd next |
-| `riscv32` | 32-bit | Early-boot bring-up green; in-flight generic graph reaches `init result=ok`, with `/sbin/init` not launched |
-| `riscv64` | 64-bit | Early boot merged; generic graph links, with boot-info handoff needed before `kmain_entry` |
-| `i686` | 32-bit | Generic graph reaches its init sequence; an initrd is still needed to launch `/init` |
+| `ppc32` | 32-bit, big-endian | Generic graph and user-mode init merged (#393, #430) |
+| `ppc64` | 64-bit, big-endian | M2 user mode; generic graph completes all init steps |
+| `riscv32` | 32-bit | Generic graph merged (#398); frame tables pending |
+| `riscv64` | 64-bit | Generic graph merged (#410, `dfa91a85`); boots the generic kernel and runs init |
+| `i686` | 32-bit | #421 in gate/landed for the generic kernel to userspace; superproject pin #1696 open |
 | `x86_64` | 64-bit | Production port; launches `/init` |
-| `mips` | 32-bit | Generic init reaches heap, devfs/mod, `/dev`, proc, scheduler, and dynamic loading; the O32 initrd fixture is next before `/sbin/init` |
-| `mips64` | 64-bit, big-endian | Malta early boot is merged; the generic graph has three ABI integration blockers before `kmain_entry` |
-| `sparc` | 32-bit | Generic graph reaches `kmain_entry`; mod/devfs and proc are the current failures |
+| `mips` | 32-bit | Open #429 carries user-mode init evidence; generic init reaches heap, devfs/mod, `/dev`, proc, scheduler, and dynamic loading |
+| `mips64` | 64-bit, big-endian | Malta bring-up merged (#345); init result=ok |
+| `sparc` | 32-bit | Generic kernel boots; initrd handoff in progress |
 | `sparc64` | 64-bit, big-endian | M0 early boot and M1 trap/MMU/window foundation are complete; M2 generic-graph work has not started |
 
 The coordination groups describe shared ABI and review concerns.  The
