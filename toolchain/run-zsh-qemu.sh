@@ -399,7 +399,10 @@ fi
 cat >"$work/root/bin/seed-root" <<'EOF'
 #!/bin/sh
 for i in 1 2 3 4 5; do
-    printf 'root\nroot\n' | /bin/authd --passwd root && exit 0
+    # authd moved to /sbin; older images still install it in /bin.
+    authd=/sbin/authd
+    [ -x "$authd" ] || authd=/bin/authd
+    printf 'root\nroot\n' | "$authd" --passwd root && exit 0
     spin=0
     while [ $spin -lt 200000 ]; do spin=$((spin + 1)); done
 done
