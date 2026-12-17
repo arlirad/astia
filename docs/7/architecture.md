@@ -10,9 +10,9 @@ Astia currently coordinates twelve architecture ports:
 
 | Port | Coordination group | Current boundary |
 | --- | --- | --- |
-| `armv7` | 32-bit | Early boot merged; generic graph compiles and links, with `page_map` remaining before `kmain_entry` |
-| `aarch64` | 64-bit | Reference QEMU `virt` port; launches `/init` |
-| `ppc32` | 32-bit, big-endian | Early boot merged; M2 is green and `kmain_entry` reaches mod/devfs and proc failures |
+| ARMv7-A (`ARCH=armv7`) | 32-bit | Early boot merged; generic graph compiles and links, with `page_map` remaining before `kmain_entry` |
+| `aarch64` | 64-bit | Reference QEMU `virt` port; generic graph reaches `kmain_entry` and the minimal ring-3 `/init` fixture passes; full dev-initrd parity remains |
+| `ppc32` | 32-bit, big-endian | Early boot merged; M1 is green and `kmain_entry` runs, with heap as the first failure; M2 is in flight |
 | `ppc64` | 64-bit, big-endian | M1 complete locally: generic graph reaches `kmain_entry` and all init steps complete; userspace/initrd is next |
 | `riscv32` | 32-bit | QEMU `virt` early-boot bring-up is green; timer and clean-shutdown smoke passes |
 | `riscv64` | 64-bit | Early boot merged; generic graph links, with boot-info handoff needed before `kmain_entry` |
@@ -21,7 +21,7 @@ Astia currently coordinates twelve architecture ports:
 | `mips` | 32-bit | Generic init reaches heap, devfs/mod, `/dev`, proc, scheduler, and dynamic loading; the O32 initrd fixture is next before `/sbin/init` |
 | `mips64` | 64-bit, big-endian | Malta early boot is merged; the generic graph has three ABI integration blockers before `kmain_entry` |
 | `sparc` | 32-bit | Generic graph reaches `kmain_entry`; mod/devfs and proc are the current failures |
-| `sparc64` | 64-bit | QEMU `sun4u` early-boot bring-up; generic graph work remains |
+| `sparc64` | 64-bit, big-endian | M0 early boot and M1 trap/MMU/window foundation are complete; M2 generic-graph work has not started |
 
 The coordination groups describe shared ABI and review concerns.  The
 32-bit group covers `armv7`, `ppc32`, `riscv32`, `i686`, `mips`, and `sparc`.
@@ -32,8 +32,8 @@ graph and then to `/init`; the table records the current boundary rather than
 future intent.
 
 Per-port implementation details belong in the port documents.  The committed
-AArch64 reference is
-[AArch64 QEMU virt early boot](../aarch64-virt-boot.md).  The i686,
+AArch64 reference is documented in
+`docs/aarch64-virt-boot.md`.  The i686,
 PPC64, and SPARC64 owner documents are `docs/i686-pc-boot.md`,
 `docs/ppc64-pseries-boot.md`, `docs/sparc64-sun4u-boot.md`, and
 `docs/sparc64-roadmap.md` in their port branches and will become stable
