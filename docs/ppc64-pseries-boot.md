@@ -240,6 +240,41 @@ the smoke runner accepts it and treats the marker assertions as the verdict.
   - The initrd comes from the SLOF handoff registers `r3`/`r4`
     (start/end), validated against the DTB memory map.
 
+## M2 status: user mode and init
+
+The generic pseries kernel now reaches userspace, but `/init` is not yet
+reaped. Current state on the `ppc64-m2` branch:
+
+- The generic graph boots (`kmain_entry`), all init steps complete, and the
+  heap is mapped through the hash-MMU page map.
+- The resident devfs is linked into the kernel and run in the kernel TOC,
+  because the ppc64 ET_REL loader cannot execute it reliably yet
+  (astiakrn#422). Its namespace-scope polymorphic objects use aligned
+  placement-new storage: the kernel never runs `.init_array` constructors.
+- The initrd bounds come from the DTB `/chosen` (`linux,initrd-start/end`);
+  the SLOF `r3`/`r4` registers are only a fallback.
+- The user-mode foundation works: `EM_PPC64` ELF64 loading, a user context
+  with the ELFv2 resume image, `sc` entry/return with the Astia ABI
+  (`r0` number, `r3`-`r8` arguments, `r3` return, `CR0.SO` error), and
+  decrementer interrupts delivered in user mode. `/init` is launched
+  (`init launched pid=1`).
+- Verified at the `rfid` into user mode: `SRR1 = 0x800000000000d030`
+  (`SF|EE|PR|FP|ME|IR|DR`), user `r2 = 0`, SLB entries for the stack
+  (index 30, VSID `0x2002c`) and image (index 31, VSID `0x2001c`), image HPTE
+  `PP=1` read-only/executable and stack HPTE `PP=2` read/write, non-executable.
+- Open: a Machine Check occurs after the `rfid` and before the first `sc`
+  (no syscall is logged). On pseries the MCE is intercepted by SLOF, so the
+  original fault PC is lost; QEMU's SRR1 is only MSR bits (no ISA error-type
+  field). Next: install a user-mode fault vector, make `/init`'s first
+  instruction a stack-marker store, and compare HPTE/SLB entries for every
+  address touched on entry.
+
+Additional ppc64 fixes in this phase: PAPR `H_PROTECT`/`H_REMOVE` argument
+order (`R4` flags, `R5` HPTE index, `R6` value), a self-deadlock in
+`page_map::translate` (parent walk under the non-recursive `global_lock`),
+PPC64 relocation constants, and user SLB indices allocated below 32
+(POWER9-class CPUs have 32 SLB entries).
+
 ## Known gaps
 
 - **NS16550 exercise**: the shared header-only
@@ -263,5 +298,7 @@ the smoke runner accepts it and treats the marker assertions as the verdict.
 - **XICS**: external interrupts are installed as a fatal vector only. The
   XICS hcalls (`H_XIRR`, `H_CPPR`, `H_EOI`, `H_IPI`) are not driven yet and
   are kept separate from the decrementer source.
-- No SMP, scheduler, processes, userspace, modules or generic kernel graph on
-  ppc64 yet.
+- SMP beyond the boot CPU, full libc-based userspace, signals, complete
+  per-process isolation, console RX and the ET_REL module path remain open.
+  The generic graph, scheduler, processes and a first userspace entry are
+  now present.
