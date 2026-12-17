@@ -37,33 +37,34 @@ are supported bring-up configurations with the boundaries listed below.
 The architecture roster is grouped by the ABI and review concerns shared by
 the ports:
 
-- **ARMv7-A** - The ARMv7 configuration is ARCH=armv7, PLATFORM=virt, BOOT=virt on QEMU virt/Cortex-A15. Its generic graph completes the init sequence and reaches /sbin/init; launching /init awaits an ARMv7 userland/initrd. The bring-up proof smoke passes. Allwinner A10/sun4i is unsupported.
+- **ARMv7-A** - User-mode `/init` merged (#428, `cf785766`); `ARCH=armv7`,
+  `PLATFORM=virt`, `BOOT=virt` on QEMU virt/Cortex-A15. Bring-up proof smoke
+  passes; Allwinner A10/sun4i is unsupported.
 - **aarch64** - `ARCH=aarch64`, `PLATFORM=virt`, `BOOT=virt`; reference 64-bit
   ARM port whose generic graph reaches `kmain_entry` and whose minimal
   ring-3 `/init` fixture passes. Full dev-initrd parity remains. See
   [`docs/aarch64-virt-boot.md`](docs/aarch64-virt-boot.md).
-- **ppc32** - 32-bit big-endian PowerPC `ppce500`; the generic init sequence
-  completes on the in-flight M2 branch, with `/sbin/init` not launched yet.
-- **ppc64** - 64-bit big-endian PowerPC `pseries`; the generic graph completes
-  all init steps, with userspace/initrd next. The owner document is
+- **ppc32** - 32-bit big-endian PowerPC `ppce500`; generic graph and user-mode
+  init merged (#393, #430).
+- **ppc64** - 64-bit big-endian PowerPC `pseries`; M2 user mode, with the
+  generic graph completing all init steps. The owner document is
   `docs/ppc64-pseries-boot.md`.
-- **riscv32** - 32-bit RISC-V `virt` early-boot bring-up is green; the
-  in-flight generic graph reaches `init result=ok`, with `/sbin/init` not
-  launched yet.
-- **riscv64** - 64-bit RISC-V `virt` early boot is merged; the generic graph
-  links and needs boot-info handoff before `kmain_entry`.
-- **i686** - 32-bit x86 generic graph reaches its init sequence; an initrd is
-  still needed to launch `/init`. The owner document is
+- **riscv32** - 32-bit RISC-V `virt`; generic graph merged (#398), with frame
+  tables pending.
+- **riscv64** - 64-bit RISC-V `virt`; generic graph merged (#410,
+  `dfa91a85`) and boots the generic kernel to init.
+- **i686** - 32-bit x86; #421 in gate/landed for the generic kernel to
+  userspace, with superproject pin #1696 open. The owner document is
   `docs/i686-pc-boot.md`.
 - **x86_64** - 64-bit production target with `PLATFORM=virt` or `pc` and
   `BOOT=virt`; launches `/init`.
-- **mips** - 32-bit MIPS generic init reaches heap, devfs/mod, `/dev`, proc,
-  scheduler, and dynamic loading; the O32 initrd fixture is next before
-  `/sbin/init`.
-- **mips64** - 64-bit big-endian MIPS Malta early boot is merged; the generic
-  graph has three ABI integration blockers before `kmain_entry`.
-- **sparc** - 32-bit SPARC `sun4m`; the generic graph reaches `kmain_entry`,
-  with mod/devfs and proc as current failures.
+- **mips** - 32-bit MIPS; open #429 carries user-mode init evidence, while the
+  generic init path reaches heap, devfs/mod, `/dev`, proc, scheduler, and
+  dynamic loading.
+- **mips64** - 64-bit big-endian MIPS Malta; bring-up merged (#345), with init
+  result=ok.
+- **sparc** - 32-bit SPARC `sun4m`; the generic kernel boots, with initrd
+  handoff in progress.
 - **sparc64** - 64-bit big-endian SPARC `sun4u`; M0 early boot and the M1
   trap/MMU/window foundation are complete, while M2 generic-graph work has not
   started. The owner documents are `docs/sparc64-sun4u-boot.md` and
