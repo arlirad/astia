@@ -11,11 +11,48 @@ clean_build=${ASTIA_CLEAN_BUILD:-0}
 line_reader=${ASTIA_LINE_READER:-0}
 build_only=${ASTIA_ZSH_BUILD_ONLY:-0}
 clang=${CLANG:-clang}
-qemu=${QEMU:-qemu-system-x86_64}
+arch=${ASTIA_ARCH:-x86_64}
+case "$arch" in
+    x86_64)
+        target=x86_64-unknown-elf
+        builtins_name=libclang_rt.builtins-x86_64.a
+        arch_flags=-mno-red-zone
+        image_base=0x40000000
+        base_flag="-Wl,-Ttext-segment=$image_base"
+        qemu_default=qemu-system-x86_64
+        ;;
+    aarch64)
+        target=aarch64-unknown-elf
+        builtins_name=libclang_rt.builtins-aarch64.a
+        arch_flags="-mno-outline-atomics -mstrict-align"
+        image_base=0x50000000
+        # lld rejects -Ttext-segment; --image-base sets the same thing.
+        base_flag="-Wl,--image-base=$image_base"
+        qemu_default=qemu-system-aarch64
+        ;;
+    *)
+        echo "run-zsh-qemu: unknown ASTIA_ARCH '$arch'" >&2
+        exit 1
+        ;;
+esac
+qemu=${QEMU:-$qemu_default}
 cpio=${ASTIA_CPIO:-cpio}
-target=x86_64-unknown-elf
 resource_dir=$("$clang" --target="$target" -print-resource-dir)
+builtins=$(find "$resource_dir" -name "$builtins_name" -print -quit)
+if [ -z "$builtins" ] && [ "$arch" = aarch64 ]; then
+    builtins=$(aarch64-linux-gnu-gcc -print-libgcc-file-name)
+fi
+if [ -z "$builtins" ]; then
+    echo "run-zsh-qemu: clang compiler builtins not found below $resource_dir" >&2
+    exit 1
+fi
 sysroot=$zsh_build/sysroot
+# x86_64 starts the runner from the tree-built startup object; the aarch64
+# packages carry crt0.o in the libc sysroot.
+crt0=$zsh_build/astia/image/crt0.o
+if [ "$arch" = aarch64 ]; then
+    crt0=$sysroot/lib/crt0.o
+fi
 
 case "$work" in
     ''|/)
@@ -157,7 +194,7 @@ fi
 
 rm -rf "$work"
 mkdir -p "$work/root/sbin" "$work/root/bin" "$work/root/etc" "$work/root/mod" \
-    "$work/root/tmp" "$work/root/dev" "$work/root/root"
+    "$work/root/tmp" "$work/root/dev"
 
 (cd "$work/root" && "$cpio" -id --quiet --no-absolute-filenames) <"$base_initrd"
 
@@ -179,22 +216,9 @@ if [ -n "${ASTIA_DEV_INITRD_MODULES:-}" ]; then
     IFS=$old_ifs
 fi
 
-# devd matches a device against these manifests; the file stem is the module
-# name, so flatten the per-module directories into /mod.
-for manifest in "$root"/kernel/modules/*/module.yaml; do
-    [ -f "$manifest" ] || continue
-    cp "$manifest" "$work/root/mod/$(basename "$(dirname "$manifest")").yaml"
-done
-
-# An empty mod/boot switches the kernel to on-demand loading: devfs is
-# resident, and devd loads every other module as devices appear.  Filesystem
-# modules are not device-triggered, so mounting a disk image now needs an
-# explicit loader - a mount-triggered load is the follow-up.
-mkdir -p "$work/root/mod/boot"
-
 compile_flags() {
     "$clang" --target="$target" -ffreestanding -fno-pic -fno-pie \
-        -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone "$@"
+        -fno-stack-protector -fno-asynchronous-unwind-tables $arch_flags "$@"
 }
 
 compile_flags -fno-builtin -nostdinc \
@@ -210,22 +234,22 @@ compile_flags -fno-builtin -nostdinc \
     -isystem "$resource_dir/include" -isystem "$sysroot/lib/include" \
     -c -o "$work/pty-test.o" "$root/toolchain/pty-test.c"
 compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
-    -Wl,-e,_start -Wl,-Ttext-segment=0x40000000 \
-    -o "$work/runner" "$zsh_build/astia/image/crt0.o" "$work/runner.o" \
-    "$sysroot/lib/libastia_libc.a" "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
+    -Wl,-e,_start $base_flag \
+    -o "$work/runner" "$crt0" "$work/runner.o" \
+    "$sysroot/lib/libastia_libc.a" "$builtins"
 compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
-    -Wl,-e,_start -Wl,-Ttext-segment=0x40000000 \
-    -o "$work/line-reader" "$zsh_build/astia/image/crt0.o" "$work/line-reader.o" \
-    "$sysroot/lib/libastia_libc.a" "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
+    -Wl,-e,_start $base_flag \
+    -o "$work/line-reader" "$crt0" "$work/line-reader.o" \
+    "$sysroot/lib/libastia_libc.a" "$builtins"
 compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
-    -Wl,-e,_start -Wl,-Ttext-segment=0x40000000 \
-    -o "$work/line-reader-runner" "$zsh_build/astia/image/crt0.o" \
+    -Wl,-e,_start $base_flag \
+    -o "$work/line-reader-runner" "$crt0" \
     "$work/line-reader-runner.o" "$sysroot/lib/libastia_libc.a" \
-    "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
+    "$builtins"
 compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
-    -Wl,-e,_start -Wl,-Ttext-segment=0x40000000 \
-    -o "$work/pty-test" "$zsh_build/astia/image/crt0.o" "$work/pty-test.o" \
-    "$sysroot/lib/libastia_libc.a" "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
+    -Wl,-e,_start $base_flag \
+    -o "$work/pty-test" "$crt0" "$work/pty-test.o" \
+    "$sysroot/lib/libastia_libc.a" "$builtins"
 
 daemond_objects=
 for daemond_source in daemond.c units.c stop.c reply.c; do
@@ -238,43 +262,11 @@ done
 # Keep every object quoted: the clean-build test deliberately runs in a
 # directory whose name contains a space.
 compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
-    -Wl,-e,_start -Wl,-Ttext-segment=0x40000000 \
-    -o "$work/daemond" "$zsh_build/astia/image/crt0.o" \
+    -Wl,-e,_start $base_flag \
+    -o "$work/daemond" "$crt0" \
     "$work/daemond-daemond.o" "$work/daemond-units.o" \
     "$work/daemond-stop.o" "$work/daemond-reply.o" \
-    "$sysroot/lib/libastia_libc.a" "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
-
-for mountd_source in config.c mountd.c; do
-    compile_flags -fno-builtin -nostdinc \
-        -isystem "$resource_dir/include" -isystem "$sysroot/lib/include" \
-        -I "$root/mountd" \
-        -c -o "$work/mountd-${mountd_source%.c}.o" "$root/mountd/$mountd_source"
-done
-
-compile_flags -nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie \
-    -Wl,-e,_start -Wl,-Ttext-segment=0x40000000 \
-    -o "$work/mountd" "$zsh_build/astia/image/crt0.o" \
-    "$work/mountd-config.o" "$work/mountd-mountd.o" \
-    "$sysroot/lib/libastia_libc.a" "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
-
-# devd is a normal dynamic user program: libastiautils is only shipped as a
-# shared library, and the package set installs it at runtime.
-for devd_source in devd.c match.c module.c netlink.c rules.c; do
-    "$clang" --target="$target" -ffreestanding -fno-builtin -fPIE \
-        -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone \
-        -nostdinc -isystem "$resource_dir/include" \
-        -isystem "$sysroot/lib/include" -isystem "$sysroot/include" \
-        -I "$root/devd" -Wall -Wextra -Werror \
-        -c -o "$work/devd-${devd_source%.c}.o" "$root/devd/$devd_source"
-done
-
-"$clang" --target="$target" -ffreestanding -fno-builtin -fPIE \
-    -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone \
-    -nostdlib -Wl,-Bdynamic -Wl,-pie -Wl,-e,_start \
-    -Wl,--dynamic-linker=/lib/ld.astia.so -Wl,-rpath-link,"$sysroot/lib" \
-    -o "$work/devd" "$zsh_build/astia/image/crt0.o" "$work"/devd-*.o \
-    "$sysroot/lib/libc.so" -L"$sysroot/lib" -lastiautils \
-    "$resource_dir/lib/linux/libclang_rt.builtins-x86_64.a"
+    "$sysroot/lib/libastia_libc.a" "$builtins"
 
 
 # The userspace toolset comes from the package repository, delivered exactly
@@ -296,32 +288,23 @@ if [ -z "$guest_repo" ]; then
     esac
 fi
 
-"$pkg_host" --root "$work/root" --arch x86_64 -s --repo "$package_repo"
-"$pkg_host" --root "$work/root" -i astia || {
+"$pkg_host" --root "$work/root" --arch "$arch" -s --repo "$package_repo"
+"$pkg_host" --root "$work/root" --arch "$arch" -i astia || {
     echo "dev initrd: cannot install the astia package group" >&2
     exit 1
 }
 
-# SSH is deliberately outside the astia group; the dev image installs it so
-# the machine can be reached without a VT.
-"$pkg_host" --root "$work/root" -i openssh || {
-    echo "dev initrd: cannot install openssh" >&2
-    exit 1
-}
-
-# This initrd boots the kernel passed to QEMU and the tree's init, daemond and
-# mountd builds, so drop the packaged copies and overlay the tree files.  The
-# state then describes exactly what the image contains.
-for package in kernel init daemond mountd; do
-    "$pkg_host" --root "$work/root" -r "$package" || {
+# This initrd boots the kernel passed to QEMU and the tree's init and daemond
+# builds, so drop the packaged copies and overlay the tree files.  The state
+# then describes exactly what the image contains.
+for package in kernel init daemond; do
+    "$pkg_host" --root "$work/root" --arch "$arch" -r "$package" || {
         echo "dev initrd: cannot remove packaged $package" >&2
         exit 1
     }
 done
 
 cp "$work/daemond" "$work/root/sbin/daemond"
-cp "$work/mountd" "$work/root/sbin/mountd"
-cp "$work/devd" "$work/root/sbin/devd"
 cp "$work/runner" "$work/root/sbin/init"
 if [ "$line_reader" = 1 ]; then
     cp "$work/line-reader-runner" "$work/root/sbin/init"
@@ -335,100 +318,7 @@ for runtime in "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"; do
         exit 1
     fi
 done
-mkdir -p "$work/root/etc/daemond" "$work/root/etc/mountd"
-cat >"$work/root/etc/daemond/devd.yaml" <<'EOF'
-description: Device module loader
-exec: /sbin/devd
-restart: on-failure
-# The device modules appear asynchronously; units that need them order after
-# this group and wait for the ready file devd creates once the initial
-# device snapshot has been replayed.
-ready-file: /run/devd.ready
-provides:
-  - devices
-EOF
-chmod 0700 "$work/root/root"
-mkdir -p "$work/root/run/sshd"
-chmod 0755 "$work/root/run" "$work/root/run/sshd"
-# A stable machine id: libdbus otherwise generates one (with entropy) on the
-# first system bus connection, which stalls early logins for seconds.
-mkdir -p "$work/root/var/lib/dbus" "$work/root/etc"
-printf 'b7f1c2d3e4a5968778695a4b3c2d1e0f\n' >"$work/root/var/lib/dbus/machine-id"
-cp "$work/root/var/lib/dbus/machine-id" "$work/root/etc/machine-id"
-chmod 0444 "$work/root/var/lib/dbus/machine-id" "$work/root/etc/machine-id"
-# SSH: the host key and a dev authorized key are generated on the build host.
-# The packaged unit ships disabled, so enable it here.
-mkdir -p "$work/root/etc/ssh" "$work/root/var/empty"
-chmod 0700 "$work/root/var/empty"
-if [ ! -f "$work/root/etc/ssh/ssh_host_ed25519_key" ]; then
-    ssh-keygen -q -t ed25519 -N '' -f "$work/root/etc/ssh/ssh_host_ed25519_key"
-fi
-chmod 0600 "$work/root/etc/ssh/ssh_host_ed25519_key"
-if [ ! -f "$work/ssh-dev-key" ]; then
-    ssh-keygen -q -t ed25519 -N '' -f "$work/ssh-dev-key"
-fi
-cp "$work/ssh-dev-key.pub" "$work/root/etc/ssh/authorized_keys"
-chmod 0644 "$work/root/etc/ssh/authorized_keys"
-echo "dev ssh key: $work/ssh-dev-key" >&2
-# Dev image: allow root (password seeded by seed-root) and the user account.
-sed -i -e 's/^PermitRootLogin no$/PermitRootLogin yes/' \
-    -e 's/^AllowUsers .*$/AllowUsers root user/' \
-    "$work/root/etc/ssh/sshd_config"
-if [ -f "$work/root/etc/daemond/disabled/sshd.yaml" ]; then
-    mv "$work/root/etc/daemond/disabled/sshd.yaml" "$work/root/etc/daemond/sshd.yaml"
-fi
-# Network consumers must not race the device modules: dhcpcd needs eth0 and
-# sshd needs the socket stack, both of which appear with the device snapshot.
-for unit in dhcpcd sshd; do
-    unit_file="$work/root/etc/daemond/$unit.yaml"
-    if [ -f "$unit_file" ] && ! grep -q '^after:' "$unit_file"; then
-        printf 'after:\n  - devices\n' >>"$unit_file"
-    fi
-done
-if ! grep -q '^sshd:' "$work/root/etc/passwd" 2>/dev/null; then
-    echo 'sshd:x:74:74:sshd:/var/empty:/bin/false' >>"$work/root/etc/passwd"
-    echo 'sshd:x:74:' >>"$work/root/etc/group"
-fi
-# Dev image convenience: set the root password to "root" once authd is up.
-cat >"$work/root/bin/seed-root" <<'EOF'
-#!/bin/sh
-for i in 1 2 3 4 5; do
-    printf 'root\nroot\n' | /bin/authd --passwd root && exit 0
-    spin=0
-    while [ $spin -lt 200000 ]; do spin=$((spin + 1)); done
-done
-exit 1
-EOF
-chmod 0755 "$work/root/bin/seed-root"
-cat >"$work/root/etc/daemond/seed-root.yaml" <<'EOF'
-description: Set the root password in the dev image
-exec: /bin/sh
-args:
-  - /bin/seed-root
-restart: on-failure
-restart-limit: 2
-EOF
-# PS/2 input announces no discoverable device, so devd cannot autoload it:
-# the input set is loaded explicitly instead.
-cat >"$work/root/etc/daemond/input.yaml" <<'EOF'
-description: Static input modules
-exec: /bin/modopen
-args:
-  - /mod/ps2-keyboard.km
-restart: on-failure
-restart-limit: 2
-EOF
-# /tmp is mounted by mountd now, not by the kernel.  The directory ships in
-# the archive; this entry gives it a tmpfs with the usual sticky mode.
-cat >"$work/root/etc/mountd/00-tmp.yaml" <<'EOF'
-description: volatile temporary files
-type: tmpfs
-target: /tmp
-source: nodes=256
-create: yes
-mode: 1777
-required: yes
-EOF
+mkdir -p "$work/root/etc/daemond"
 # The resolver reads /etc/hosts; ship localhost so the guest can resolve it
 # even when the libc fallback is not available.
 cat >"$work/root/etc/hosts" <<'EOF'
@@ -449,17 +339,6 @@ repos:
     url: ${guest_repo}
 EOF
 fi
-# Administrator hook: installing or upgrading the kernel package rebuilds the
-# unified kernel image from /etc/uki.yaml.  Hooks are administrator config by
-# design, so the image provides this one rather than a package archive.
-mkdir -p "$work/root/etc/pkg/hooks"
-cat >"$work/root/etc/pkg/hooks/uki.yaml" <<'EOF'
-description: rebuild the unified kernel image
-command: ukify
-on:
-  - kernel
-EOF
-chmod 0644 "$work/root/etc/pkg/hooks/uki.yaml"
 
 if [ -n "$dev_initrd_build_root" ]; then
     ASTIA_USERSPACE_CACHE=${ASTIA_USERSPACE_CACHE:-$dev_initrd_build_root/userspace/cache} \
@@ -477,32 +356,10 @@ if command -v readelf >/dev/null 2>&1; then
         exit 1
     }
 fi
-# The image is a system with its own package database: ship var (which holds
-# /var/pkg) so pkg -l, -r and upgrades work inside the guest, and the
-# headers the packages installed so the database matches what is on disk.
-# Bring-up aid: a locally built sshd-session can replace the packaged one.
-if [ -n "${ASTIA_DEBUG_SSHD_SESSION:-}" ]; then
-    mkdir -p "$work/root/libexec"
-    cp "$ASTIA_DEBUG_SSHD_SESSION" "$work/root/libexec/sshd-session"
-    chmod 0755 "$work/root/libexec/sshd-session"
-fi
-
-# Bring-up aid: a locally built PAM shim can replace the packaged one.
-if [ -n "${ASTIA_DEBUG_LIBPAM:-}" ]; then
-    mkdir -p "$work/root/lib"
-    cp "$ASTIA_DEBUG_LIBPAM" "$work/root/lib/libpam.so.0"
-    cp "$ASTIA_DEBUG_LIBPAM" "$work/root/lib/libpam.so"
-    chmod 0755 "$work/root/lib/libpam.so.0" "$work/root/lib/libpam.so"
-fi
-
-# Bring-up aid: a locally built libdbus can replace the packaged one.
-if [ -n "${ASTIA_DEBUG_LIBDBUS:-}" ]; then
-    mkdir -p "$work/root/lib"
-    cp "$ASTIA_DEBUG_LIBDBUS" "$work/root/lib/libdbus-1.so.3"
-    chmod 0755 "$work/root/lib/libdbus-1.so.3"
-fi
-
-packed='mod sbin bin etc lib libexec tmp dev var root run'
+# The image is a system with its own package database: ship .pkg so pkg list,
+# remove and upgrades work inside the guest, and the headers the packages
+# installed so the database matches what is on disk.
+packed='mod sbin bin etc lib tmp dev var .pkg'
 (cd "$work/root" && find $packed -print |
     "$cpio" -o --format=newc --quiet) >"$work/initrd.cpio"
 initrd=$("$root/toolchain/compress-initrd.sh" "$work/initrd.cpio")
@@ -516,6 +373,46 @@ echo "Starting Astia zsh interactive session; type exit to stop QEMU." >&2
 if [ ! -t 0 ]; then
     echo "run-zsh-qemu.sh: stdin is not a terminal; zsh will see a console hangup." >&2
     echo "Use a real terminal or -serial pty." >&2
+fi
+if [ "$arch" = aarch64 ]; then
+    exec "$qemu" -M virt -m 128M -kernel "$kernel" -initrd "$initrd" \
+        -serial stdio -display none -monitor none -no-reboot
+fi
+if [ "$arch" = aarch64 ]; then
+    # Bare-metal ELF QEMU does not put the initrd in the generated DTB, so
+    # dump QEMU's own DTB, declare the loader-placed initrd in /chosen and
+    # boot with it (same flow as kernel/scripts/run-aarch64-generic-smoke.sh).
+    initrd_address=0x48000000
+    initrd_size=$(wc -c <"$initrd")
+    initrd_end=$(printf '0x%x' $((initrd_address + initrd_size)))
+    dtc_bin=${DTC:-dtc}
+    "$qemu" \
+        -machine "virt,secure=off,virtualization=off,gic-version=3,dumpdtb=$work/base.dtb" \
+        -cpu cortex-a57 -m 256M -smp 1 -display none -monitor none -nic none
+    "$dtc_bin" -I dtb -O dts -o "$work/base.dts" "$work/base.dtb" 2>/dev/null
+    python3 - "$work/base.dts" "$initrd_address" "$initrd_end" <<'PY'
+import sys
+from pathlib import Path
+
+path, start, end = sys.argv[1], sys.argv[2], sys.argv[3]
+text = Path(path).read_text()
+at = text.find("chosen {")
+if at < 0:
+    raise SystemExit("QEMU DTB has no /chosen node")
+at = text.find("\n", at) + 1
+props = (
+    f"\t\tlinux,initrd-start = <0x0 {start}>;\n"
+    f"\t\tlinux,initrd-end = <0x0 {end}>;\n"
+)
+Path(path).write_text(text[:at] + props + text[at:])
+PY
+    "$dtc_bin" -I dts -O dtb -o "$work/initrd.dtb" "$work/base.dts" >/dev/null 2>&1
+    exec "$qemu" \
+        -machine virt,secure=off,virtualization=off,gic-version=3 \
+        -cpu cortex-a57 -m 256M -smp 1 \
+        -display none -monitor none -serial stdio -no-reboot -nic none \
+        -kernel "$kernel" -dtb "$work/initrd.dtb" \
+        -device "loader,file=$initrd,addr=$initrd_address,force-raw=on"
 fi
 exec "$qemu" -m 128M -kernel "$kernel" -initrd "$initrd" \
     -device rtl8139,netdev=net0 -netdev user,id=net0 \
