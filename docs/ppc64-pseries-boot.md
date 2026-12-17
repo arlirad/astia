@@ -262,32 +262,30 @@ reaped. Current state on the `ppc64-m2` branch:
   (`SF|EE|PR|FP|ME|IR|DR`), user `r2 = 0`, SLB entries for the stack
   (index 30, VSID `0x2002c`) and image (index 31, VSID `0x2001c`), image HPTE
   `PP=1` read-only/executable and stack HPTE `PP=2` read/write, non-executable.
-- Open: the first user fetch raises an Instruction Storage Interrupt
-  (`vector=0x0400`, `SRR0=0x100000000`, `SRR1=0x800000004000d030`). Earlier
-  Machine Checks were a secondary cascade: exceptions taken from problem
-  state ran in real mode on the interrupted user `r1`/`r2`, which faulted at
-  a non-existent physical stack address and through the user TOC; the fatal
-  stubs now switch to a dedicated exception stack and load the kernel TOC.
-- The ISI itself is a VSID mismatch, now measured at both ends:
-  `address_space.translate(0x100000000)` searches with `want_v = 0x2001000`
-  (segment VSID `0x2001`), and the HPTE group for that AVPN contains no
-  matching entry; meanwhile the only non-kernel `activate()` recorded came
-  from a *different* root (`0x9cc288`), which installed VSID `0x2001c` at SLB
-  slot 31. Root tables inherit `slb_installed` from their parent, so a
-  process map can be activated without its own segments being installed, and
-  another address space's SLB slots then shadow it.
-  Next fix: make activation install the segments of the map that will run
-  (never inherit the installed flag for user-owned segments; verify the
-  hardware entry before skipping), keeping kernel segments at low indices to
-  avoid SLB multi-hit.
-  Per PowerISA, an SLB miss raises the Instruction Segment Interrupt
-  (`0x380`), while the observed `0x400` ISI means the SLB matched and the
-  HPTE lookup failed - consistent with the measured VSID split.
-  On pseries the MCE is intercepted by SLOF, so QEMU's SRR1 is only MSR bits
-  (no ISA error-type field).
+- Resolved: the first user fetch ISI was the image HPTE being removed by our
+  own kernel. `page_map.cpp` used `h_remove = 0x01` / `h_protect = 0x04`,
+  while PAPR defines `H_REMOVE = 0x04` and `H_PROTECT = 0x18`, so
+  `protect_4k` during `finalize_image_mapping` actually issued H_REMOVE and
+  deleted the entry HPTE (measured: `V=0x2001041 R=...` before the call,
+  `V=0x40 R=0` after, while the HPTE had been verified present immediately
+  after H_ENTER). The same mix-up meant `unmap` never removed anything.
+  `H_PROTECT` also takes the new protection bits in `R4` (its layout mirrors
+  the HPTE R word) with `R6` carrying the AVPN, so `protect_4k` now maps
+  `new_r` into the flags operand. The earlier VSID-mismatch readings were
+  downstream of the removed HPTE.
+- After that fix `/init` executed and its first `sc` took a Machine Check:
+  the `sc` exception leaves `MSR[IR|DR]` clear, so the 0xC00 entry runs in
+  real mode, but it switched `r1` to the thread's kernel stack - a heap
+  address above the 512 MiB RAM window (`0x205f9b90`) - and the store
+  transaction failed. `__ppc64_syscall_stack_top` was also only initialized
+  by the staged M2 user test. `cpu::set_kernel_stack` now publishes the
+  running thread's stack top and the entry re-enables translation (the entry
+  code itself is in the identity-mapped low segment) before switching to it.
+- M2 acceptance: `run-ppc64-init-smoke.sh` passes - `init launched pid=1`
+  and `init exited pid=1 status=23040` (the test init's magic `0x5a` exit
+  code), with the M0 smoke still green.
 
-Additional ppc64 fixes in this phase: PAPR `H_PROTECT`/`H_REMOVE` argument
-order (`R4` flags, `R5` HPTE index, `R6` value), a self-deadlock in
+Additional ppc64 fixes in this phase: a self-deadlock in
 `page_map::translate` (parent walk under the non-recursive `global_lock`),
 PPC64 relocation constants, and user SLB indices allocated below 32
 (POWER9-class CPUs have 32 SLB entries).
