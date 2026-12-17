@@ -11,7 +11,7 @@ Astia currently coordinates twelve architecture ports:
 | Port | Coordination group | Current boundary |
 | --- | --- | --- |
 | `armv7` | 32-bit | Early boot merged; generic graph compiles and links, with `page_map` remaining before `kmain_entry` |
-| `aarch64` | 64-bit | QEMU `virt` early-boot stage |
+| `aarch64` | 64-bit | Reference QEMU `virt` port; launches `/init` |
 | `ppc32` | 32-bit, big-endian | Early boot merged; M2 is green and `kmain_entry` reaches mod/devfs and proc failures |
 | `ppc64` | 64-bit, big-endian | M1 complete locally: generic graph reaches `kmain_entry` and all init steps complete; userspace/initrd is next |
 | `riscv32` | 32-bit | QEMU `virt` early-boot bring-up is green; timer and clean-shutdown smoke passes |
@@ -200,12 +200,10 @@ architecture name, starts with `<arch>-` or `<arch>_`, or ends with
   `astia/arch/aarch64/user_layout.hpp`.  It is recorded with a reason in the
   test's allowlist.
 
-AArch64 userspace is not implemented yet, so
-`include/astia/arch/user_layout.hpp` and
-`include/astia/arch/aarch64/user_layout.hpp` intentionally emit
-`#error "Unsupported AArch64 user-layout policy..."` under the AArch64
-compiler.  The compile matrix asserts that exact diagnostic instead of
-pretending those two headers compile.
+The user-layout dispatch remains architecture-specific.  The compile matrix
+records an explicit unsupported-policy diagnostic for ports whose userspace
+layout is not implemented; it does not treat that case as a successful
+header compile.
 
 ### Test
 

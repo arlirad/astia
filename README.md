@@ -8,9 +8,9 @@
 > A small, freestanding operating-system project for learning, experimentation,
 > and systems programming on QEMU.
 
-Astia is a hobby operating-system project with an x86_64 kernel, a bounded
-AArch64 QEMU `virt` early-boot stage, asynchronous I/O, and a QEMU-first
-development workflow.
+Astia is a hobby operating-system project with x86_64 and AArch64 QEMU
+`virt` reference ports, additional architecture bring-up ports, asynchronous
+I/O, and a QEMU-first development workflow.
 
 - [Build the kernel](#build-and-run)
 - [Run the interactive userspace](#userspace-and-qemu-workflows)
@@ -39,8 +39,9 @@ the ports:
 
 - **armv7** - `ARCH=armv7`, 32-bit ARM `virt` early boot is merged; the generic
   graph compiles and links, with `page_map` remaining before `kmain_entry`.
-- **aarch64** - `ARCH=aarch64`, `PLATFORM=virt`, `BOOT=virt`; bounded 64-bit
-  ARM early boot. See [`docs/aarch64-virt-boot.md`](docs/aarch64-virt-boot.md).
+- **aarch64** - `ARCH=aarch64`, `PLATFORM=virt`, `BOOT=virt`; reference 64-bit
+  ARM port that launches `/init`. See
+  [`docs/aarch64-virt-boot.md`](docs/aarch64-virt-boot.md).
 - **ppc32** - 32-bit big-endian PowerPC `ppce500`; M2 is green and
   `kmain_entry` reaches mod/devfs and proc failures.
 - **ppc64** - 64-bit big-endian PowerPC `pseries`; M1 reaches `kmain_entry`
@@ -189,8 +190,8 @@ cmake --build kernel/build
 The x86_64 platform selection accepts `PLATFORM=virt` or `PLATFORM=pc`; `BOOT`
 remains `virt`.
 
-Build the AArch64 `virt` early-boot stage (not a full kernel boot;
-see `docs/aarch64-virt-boot.md`):
+Build the AArch64 `virt` reference target (see
+`docs/aarch64-virt-boot.md`):
 
 ```sh
 cmake -S kernel -B kernel/build/aarch64 -G Ninja \
@@ -481,13 +482,10 @@ are documented in [`docs/ctest.md`](docs/ctest.md).
   registration details are not a general source-compatibility promise; rebuild
   ET_REL modules with the matching kernel.
 
-Near-term work is tracked in
-[`docs/aarch64-virt-boot.md`](docs/aarch64-virt-boot.md),
-[`docs/7/ext4.md`](docs/7/ext4.md), and
-[`kernel/README.md`](kernel/README.md): AArch64 `virt` progression beyond the
-early-boot stage, safe module-facing filesystem ownership and mount APIs,
-broader architecture and platform policy providers, and tighter
-process/AIO/mapping ownership boundaries.
+Near-term work is tracked in [`docs/7/ext4.md`](docs/7/ext4.md) and
+[`kernel/README.md`](kernel/README.md): safe module-facing filesystem
+ownership and mount APIs, broader architecture and platform policy providers,
+and tighter process/AIO/mapping ownership boundaries.
 
 ## Documentation
 
