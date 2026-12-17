@@ -13,7 +13,7 @@ Astia currently coordinates twelve architecture ports:
 | `armv7` | 32-bit | Early boot merged; generic graph compiles and links, with `page_map` remaining before `kmain_entry` |
 | `aarch64` | 64-bit | QEMU `virt` early-boot stage |
 | `ppc32` | 32-bit, big-endian | Early boot merged; M2 is green and `kmain_entry` reaches mod/devfs and proc failures |
-| `ppc64` | 64-bit, big-endian | QEMU `pseries` stage reaching `kmain_entry`; userspace is next |
+| `ppc64` | 64-bit, big-endian | M1 complete locally: generic graph reaches `kmain_entry` and all init steps complete; userspace/initrd is next |
 | `riscv32` | 32-bit | QEMU `virt` early-boot bring-up is green; timer and clean-shutdown smoke passes |
 | `riscv64` | 64-bit | Early boot merged; generic graph links, with boot-info handoff needed before `kmain_entry` |
 | `i686` | 32-bit | Generic graph reaches its init sequence; an initrd is still needed to launch `/init` |

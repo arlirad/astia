@@ -43,8 +43,9 @@ the ports:
   ARM early boot. See [`docs/aarch64-virt-boot.md`](docs/aarch64-virt-boot.md).
 - **ppc32** - 32-bit big-endian PowerPC `ppce500`; M2 is green and
   `kmain_entry` reaches mod/devfs and proc failures.
-- **ppc64** - 64-bit big-endian PowerPC `pseries` stage through `kmain_entry`;
-  userspace is next. The owner document is `docs/ppc64-pseries-boot.md`.
+- **ppc64** - 64-bit big-endian PowerPC `pseries`; M1 reaches `kmain_entry`
+  and completes all init steps, with userspace/initrd next. The owner document
+  is `docs/ppc64-pseries-boot.md`.
 - **riscv32** - 32-bit RISC-V `virt` early-boot bring-up is green, including
   timer and clean-shutdown smoke coverage.
 - **riscv64** - 64-bit RISC-V `virt` early boot is merged; the generic graph
