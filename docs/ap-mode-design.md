@@ -51,6 +51,14 @@ kernel only moves frames.
   no globals.
 - Control socket verbs: `ap-status`, `ap-kick <aid>`.
 
+## hwsim data path
+
+hwsim is a control-plane simulation: it has no netdev and no frame
+TX/RX path, so real traffic through the AP (for example an echo
+exchange between station and AP) cannot be exercised there.  Adding a
+data path would mean a separate network-stack integration; the current
+harness validates association and the 4-way handshake only.
+
 ## Driver gaps (8265)
 
 Real AP support needs beacon templates and a broadcast station, an AP MAC
