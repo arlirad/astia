@@ -56,8 +56,9 @@ the ports:
   `docs/i686-pc-boot.md`.
 - **x86_64** - 64-bit production target with `PLATFORM=virt` or `pc` and
   `BOOT=virt`; launches `/init`.
-- **mips** - 32-bit MIPS generic init reaches heap, devfs, proc, scheduler,
-  and dynamic loading; `/sbin/init` is next.
+- **mips** - 32-bit MIPS generic init reaches heap, devfs/mod, `/dev`, proc,
+  scheduler, and dynamic loading; the O32 initrd fixture is next before
+  `/sbin/init`.
 - **mips64** - 64-bit big-endian MIPS Malta early boot is merged; the generic
   graph has three ABI integration blockers before `kmain_entry`.
 - **sparc** - 32-bit SPARC `sun4m`; the generic graph reaches `kmain_entry`,

@@ -18,7 +18,7 @@ Astia currently coordinates twelve architecture ports:
 | `riscv64` | 64-bit | Early boot merged; generic graph links, with boot-info handoff needed before `kmain_entry` |
 | `i686` | 32-bit | Generic graph reaches its init sequence; an initrd is still needed to launch `/init` |
 | `x86_64` | 64-bit | Production port; launches `/init` |
-| `mips` | 32-bit | Generic init reaches heap, devfs, proc, scheduler, and dynamic loading; `/sbin/init` is next |
+| `mips` | 32-bit | Generic init reaches heap, devfs/mod, `/dev`, proc, scheduler, and dynamic loading; the O32 initrd fixture is next before `/sbin/init` |
 | `mips64` | 64-bit, big-endian | Malta early boot is merged; the generic graph has three ABI integration blockers before `kmain_entry` |
 | `sparc` | 32-bit | Generic graph reaches `kmain_entry`; mod/devfs and proc are the current failures |
 | `sparc64` | 64-bit | QEMU `sun4u` early-boot bring-up; generic graph work remains |
