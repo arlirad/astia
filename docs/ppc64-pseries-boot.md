@@ -268,14 +268,21 @@ reaped. Current state on the `ppc64-m2` branch:
   state ran in real mode on the interrupted user `r1`/`r2`, which faulted at
   a non-existent physical stack address and through the user TOC; the fatal
   stubs now switch to a dedicated exception stack and load the kernel TOC.
-- The ISI itself is a VSID mismatch: `address_space.translate(0x100000000)`
-  searched with `want_v = 0x2001000` (segment VSID `0x2001`), while the
-  hardware SLB entry for the same ESID holds VSID `0x2001c`. Root tables
-  inherit `slb_installed` from their parent, so `activate()` can skip
-  reinstalling a segment whose SLB slot was later overwritten by another
-  root. Next fix: stop inheriting the installed flag for user-owned
-  segments (or verify the hardware entry before skipping), keeping kernel
-  segments at their low indices to avoid SLB multi-hit.
+- The ISI itself is a VSID mismatch, now measured at both ends:
+  `address_space.translate(0x100000000)` searches with `want_v = 0x2001000`
+  (segment VSID `0x2001`), and the HPTE group for that AVPN contains no
+  matching entry; meanwhile the only non-kernel `activate()` recorded came
+  from a *different* root (`0x9cc288`), which installed VSID `0x2001c` at SLB
+  slot 31. Root tables inherit `slb_installed` from their parent, so a
+  process map can be activated without its own segments being installed, and
+  another address space's SLB slots then shadow it.
+  Next fix: make activation install the segments of the map that will run
+  (never inherit the installed flag for user-owned segments; verify the
+  hardware entry before skipping), keeping kernel segments at low indices to
+  avoid SLB multi-hit.
+  Per PowerISA, an SLB miss raises the Instruction Segment Interrupt
+  (`0x380`), while the observed `0x400` ISI means the SLB matched and the
+  HPTE lookup failed - consistent with the measured VSID split.
   On pseries the MCE is intercepted by SLOF, so QEMU's SRR1 is only MSR bits
   (no ISA error-type field).
 
