@@ -37,13 +37,15 @@ are supported bring-up configurations with the boundaries listed below.
 The architecture roster is grouped by the ABI and review concerns shared by
 the ports:
 
-- **armv7** - `ARCH=armv7`, 32-bit ARM `virt` early boot is merged; the generic
-  graph compiles and links, with `page_map` remaining before `kmain_entry`.
+- **ARMv7-A** - `ARCH=armv7`, 32-bit ARM `virt` early boot is merged; the
+  generic graph compiles and links, with `page_map` remaining before
+  `kmain_entry`.
 - **aarch64** - `ARCH=aarch64`, `PLATFORM=virt`, `BOOT=virt`; reference 64-bit
-  ARM port that launches `/init`. See
+  ARM port whose generic graph reaches `kmain_entry` and whose minimal
+  ring-3 `/init` fixture passes. Full dev-initrd parity remains. See
   [`docs/aarch64-virt-boot.md`](docs/aarch64-virt-boot.md).
-- **ppc32** - 32-bit big-endian PowerPC `ppce500`; M2 is green and
-  `kmain_entry` reaches mod/devfs and proc failures.
+- **ppc32** - 32-bit big-endian PowerPC `ppce500`; M1 is green and
+  `kmain_entry` runs, with heap as the first failure; M2 is in flight.
 - **ppc64** - 64-bit big-endian PowerPC `pseries`; M1 reaches `kmain_entry`
   and completes all init steps, with userspace/initrd next. The owner document
   is `docs/ppc64-pseries-boot.md`.
@@ -63,8 +65,9 @@ the ports:
   graph has three ABI integration blockers before `kmain_entry`.
 - **sparc** - 32-bit SPARC `sun4m`; the generic graph reaches `kmain_entry`,
   with mod/devfs and proc as current failures.
-- **sparc64** - 64-bit SPARC `sun4u` early-boot bring-up; generic graph work
-  remains. The owner documents are `docs/sparc64-sun4u-boot.md` and
+- **sparc64** - 64-bit big-endian SPARC `sun4u`; M0 early boot and the M1
+  trap/MMU/window foundation are complete, while M2 generic-graph work has not
+  started. The owner documents are `docs/sparc64-sun4u-boot.md` and
   `docs/sparc64-roadmap.md`.
 
 The full cross-port layer and the 32-bit, 64-bit, and big-endian coordination
