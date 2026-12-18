@@ -10,15 +10,15 @@
 #include <arpa/inet.h>
 #include <net/if.h>
 #include <netinet/in.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <pwd.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 
+#include <errno.h>
+#include <fcntl.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -32,39 +32,62 @@
 
 static void hand_over_test_key(void) {
     struct passwd* account = getpwnam("user");
-
-    if (account == NULL)
-        return;
-
-    // The initrd root is read-only and packs the key root-owned 0600, while a
-    // nested ssh in the loopback test runs as the unprivileged test user.
-    // Back /tmp with tmpfs so a readable copy can be published there.
-    (void) mount("tmpfs", "/tmp", NULL);
-
-    FILE* source = fopen("/etc/ssh/test_client_key", "r");
-
-    if (source == NULL)
-        return;
-
-    FILE* target = fopen("/tmp/test_client_key", "w");
-
-    if (target == NULL) {
-        fclose(source);
+    if (account == NULL) {
+        perror("openssh-sshd-init: getpwnam user");
 
         return;
     }
 
-    char   buffer[512];
-    size_t count;
+    // The initrd root is read-only and packs the key root-owned 0600, while a
+    // nested ssh in the loopback test runs as the unprivileged test user.
+    // Back /tmp with tmpfs so a readable copy can be published there.
+    if (mount("tmpfs", "/tmp", NULL) < 0)
+        perror("openssh-sshd-init: mount /tmp");
 
-    while ((count = fread(buffer, 1, sizeof buffer, source)) > 0)
-        (void) fwrite(buffer, 1, count, target);
+    const int source = open("/etc/ssh/test_client_key", O_RDONLY);
+    if (source < 0) {
+        perror("openssh-sshd-init: open test_client_key");
 
-    fclose(source);
-    fclose(target);
+        return;
+    }
 
-    (void) chmod("/tmp/test_client_key", 0600);
-    (void) chown("/tmp/test_client_key", account->pw_uid, account->pw_gid);
+    const int target = open("/tmp/test_client_key", O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (target < 0) {
+        perror("openssh-sshd-init: create /tmp/test_client_key");
+        close(source);
+
+        return;
+    }
+
+    if (fchown(target, account->pw_uid, account->pw_gid) < 0)
+        perror("openssh-sshd-init: chown /tmp/test_client_key");
+
+    char    buffer[512];
+    ssize_t count;
+
+    while ((count = read(source, buffer, sizeof buffer)) > 0) {
+        ssize_t written = 0;
+
+        while (written < count) {
+            const ssize_t step =
+                write(target, buffer + written, (size_t) (count - written));
+            if (step <= 0) {
+                perror("openssh-sshd-init: write test_client_key");
+                close(source);
+                close(target);
+
+                return;
+            }
+
+            written += step;
+        }
+    }
+
+    if (count < 0)
+        perror("openssh-sshd-init: read test_client_key");
+
+    close(source);
+    close(target);
 }
 
 static int set_address(int fd, const char* name, unsigned long request,
