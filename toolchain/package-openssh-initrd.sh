@@ -11,7 +11,7 @@ openssh_build=$2
 output=$3
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cpio=${ASTIA_CPIO:-cpio}
-stage=$(mktemp -d /tmp/astia-openssh-initrd.XXXXXX)
+stage=$(mktemp -d "${TMPDIR:-/tmp}"/astia-openssh-initrd.XXXXXX)
 trap 'rm -rf "$stage"' EXIT INT TERM
 
 command -v "$cpio" >/dev/null 2>&1 || {
