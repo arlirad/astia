@@ -22,6 +22,9 @@
 #define TEST_ADDRESS "10.0.2.15"
 #define TEST_NETMASK "255.255.255.0"
 #define TEST_INTERFACE "eth0"
+#define LOOPBACK_INTERFACE "lo"
+#define LOOPBACK_ADDRESS "127.0.0.1"
+#define LOOPBACK_NETMASK "255.0.0.0"
 
 static int set_address(int fd, const char* name, unsigned long request,
                        const char* address) {
@@ -82,6 +85,49 @@ static int configure_interface(void) {
     return 0;
 }
 
+static int configure_loopback(void) {
+    struct ifreq ifr;
+
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+
+    if (fd < 0) {
+        perror("openssh-ssh-init: loopback socket");
+
+        return -1;
+    }
+
+    if (set_address(fd, LOOPBACK_INTERFACE, SIOCSIFADDR, LOOPBACK_ADDRESS) < 0 ||
+        set_address(fd, LOOPBACK_INTERFACE, SIOCSIFNETMASK, LOOPBACK_NETMASK) < 0) {
+        perror("openssh-ssh-init: loopback address");
+        close(fd);
+
+        return -1;
+    }
+
+    memset(&ifr, 0, sizeof ifr);
+    strncpy(ifr.ifr_name, LOOPBACK_INTERFACE, IFNAMSIZ - 1);
+
+    if (ioctl(fd, SIOCGIFFLAGS, &ifr) < 0) {
+        perror("openssh-ssh-init: loopback flags");
+        close(fd);
+
+        return -1;
+    }
+
+    ifr.ifr_flags = (short) (ifr.ifr_flags | IFF_UP | IFF_RUNNING);
+
+    if (ioctl(fd, SIOCSIFFLAGS, &ifr) < 0) {
+        perror("openssh-ssh-init: loopback up");
+        close(fd);
+
+        return -1;
+    }
+
+    close(fd);
+
+    return 0;
+}
+
 static int read_target(char* host, char* port) {
     FILE* file = fopen("/etc/ssh/target", "r");
     if (file == NULL)
@@ -101,6 +147,11 @@ int main(void) {
     else {
         puts("openssh-ssh-init: interface configured");
     }
+
+    if (configure_loopback() < 0)
+        puts("openssh-ssh-init: loopback setup skipped");
+    else
+        puts("openssh-ssh-init: loopback ready");
 
     char host[64] = "10.0.2.2";
     char port[16] = "22";
