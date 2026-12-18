@@ -12,8 +12,13 @@
 #include <netinet/in.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 #include <sys/wait.h>
 
+#include <errno.h>
+#include <fcntl.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -24,6 +29,66 @@
 #define LOOPBACK_INTERFACE "lo"
 #define LOOPBACK_ADDRESS "127.0.0.1"
 #define LOOPBACK_NETMASK "255.0.0.0"
+
+static void hand_over_test_key(void) {
+    struct passwd* account = getpwnam("user");
+    if (account == NULL) {
+        perror("openssh-sshd-init: getpwnam user");
+
+        return;
+    }
+
+    // The initrd root is read-only and packs the key root-owned 0600, while a
+    // nested ssh in the loopback test runs as the unprivileged test user.
+    // Back /tmp with tmpfs so a readable copy can be published there.
+    if (mount("tmpfs", "/tmp", NULL) < 0)
+        perror("openssh-sshd-init: mount /tmp");
+
+    const int source = open("/etc/ssh/test_client_key", O_RDONLY);
+    if (source < 0) {
+        perror("openssh-sshd-init: open test_client_key");
+
+        return;
+    }
+
+    const int target = open("/tmp/test_client_key", O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (target < 0) {
+        perror("openssh-sshd-init: create /tmp/test_client_key");
+        close(source);
+
+        return;
+    }
+
+    if (fchown(target, account->pw_uid, account->pw_gid) < 0)
+        perror("openssh-sshd-init: chown /tmp/test_client_key");
+
+    char    buffer[512];
+    ssize_t count;
+
+    while ((count = read(source, buffer, sizeof buffer)) > 0) {
+        ssize_t written = 0;
+
+        while (written < count) {
+            const ssize_t step =
+                write(target, buffer + written, (size_t) (count - written));
+            if (step <= 0) {
+                perror("openssh-sshd-init: write test_client_key");
+                close(source);
+                close(target);
+
+                return;
+            }
+
+            written += step;
+        }
+    }
+
+    if (count < 0)
+        perror("openssh-sshd-init: read test_client_key");
+
+    close(source);
+    close(target);
+}
 
 static int set_address(int fd, const char* name, unsigned long request,
                        const char* address) {
@@ -147,6 +212,8 @@ static int run_command(char* const argv[]) {
 }
 
 int main(void) {
+    hand_over_test_key();
+
     char* const test_argv[]   = {"/usr/sbin/sshd",       "-t", "-e", "-f",
                                  "/etc/ssh/sshd_config", NULL};
     char* const daemon_argv[] = {"/usr/sbin/sshd",       "-D", "-e", "-f",
