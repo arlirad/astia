@@ -132,6 +132,7 @@ def check_production_layout(repository: Path) -> None:
                 "modclose",
                 "chdir",
                 "fchdir",
+                "pivot_root",
             }, (
                 f"unexpected async production wrapper: {path}"
             )
@@ -237,8 +238,8 @@ def check_public_abi(repository: Path) -> None:
         f"kernel-only {sorted(set(kernel) - {name.lower() for name in entries})}, "
         f"abi-only {sorted({name.lower() for name in entries} - set(kernel))}"
     )
-    assert len(entries) == 86
-    assert sorted(entries.values()) == list(range(86))
+    assert len(entries) == 92
+    assert sorted(entries.values()) == list(range(92))
     assert entries["POWER"] == 79
     assert entries["FCHDIR"] == 69
     assert entries["UNAME"] == 70

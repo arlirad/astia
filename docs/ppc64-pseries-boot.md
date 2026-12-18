@@ -240,6 +240,56 @@ the smoke runner accepts it and treats the marker assertions as the verdict.
   - The initrd comes from the SLOF handoff registers `r3`/`r4`
     (start/end), validated against the DTB memory map.
 
+## M2 status: user mode and init
+
+The generic pseries kernel now reaches userspace, but `/init` is not yet
+reaped. Current state on the `ppc64-m2` branch:
+
+- The generic graph boots (`kmain_entry`), all init steps complete, and the
+  heap is mapped through the hash-MMU page map.
+- The resident devfs is linked into the kernel and run in the kernel TOC,
+  because the ppc64 ET_REL loader cannot execute it reliably yet
+  (astiakrn#422). Its namespace-scope polymorphic objects use aligned
+  placement-new storage: the kernel never runs `.init_array` constructors.
+- The initrd bounds come from the DTB `/chosen` (`linux,initrd-start/end`);
+  the SLOF `r3`/`r4` registers are only a fallback.
+- The user-mode foundation works: `EM_PPC64` ELF64 loading, a user context
+  with the ELFv2 resume image, `sc` entry/return with the Astia ABI
+  (`r0` number, `r3`-`r8` arguments, `r3` return, `CR0.SO` error), and
+  decrementer interrupts delivered in user mode. `/init` is launched
+  (`init launched pid=1`).
+- Verified at the `rfid` into user mode: `SRR1 = 0x800000000000d030`
+  (`SF|EE|PR|FP|ME|IR|DR`), user `r2 = 0`, SLB entries for the stack
+  (index 30, VSID `0x2002c`) and image (index 31, VSID `0x2001c`), image HPTE
+  `PP=1` read-only/executable and stack HPTE `PP=2` read/write, non-executable.
+- Resolved: the first user fetch ISI was the image HPTE being removed by our
+  own kernel. `page_map.cpp` used `h_remove = 0x01` / `h_protect = 0x04`,
+  while PAPR defines `H_REMOVE = 0x04` and `H_PROTECT = 0x18`, so
+  `protect_4k` during `finalize_image_mapping` actually issued H_REMOVE and
+  deleted the entry HPTE (measured: `V=0x2001041 R=...` before the call,
+  `V=0x40 R=0` after, while the HPTE had been verified present immediately
+  after H_ENTER). The same mix-up meant `unmap` never removed anything.
+  `H_PROTECT` also takes the new protection bits in `R4` (its layout mirrors
+  the HPTE R word) with `R6` carrying the AVPN, so `protect_4k` now maps
+  `new_r` into the flags operand. The earlier VSID-mismatch readings were
+  downstream of the removed HPTE.
+- After that fix `/init` executed and its first `sc` took a Machine Check:
+  the `sc` exception leaves `MSR[IR|DR]` clear, so the 0xC00 entry runs in
+  real mode, but it switched `r1` to the thread's kernel stack - a heap
+  address above the 512 MiB RAM window (`0x205f9b90`) - and the store
+  transaction failed. `__ppc64_syscall_stack_top` was also only initialized
+  by the staged M2 user test. `cpu::set_kernel_stack` now publishes the
+  running thread's stack top and the entry re-enables translation (the entry
+  code itself is in the identity-mapped low segment) before switching to it.
+- M2 acceptance: `run-ppc64-init-smoke.sh` passes - `init launched pid=1`
+  and `init exited pid=1 status=23040` (the test init's magic `0x5a` exit
+  code), with the M0 smoke still green.
+
+Additional ppc64 fixes in this phase: a self-deadlock in
+`page_map::translate` (parent walk under the non-recursive `global_lock`),
+PPC64 relocation constants, and user SLB indices allocated below 32
+(POWER9-class CPUs have 32 SLB entries).
+
 ## Known gaps
 
 - **NS16550 exercise**: the shared header-only
@@ -263,5 +313,7 @@ the smoke runner accepts it and treats the marker assertions as the verdict.
 - **XICS**: external interrupts are installed as a fatal vector only. The
   XICS hcalls (`H_XIRR`, `H_CPPR`, `H_EOI`, `H_IPI`) are not driven yet and
   are kept separate from the decrementer source.
-- No SMP, scheduler, processes, userspace, modules or generic kernel graph on
-  ppc64 yet.
+- SMP beyond the boot CPU, full libc-based userspace, signals, complete
+  per-process isolation, console RX and the ET_REL module path remain open.
+  The generic graph, scheduler, processes and a first userspace entry are
+  now present.
