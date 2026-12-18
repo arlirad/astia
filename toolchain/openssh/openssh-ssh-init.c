@@ -141,12 +141,10 @@ static int read_target(char* host, char* port) {
 }
 
 int main(void) {
-    if (configure_interface() < 0) {
+    if (configure_interface() < 0)
         puts("openssh-ssh-init: interface setup skipped; using the kernel address");
-    }
-    else {
+    else
         puts("openssh-ssh-init: interface configured");
-    }
 
     if (configure_loopback() < 0)
         puts("openssh-ssh-init: loopback setup skipped");
