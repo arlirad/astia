@@ -1,19 +1,86 @@
 /*
  * Test-only OpenSSH client init.
  *
- * Boots as PID 1 in the client guest, reads the server address from
- * /etc/ssh/target (written by package-openssh-initrd.sh), runs the Astia ssh
- * client against it with the throwaway test key, and reports the result on
- * the serial console.  The kernel's ip module already assigned the guest
- * address, so no interface configuration happens here.
+ * Boots as PID 1 in the client guest, configures eth0 for QEMU user-mode
+ * networking, reads the server address from /etc/ssh/target (written by
+ * package-openssh-initrd.sh), runs the Astia ssh client against it with the
+ * throwaway test key, and reports the result on the serial console.
  */
 
+#include <arpa/inet.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+#define TEST_ADDRESS "10.0.2.15"
+#define TEST_NETMASK "255.255.255.0"
+#define TEST_INTERFACE "eth0"
+
+static int set_address(int fd, const char* name, unsigned long request,
+                       const char* address) {
+    struct ifreq        ifr;
+    struct sockaddr_in* sin = (struct sockaddr_in*) &ifr.ifr_addr;
+
+    memset(&ifr, 0, sizeof ifr);
+    strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
+
+    sin->sin_family = AF_INET;
+
+    if (inet_pton(AF_INET, address, &sin->sin_addr) != 1)
+        return -1;
+
+    return ioctl(fd, request, &ifr);
+}
+
+static int configure_interface(void) {
+    struct ifreq ifr;
+
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+
+    if (fd < 0) {
+        perror("openssh-ssh-init: socket");
+
+        return -1;
+    }
+
+    if (set_address(fd, TEST_INTERFACE, SIOCSIFADDR, TEST_ADDRESS) < 0 ||
+        set_address(fd, TEST_INTERFACE, SIOCSIFNETMASK, TEST_NETMASK) < 0) {
+        perror("openssh-ssh-init: interface address");
+        close(fd);
+
+        return -1;
+    }
+
+    memset(&ifr, 0, sizeof ifr);
+    strncpy(ifr.ifr_name, TEST_INTERFACE, IFNAMSIZ - 1);
+
+    if (ioctl(fd, SIOCGIFFLAGS, &ifr) < 0) {
+        perror("openssh-ssh-init: interface flags");
+        close(fd);
+
+        return -1;
+    }
+
+    ifr.ifr_flags = (short) (ifr.ifr_flags | IFF_UP | IFF_RUNNING);
+
+    if (ioctl(fd, SIOCSIFFLAGS, &ifr) < 0) {
+        perror("openssh-ssh-init: interface up");
+        close(fd);
+
+        return -1;
+    }
+
+    close(fd);
+
+    return 0;
+}
 
 static int read_target(char* host, char* port) {
     FILE* file = fopen("/etc/ssh/target", "r");
@@ -28,6 +95,13 @@ static int read_target(char* host, char* port) {
 }
 
 int main(void) {
+    if (configure_interface() < 0) {
+        puts("openssh-ssh-init: interface setup skipped; using the kernel address");
+    }
+    else {
+        puts("openssh-ssh-init: interface configured");
+    }
+
     char host[64] = "10.0.2.2";
     char port[16] = "22";
 
