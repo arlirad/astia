@@ -116,6 +116,12 @@ class GenerateTest(unittest.TestCase):
         'times': 'kernel/include/astia/api/syscalls.h',
         'setitimer': 'kernel/src/proc/syscalls/setitimer.cpp',
         'getitimer': 'kernel/src/proc/syscalls/getitimer.cpp',
+        'pivot_root': 'kernel/src/proc/syscalls/process/pivot_root.cpp',
+        'epoll_create1': 'kernel/src/fs/syscalls/epoll.cpp',
+        'epoll_ctl': 'kernel/src/fs/syscalls/epoll.cpp',
+        'epoll_wait': 'kernel/src/fs/syscalls/epoll.cpp',
+        'epoll_pwait': 'kernel/src/fs/syscalls/epoll.cpp',
+        'clock_settime': 'kernel/src/sys/syscalls/clock_settime.cpp',
     }
     EXPECTED_TAXONOMY = {
         'io_setup': ('fs', 'fs'),
@@ -201,9 +207,16 @@ class GenerateTest(unittest.TestCase):
         'times': ('proc', 'process'),
         'setitimer': ('proc', 'core'),
         'getitimer': ('proc', 'core'),
+        'pivot_root': ('proc', 'process'),
+        'epoll_create1': ('fs', 'fs'),
+        'epoll_ctl': ('fs', 'fs'),
+        'epoll_wait': ('fs', 'fs'),
+        'epoll_pwait': ('fs', 'fs'),
+        'clock_settime': ('abi', 'abi'),
     }
     EXPECTED_SHARED_SOURCES = {
         'kernel/include/astia/api/syscalls.h': 28,
+        'kernel/src/fs/syscalls/epoll.cpp': 4,
         'kernel/src/proc/process.hpp': 10,
         'kernel/src/proc/proc.cpp': 2,
     }
@@ -250,13 +263,10 @@ class GenerateTest(unittest.TestCase):
     def test_authored_section2_metadata_is_exact(self):
         docs = docs_manifest.load_authored_docs(REPO_ROOT)
         canonical = generate.syscall_abi(ABI_HEADER)
-        handlers = {
-            path.stem: path
-            for path in (REPO_ROOT / "kernel/src").glob("*/syscalls/**/*.cpp")
-        }
+        handlers = docs_manifest.canonical_handlers(REPO_ROOT)
         self.assertEqual([(page["id"], page["name"]) for page in docs.section2], canonical)
         self.assertEqual(docs.section2[0]["id"], 0)
-        self.assertEqual(docs.section2[-1]["id"], 85)
+        self.assertEqual(docs.section2[-1]["id"], 91)
         slugs = [page["slug"] for page in docs.section2]
         self.assertEqual(len(slugs), len(set(slugs)))
         for page in docs.section2:
@@ -321,8 +331,8 @@ class GenerateTest(unittest.TestCase):
         shared = {source: count for source, count in counts.items() if count > 1}
         self.assertEqual(shared, self.EXPECTED_SHARED_SOURCES)
         self.assertEqual(set(counts), set(self.EXPECTED_SOURCES.values()))
-        self.assertEqual(len(set(self.EXPECTED_SOURCES.values())), 49)
-        self.assertEqual(len(docs.section2), 86)
+        self.assertEqual(len(set(self.EXPECTED_SOURCES.values())), 52)
+        self.assertEqual(len(docs.section2), 92)
 
     def test_section7_authored_pages_and_aliases_are_exact(self):
         docs = docs_manifest.load_authored_docs(REPO_ROOT)
@@ -428,14 +438,14 @@ class GenerateTest(unittest.TestCase):
         self.assertEqual(
             counts,
             Counter({
-                ("abi", "abi"): 26,
+                ("abi", "abi"): 27,
                 ("dl", "dl"): 2,
                 ("mod", "mod"): 4,
-                ("fs", "fs"): 6,
+                ("fs", "fs"): 10,
                 ("proc", "core"): 13,
                 ("proc", "ipc"): 1,
                 ("proc", "memory"): 2,
-                ("proc", "process"): 22,
+                ("proc", "process"): 23,
                 ("proc", "signal"): 4,
                 ("proc", "thread"): 6,
             }),
@@ -461,7 +471,7 @@ class GenerateTest(unittest.TestCase):
                 "proc/thread",
             },
         )
-        self.assertEqual(len({page["sourcePath"] for page in docs.section2}), 86)
+        self.assertEqual(len({page["sourcePath"] for page in docs.section2}), 92)
 
     def test_manifest_has_no_markdown_bodies(self):
         manifest = json.loads((REPO_ROOT / "docs/manifest.json").read_text())
@@ -482,11 +492,11 @@ class GenerateTest(unittest.TestCase):
             self.assertNotIn(body.strip(), generated)
 
     def test_handler_documentation_blocks_are_removed(self):
-        block = re.compile(r"(?m)^[ \t]*///[ \t]*(\w+)[ \t]*-[ \t]*")
+        # Only the legacy inline man format is forbidden: plain /// prose in a
+        # syscall source documents internals (epoll's shared file state).
+        block = re.compile(r"(?m)^[ \t]*///[ \t]*([a-z_0-9]+)[ \t]+-[ \t]+")
         for path in (REPO_ROOT / "kernel/src").glob("*/syscalls/**/*.cpp"):
-            text = path.read_text()
-            self.assertNotRegex(text, r"(?m)^\s*///", path)
-            self.assertIsNone(block.search(text), path)
+            self.assertIsNone(block.search(path.read_text()), path)
         for path in (REPO_ROOT / "kernel/src").glob("*/syscalls/**/*.hpp"):
             self.assertIsNone(block.search(path.read_text()), path)
 
@@ -497,7 +507,7 @@ class GenerateTest(unittest.TestCase):
         self.assertIn("null path returns EINVAL", execve)
         self.assertIn("ENAMETOOLONG", execve)
         self.assertIn("libc/src/sys/unistd.c", execve)
-        self.assertIn("kernel/src/elf/loader/exec.cpp", execve)
+        self.assertIn("kernel/src/exec/elf/loader/exec.cpp", execve)
         waitpid = (REPO_ROOT / "docs/2/proc/process/waitpid.md").read_text()
         self.assertIn("astia_waitpid_options", waitpid)
         self.assertIn("WNOHANG", waitpid)
@@ -553,7 +563,7 @@ class GenerateTest(unittest.TestCase):
             )
             manifest = json.loads((root / "section2/manifest.json").read_text())
             docs = docs_manifest.load_authored_docs(REPO_ROOT)
-            self.assertEqual(manifest["count"], 86)
+            self.assertEqual(manifest["count"], 92)
             for page in docs.section2:
                 exported = (root / "section2" / f"{page['slug']}.md").read_text()
                 authored = (REPO_ROOT / page["sourcePath"]).read_text()
@@ -661,19 +671,19 @@ class GenerateTest(unittest.TestCase):
                 "core": 13,
                 "ipc": 1,
                 "memory": 2,
-                "process": 22,
+                "process": 23,
                 "signal": 4,
                 "thread": 6,
             }
             for category, count in expected.items():
                 self.assertEqual(parser.parents[category], ("proc",), category)
                 self.assertEqual(parser.links[category], count, category)
-            self.assertEqual(sum(expected.values()), 48)
+            self.assertEqual(sum(expected.values()), 49)
             self.assertEqual(parser.parents["proc"], ())
             self.assertEqual(parser.parents["fs"], ())
             self.assertEqual(parser.parents["abi"], ())
-            self.assertEqual(parser.links["fs"], 6)
-            self.assertEqual(parser.links["abi"], 26)
+            self.assertEqual(parser.links["fs"], 10)
+            self.assertEqual(parser.links["abi"], 27)
             self.assertEqual(parser.links["mod"], 4)
 
     def test_export_fallback_source_paths_follow_the_taxonomy_layout(self):
@@ -3018,6 +3028,13 @@ class LinkValidatorTest(unittest.TestCase):
             "[dup]: one.md\n"
             "[dup]: two.md\n"
             "```\n"
+        )
+
+    def test_inline_code_links_are_ignored(self):
+        self._check(
+            "# Page\n\n"
+            "`[broken](missing.md)`\n"
+            "`[broken][missing]`\n"
         )
 
     def test_inline_fragment_is_validated(self):

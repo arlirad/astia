@@ -217,6 +217,16 @@ def _visible_markdown(markdown: str, *, require_terminated: bool = True) -> str:
     )
 
 
+def _blank_code_spans(markdown: str) -> str:
+    """Blank every inline code span: link syntax inside it is literal text."""
+    blanked = markdown
+    for match in INLINE_CODE.finditer(markdown):
+        blanked = (
+            blanked[: match.start()] + _blank(match.group(0)) + blanked[match.end() :]
+        )
+    return blanked
+
+
 class DocsValidationError(ValueError):
     """Raised when authored documentation violates its contract."""
 
@@ -488,7 +498,7 @@ def _check_reference_links(
 
 def _check_links(markdown: str, source: Path, repo_root: Path) -> None:
     source = source if source.is_absolute() else repo_root / source
-    visible = _visible_markdown(markdown)
+    visible = _blank_code_spans(_visible_markdown(markdown))
     for match in LINK.finditer(visible):
         _check_link_target(
             match.group("destination"),
@@ -510,11 +520,20 @@ def _check_links(markdown: str, source: Path, repo_root: Path) -> None:
         )
 
 
+HANDLER_STRUCT = re.compile(r"struct ([a-z_0-9]+)\s*:\s*sys::syscall_handler<\s*\1\s*,")
+
+
 def canonical_handlers(repo_root: Path) -> dict[str, Path]:
+    """Map every handler name to the file that defines it.
+
+    The unit is the handler struct, not the file: epoll defines four handlers
+    in one source file, while argv.cpp is a shared helper with none.
+    """
     handlers: dict[str, Path] = {}
     for path in (repo_root / "kernel/src").glob("*/syscalls/**/*.cpp"):
-        _require(path.stem not in handlers, f"duplicate syscall handler: {path}")
-        handlers[path.stem] = path
+        for name in HANDLER_STRUCT.findall(path.read_text()):
+            _require(name not in handlers, f"duplicate syscall handler: {name}")
+            handlers[name] = path
     return handlers
 
 

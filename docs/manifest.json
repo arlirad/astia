@@ -1420,6 +1420,78 @@
         "source": "kernel/src/proc/syscalls/getitimer.cpp",
         "synopsisKind": "public",
         "synopsis": "long astia_getitimer(int32_t which, astia_itimerval* value);"
+      },
+      {
+        "id": 86,
+        "name": "pivot_root",
+        "slug": "syscall-86-pivot-root",
+        "title": "pivot_root(2)",
+        "subsystem": "proc",
+        "category": "process",
+        "sourcePath": "docs/2/proc/process/pivot_root.md",
+        "source": "kernel/src/proc/syscalls/process/pivot_root.cpp",
+        "synopsisKind": "public",
+        "synopsis": "long astia_pivot_root(const char* new_root, const char* put_old);"
+      },
+      {
+        "id": 87,
+        "name": "epoll_create1",
+        "slug": "syscall-87-epoll-create1",
+        "title": "epoll_create1(2)",
+        "subsystem": "fs",
+        "category": "fs",
+        "sourcePath": "docs/2/fs/epoll_create1.md",
+        "source": "kernel/src/fs/syscalls/epoll.cpp",
+        "synopsisKind": "public",
+        "synopsis": "long astia_epoll_create1(int flags);"
+      },
+      {
+        "id": 88,
+        "name": "epoll_ctl",
+        "slug": "syscall-88-epoll-ctl",
+        "title": "epoll_ctl(2)",
+        "subsystem": "fs",
+        "category": "fs",
+        "sourcePath": "docs/2/fs/epoll_ctl.md",
+        "source": "kernel/src/fs/syscalls/epoll.cpp",
+        "synopsisKind": "public",
+        "synopsis": "long astia_epoll_ctl(int epfd, int operation, int fd, const struct astia_epoll_event* event);"
+      },
+      {
+        "id": 89,
+        "name": "epoll_wait",
+        "slug": "syscall-89-epoll-wait",
+        "title": "epoll_wait(2)",
+        "subsystem": "fs",
+        "category": "fs",
+        "sourcePath": "docs/2/fs/epoll_wait.md",
+        "source": "kernel/src/fs/syscalls/epoll.cpp",
+        "synopsisKind": "public",
+        "synopsis": "long astia_epoll_wait(int epfd, struct astia_epoll_event* events, int maxevents, int timeout);"
+      },
+      {
+        "id": 90,
+        "name": "epoll_pwait",
+        "slug": "syscall-90-epoll-pwait",
+        "title": "epoll_pwait(2)",
+        "subsystem": "fs",
+        "category": "fs",
+        "sourcePath": "docs/2/fs/epoll_pwait.md",
+        "source": "kernel/src/fs/syscalls/epoll.cpp",
+        "synopsisKind": "public",
+        "synopsis": "long astia_epoll_pwait(int epfd, struct astia_epoll_event* events, int maxevents, int timeout, const void* sigmask);"
+      },
+      {
+        "id": 91,
+        "name": "clock_settime",
+        "slug": "syscall-91-clock-settime",
+        "title": "clock_settime(2)",
+        "subsystem": "abi",
+        "category": "abi",
+        "sourcePath": "docs/2/abi/clock_settime.md",
+        "source": "kernel/src/sys/syscalls/clock_settime.cpp",
+        "synopsisKind": "public",
+        "synopsis": "long astia_clock_settime(uint32_t clock_id, const astia_timespec* value);"
       }
     ]
   },
