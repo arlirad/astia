@@ -72,3 +72,16 @@ the AP testbed until then.
   key installation, then a second station.
 - Regression: the internal simulated AP tests stay green until the
   routing lands.
+
+## Implemented
+
+- AP ABI (`START_AP`, `STOP_AP`, `ADD_STATION`, `REMOVE_STATION`) and hwsim
+  AP association with a station table.
+- Station event on group 2 and AP-direction EAPOL carrying the station
+  address; hwsim relays EAPOL between the station supplicant and the AP
+  daemon once an AP is started through the ABI.
+- `wpad ap-serve` runs the authenticator with a four-session table, and
+  `netctl wifi ap` / `wifi ap-stop` drive the AP.
+- The hwsim harness drives four stations in one run.
+- Still open: hwsim has no data path, and the 8265 AP datapath waits on the
+  SCD command-queue ceiling.
