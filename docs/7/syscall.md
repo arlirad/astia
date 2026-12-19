@@ -78,9 +78,9 @@ header. The kernel linker brackets the section with
 `sys::validate_registry()` (called once at boot) rejects duplicate,
 out-of-range, or null entries. The section is statically initialized, so the
 freestanding kernel still runs no dynamic initializers. Public IDs are
-contiguous 0-91  -  92 numbers, one per public syscall. `uname` is ID 70; the
-append-only tail resumes at 71 (`dlmap`) and ends at 91 (`clock_settime`), so
-92 is the next available public ID. The numbers are defined once in
+contiguous 0-96  -  97 numbers, one per public syscall. `uname` is ID 70; the
+append-only tail resumes at 71 (`dlmap`) and ends at 96 (`madvise`), so
+97 is the next available public ID. The numbers are defined once in
 `sys::syscall_id` in `kernel/src/sys/syscall.hpp` and mirrored by the `SYS_*`
 constants in `kernel/include/astia/api/syscalls.h`. An earlier migration moved
 `uname` from the former identity ID 82 to 70 and removed the private socket
