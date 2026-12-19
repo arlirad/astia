@@ -1,6 +1,6 @@
 #!/bin/sh
 # check-all-ports.sh - configure and build the Astia generic kernel for every
-# port, in parallel, from one tree.
+# port the CI build matrix covers, in parallel, from one tree.
 #
 #   usage: toolchain/check-all-ports.sh [options] [port...]
 #
@@ -11,7 +11,8 @@
 #     -h     this help
 #
 #   ports: aarch64 armv7 i686 mips mips64 ppc ppc64 riscv32 riscv64 x86_64
-#          (default: every port)
+#          (default: all of them; sparc and sun4i are separate ports outside
+#          the matrix)
 #
 # Each port is configured with ASTIA_BUILD_TESTS=OFF, its own toolchain file
 # and its ASTIA_<ARCH>_GENERIC option on, then `astiakrn` is built.  The script
@@ -35,7 +36,7 @@ build_jobs=${ASTIA_PORT_JOBS:-4}
 ninja_jobs=${ASTIA_PORT_NINJA_JOBS:-2}
 
 usage() {
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 # port -> "arch toolchain platform boot generic-option" ("-" for none).
@@ -80,9 +81,11 @@ build_one() {
     fi
 
     {
-        cmake -S "$kernel" -B "$dir" -G Ninja $toolchain_option \
+        cmake -S "$kernel" -B "$dir" -G Ninja \
+            ${toolchain_option:+"$toolchain_option"} \
             -DARCH="$arch" -DPLATFORM="$platform" -DBOOT="$boot" \
-            -DASTIA_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Debug $generic_option &&
+            -DASTIA_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Debug \
+            ${generic_option:+"$generic_option"} &&
             cmake --build "$dir" --target astiakrn -j "$ninja_jobs"
     } >"$log" 2>&1
 
@@ -118,6 +121,16 @@ while getopts "j:n:s:h" option; do
 done
 
 shift $((OPTIND - 1))
+
+for value in "$build_jobs" "$ninja_jobs"; do
+    case $value in
+    '' | *[!0-9]* | 0)
+        printf 'check-all-ports: -j/-n need a positive integer, got %s\n' \
+            "$value" >&2
+        exit 2
+        ;;
+    esac
+done
 
 ports=${*:-"aarch64 armv7 i686 mips mips64 ppc ppc64 riscv32 riscv64 x86_64"}
 
