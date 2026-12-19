@@ -467,3 +467,21 @@ ASTIA_KERNEL="$PWD/kernel/build-tests/src/astiakrn_runtime" \
 ASTIA_INITRD="$PWD/kernel/build-tests/tests/fixtures/boot_initrd.cpio" \
 ZSH_BUILD="$PWD/build/user/zsh" toolchain/run-zsh-regression.sh
 ```
+
+## Check every port builds
+
+The CI build matrix only builds each port's bring-up image.  To build the
+generic kernel (`astiakrn`) for every port from one tree:
+
+```sh
+toolchain/check-all-ports.sh            # every port, 4 at a time
+toolchain/check-all-ports.sh i686 mips  # selected ports
+```
+
+It configures each port with its own toolchain file and
+`ASTIA_<ARCH>_GENERIC=ON`, builds `astiakrn`, prints a `port -> OK/BROKEN`
+table and exits 1 if any port is broken, with the log at
+`build/check-all-ports/<port>.log` (scratch directory overridable with `-s`;
+it is also used as `TMPDIR` because builds are large and `/tmp` is often
+RAM-backed).  `-j` sets how many ports build concurrently and `-n` the ninja
+jobs inside one port build.
