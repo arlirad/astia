@@ -1492,6 +1492,66 @@
         "source": "kernel/src/sys/syscalls/clock_settime.cpp",
         "synopsisKind": "public",
         "synopsis": "long astia_clock_settime(uint32_t clock_id, const astia_timespec* value);"
+      },
+      {
+        "id": 92,
+        "name": "mlock",
+        "slug": "syscall-92-mlock",
+        "title": "mlock(2)",
+        "subsystem": "proc",
+        "category": "memory",
+        "sourcePath": "docs/2/proc/memory/mlock.md",
+        "source": "kernel/src/proc/syscalls/memory/mlock.cpp",
+        "synopsisKind": "public",
+        "synopsis": "long astia_mlock(const void* addr, uint64_t len);"
+      },
+      {
+        "id": 93,
+        "name": "munlock",
+        "slug": "syscall-93-munlock",
+        "title": "munlock(2)",
+        "subsystem": "proc",
+        "category": "memory",
+        "sourcePath": "docs/2/proc/memory/munlock.md",
+        "source": "kernel/src/proc/syscalls/memory/mlock.cpp",
+        "synopsisKind": "public",
+        "synopsis": "long astia_munlock(const void* addr, uint64_t len);"
+      },
+      {
+        "id": 94,
+        "name": "mlockall",
+        "slug": "syscall-94-mlockall",
+        "title": "mlockall(2)",
+        "subsystem": "proc",
+        "category": "memory",
+        "sourcePath": "docs/2/proc/memory/mlockall.md",
+        "source": "kernel/src/proc/syscalls/memory/mlockall.cpp",
+        "synopsisKind": "public",
+        "synopsis": "long astia_mlockall(uint32_t flags);"
+      },
+      {
+        "id": 95,
+        "name": "munlockall",
+        "slug": "syscall-95-munlockall",
+        "title": "munlockall(2)",
+        "subsystem": "proc",
+        "category": "memory",
+        "sourcePath": "docs/2/proc/memory/munlockall.md",
+        "source": "kernel/src/proc/syscalls/memory/mlockall.cpp",
+        "synopsisKind": "public",
+        "synopsis": "long astia_munlockall(void);"
+      },
+      {
+        "id": 96,
+        "name": "madvise",
+        "slug": "syscall-96-madvise",
+        "title": "madvise(2)",
+        "subsystem": "proc",
+        "category": "memory",
+        "sourcePath": "docs/2/proc/memory/madvise.md",
+        "source": "kernel/src/proc/syscalls/memory/madvise.cpp",
+        "synopsisKind": "public",
+        "synopsis": "long astia_madvise(void* addr, uint64_t len, uint32_t advice);"
       }
     ]
   },
