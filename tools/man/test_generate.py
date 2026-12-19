@@ -122,6 +122,11 @@ class GenerateTest(unittest.TestCase):
         'epoll_wait': 'kernel/src/fs/syscalls/epoll.cpp',
         'epoll_pwait': 'kernel/src/fs/syscalls/epoll.cpp',
         'clock_settime': 'kernel/src/sys/syscalls/clock_settime.cpp',
+        'mlock': 'kernel/src/proc/syscalls/memory/mlock.cpp',
+        'munlock': 'kernel/src/proc/syscalls/memory/mlock.cpp',
+        'mlockall': 'kernel/src/proc/syscalls/memory/mlockall.cpp',
+        'munlockall': 'kernel/src/proc/syscalls/memory/mlockall.cpp',
+        'madvise': 'kernel/src/proc/syscalls/memory/madvise.cpp',
     }
     EXPECTED_TAXONOMY = {
         'io_setup': ('fs', 'fs'),
@@ -213,12 +218,19 @@ class GenerateTest(unittest.TestCase):
         'epoll_wait': ('fs', 'fs'),
         'epoll_pwait': ('fs', 'fs'),
         'clock_settime': ('abi', 'abi'),
+        'mlock': ('proc', 'memory'),
+        'munlock': ('proc', 'memory'),
+        'mlockall': ('proc', 'memory'),
+        'munlockall': ('proc', 'memory'),
+        'madvise': ('proc', 'memory'),
     }
     EXPECTED_SHARED_SOURCES = {
         'kernel/include/astia/api/syscalls.h': 28,
         'kernel/src/fs/syscalls/epoll.cpp': 4,
         'kernel/src/proc/process.hpp': 10,
         'kernel/src/proc/proc.cpp': 2,
+        'kernel/src/proc/syscalls/memory/mlock.cpp': 2,
+        'kernel/src/proc/syscalls/memory/mlockall.cpp': 2,
     }
     EXPECTED_SECTION7 = {
         'aio': ('docs-aio-7', ('docs-7-aio', 'docs-async-audit'), 'docs/7/aio.md'),
@@ -266,7 +278,7 @@ class GenerateTest(unittest.TestCase):
         handlers = docs_manifest.canonical_handlers(REPO_ROOT)
         self.assertEqual([(page["id"], page["name"]) for page in docs.section2], canonical)
         self.assertEqual(docs.section2[0]["id"], 0)
-        self.assertEqual(docs.section2[-1]["id"], 91)
+        self.assertEqual(docs.section2[-1]["id"], 96)
         slugs = [page["slug"] for page in docs.section2]
         self.assertEqual(len(slugs), len(set(slugs)))
         for page in docs.section2:
@@ -331,8 +343,8 @@ class GenerateTest(unittest.TestCase):
         shared = {source: count for source, count in counts.items() if count > 1}
         self.assertEqual(shared, self.EXPECTED_SHARED_SOURCES)
         self.assertEqual(set(counts), set(self.EXPECTED_SOURCES.values()))
-        self.assertEqual(len(set(self.EXPECTED_SOURCES.values())), 52)
-        self.assertEqual(len(docs.section2), 92)
+        self.assertEqual(len(set(self.EXPECTED_SOURCES.values())), 55)
+        self.assertEqual(len(docs.section2), 97)
 
     def test_section7_authored_pages_and_aliases_are_exact(self):
         docs = docs_manifest.load_authored_docs(REPO_ROOT)
@@ -444,7 +456,7 @@ class GenerateTest(unittest.TestCase):
                 ("fs", "fs"): 10,
                 ("proc", "core"): 13,
                 ("proc", "ipc"): 1,
-                ("proc", "memory"): 2,
+                ("proc", "memory"): 7,
                 ("proc", "process"): 23,
                 ("proc", "signal"): 4,
                 ("proc", "thread"): 6,
@@ -471,7 +483,7 @@ class GenerateTest(unittest.TestCase):
                 "proc/thread",
             },
         )
-        self.assertEqual(len({page["sourcePath"] for page in docs.section2}), 92)
+        self.assertEqual(len({page["sourcePath"] for page in docs.section2}), 97)
 
     def test_manifest_has_no_markdown_bodies(self):
         manifest = json.loads((REPO_ROOT / "docs/manifest.json").read_text())
@@ -563,7 +575,7 @@ class GenerateTest(unittest.TestCase):
             )
             manifest = json.loads((root / "section2/manifest.json").read_text())
             docs = docs_manifest.load_authored_docs(REPO_ROOT)
-            self.assertEqual(manifest["count"], 92)
+            self.assertEqual(manifest["count"], 97)
             for page in docs.section2:
                 exported = (root / "section2" / f"{page['slug']}.md").read_text()
                 authored = (REPO_ROOT / page["sourcePath"]).read_text()
@@ -670,7 +682,7 @@ class GenerateTest(unittest.TestCase):
             expected = {
                 "core": 13,
                 "ipc": 1,
-                "memory": 2,
+                "memory": 7,
                 "process": 23,
                 "signal": 4,
                 "thread": 6,
@@ -678,7 +690,7 @@ class GenerateTest(unittest.TestCase):
             for category, count in expected.items():
                 self.assertEqual(parser.parents[category], ("proc",), category)
                 self.assertEqual(parser.links[category], count, category)
-            self.assertEqual(sum(expected.values()), 49)
+            self.assertEqual(sum(expected.values()), 54)
             self.assertEqual(parser.parents["proc"], ())
             self.assertEqual(parser.parents["fs"], ())
             self.assertEqual(parser.parents["abi"], ())
