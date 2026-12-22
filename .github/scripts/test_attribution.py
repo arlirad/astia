@@ -189,6 +189,43 @@ def main():
         assert result.returncode == 1, (result.stdout, result.stderr)
         assert "author: Agent Bot <agent@example.com>" in result.stdout, result.stdout
 
+        # The agent fleet's own names are forbidden identities: the model and
+        # the orchestrator, not just OpenCode and worker.
+        model = commit(root, "model authored", "No trailers.",
+                       author="SubQ Savant <savant@subq.ai>")
+        result = run(root, "--range", f"{custom}..{model}")
+        assert result.returncode == 1, (result.stdout, result.stderr)
+        assert "author: SubQ Savant <savant@subq.ai>" in result.stdout, result.stdout
+
+        orchestrator = commit(root, "orchestrator authored", "No trailers.",
+                              author="head <head@local>")
+        result = run(root, "--range", f"{model}..{orchestrator}")
+        assert result.returncode == 1, (result.stdout, result.stderr)
+        assert "author: head <head@local>" in result.stdout, result.stdout
+
+        # Pull request text: GitHub appends it to the merge commit, outside
+        # every commit range the PR check sees.
+        pr_trailer = {
+            **os.environ,
+            "PR_TITLE": "Add a thing",
+            "PR_BODY": "Explain.\n\nCo-authored-by: musb-otg <musb@local>",
+        }
+        result = run(root, "--range", f"{orchestrator}..{orchestrator}",
+                     env=pr_trailer)
+        assert result.returncode == 1, (result.stdout, result.stderr)
+        assert "Co-authored-by: musb-otg <musb@local>" in result.stdout, result.stdout
+        assert ("1 forbidden co-author trailer(s) in the pull request"
+                in result.stdout), result.stdout
+
+        pr_prose = {
+            **os.environ,
+            "PR_TITLE": "Docs",
+            "PR_BODY": "Mention Co-authored-by: in prose only.",
+        }
+        result = run(root, "--range", f"{orchestrator}..{orchestrator}",
+                     env=pr_prose)
+        assert result.returncode == 0, (result.stdout, result.stderr)
+
         result = run(root, "--range", f"{'0' * 40}..{second}")
         assert result.returncode == 2, (result.stdout, result.stderr)
         assert "unknown revision" in result.stderr, result.stderr
