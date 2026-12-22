@@ -578,6 +578,21 @@ if(ASTIA_BUILD_TESTS)
     set_tests_properties(astia_sysutils_qemu PROPERTIES
             DEPENDS astia_libc_cross RESOURCE_LOCK astia-qemu)
 
+    astia_register_script_test(astia_wayland_compositor_qemu
+            "component;wayland;qemu;deterministic"
+            ${CMAKE_CURRENT_SOURCE_DIR}/userspace/waylandd/tests/run.sh
+            TIMEOUT 300
+            ENV
+                QEMU=${_astia_qemu}
+                ASTIA_KERNEL=${_astia_kernel_runtime}
+                ASTIA_INITRD=${_astia_boot_initrd}
+                ASTIA_SYSROOT=${_astia_sysroot}
+                ASTIA_CRT0=${_astia_crt0}
+                WAYLAND_TEST_BUILD=${CMAKE_BINARY_DIR}/waylandd-test
+                WAYLAND_QEMU_TIMEOUT=285)
+    set_tests_properties(astia_wayland_compositor_qemu PROPERTIES
+            DEPENDS astia_libc_cross RESOURCE_LOCK astia-qemu)
+
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/utils/netctl/tests/netctl.sh)
         astia_register_script_test(astia_netctl_qemu
                 "component;net;netctl;qemu;deterministic"
