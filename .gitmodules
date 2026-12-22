@@ -37,3 +37,6 @@
 [submodule "devd"]
 	path = devd
 	url = https://github.com/arlirad/devd.git
+[submodule "userspace/waylandd"]
+	path = userspace/waylandd
+	url = https://github.com/arlirad/waylandd.git
