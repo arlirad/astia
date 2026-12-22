@@ -109,7 +109,7 @@ The repository follows a layered kernel/userspace layout:
 - `kernel/` (submodule [astiakrn](https://github.com/arlirad/astiakrn)):
   `src/` and `include/` hold the kernel implementation and public ABI.
 - `kernel/modules/`: loadable drivers and protocol modules, including `ext4`, `eth`,
-  `ip`, `udp`, `tcp`, `rtl8139`, `usb`, `ps2-keyboard`, `nvme`, `virtio-blk`,
+  `ip`, `udp`, `tcp`, `rtl8139`, `usb`, `ps2`, `nvme`, `virtio-blk`,
   and the resident `devfs` namespace.
 - `libc/` (submodule [astialibc](https://github.com/arlirad/astialibc)):
   freestanding libc headers, implementation, and host tests.
@@ -367,8 +367,9 @@ sets boot protocol, polls its interrupt endpoint, and forwards decoded input to
 the terminal. Android RNDIS and CDC-NCM tethering use USB bulk endpoints to
 expose an Ethernet netdev to the existing network modules. It is not a general USB stack;
 class-driver, hotplug, and hardware support remain incomplete. See
-[`kernel/modules/usb/README.md`](kernel/modules/usb/README.md). The `ps2-keyboard` module owns
-the first 8042 port and forwards decoded set-2 input to the terminal.
+[`kernel/modules/usb/README.md`](kernel/modules/usb/README.md). The `ps2` module owns
+both 8042 ports and forwards decoded keyboard and mouse input to the input
+core.
 
 ## Filesystems and initrds
 
