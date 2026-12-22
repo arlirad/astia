@@ -18,7 +18,23 @@ TRAILER_RE = re.compile(r"^\s*co-authored-by\s*:\s*\S.*$", re.IGNORECASE)
 # its variants (worker-fast, Worker <worker@local>), which are not people.
 # ASTIA_FORBIDDEN_IDENTITIES adds more, comma separated, without changing this
 # file.
-DEFAULT_FORBIDDEN_IDENTITIES = ("opencode", "worker")
+DEFAULT_FORBIDDEN_IDENTITIES = (
+    "opencode",
+    "worker",
+    # The Astia agent fleet: orchestrator and subagent names, the model
+    # vendor and the model.  Task-specific subagent names cannot be listed
+    # here; they are caught by the co-author trailer rule.
+    "subq",
+    "savant",
+    "head",
+    "director",
+    "auditor",
+    "code-reviewer",
+    "committer",
+    "linter",
+    "scout",
+    "vision",
+)
 IDENTITY_SEPARATORS = re.compile(r"[^a-z0-9]+")
 ZERO_SHA_RE = re.compile(r"^0{40,64}$")
 WORKFLOW_EVENTS = ("pull_request", "merge_group")
@@ -231,6 +247,28 @@ def check_range(commit_range):
     return status
 
 
+def check_pull_request_text():
+    """Reject attribution trailers in the pull request title and body.
+
+    GitHub appends the pull request text to the merge commit, so a trailer
+    written there lands on the target branch without ever appearing in a
+    commit range the PR check looks at.
+    """
+    title = os.environ.get("PR_TITLE", "")
+    body = os.environ.get("PR_BODY", "")
+    text = "\n".join(part for part in (title, body) if part)
+    trailers = find_trailers(text)
+    if not trailers:
+        return 0
+    for trailer in trailers:
+        print(f"pull request text: {trailer}")
+    print(
+        "commit attribution: "
+        f"{len(trailers)} forbidden co-author trailer(s) in the pull request"
+    )
+    return 1
+
+
 SELF_TEST_CASES = (
     (
         "clean message",
@@ -273,6 +311,9 @@ IDENTITY_SELF_TEST_CASES = (
     ("address only", "A Person", "opencode@localhost", True),
     ("worker name", "worker", "worker@local", True),
     ("worker variant", "Worker Fast", "worker-fast@example.com", True),
+    ("model name", "SubQ Savant", "savant@subq.ai", True),
+    ("model address", "A Person", "subq@localhost", True),
+    ("orchestrator", "head", "head@local", True),
     ("human", "Claude Smith", "claude@example.com", False),
     ("unrelated", "Arlirad", "arlirad@nodivia.pl", False),
 )
@@ -324,10 +365,11 @@ def main(argv=None):
         return run_self_test()
     try:
         commit_range = resolve_range(args.selector)
-        return check_range(commit_range)
+        status = check_range(commit_range)
     except RangeError as error:
         print(f"commit attribution: error: {error}", file=sys.stderr)
         return 2
+    return status | check_pull_request_text()
 
 
 if __name__ == "__main__":
