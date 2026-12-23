@@ -3,7 +3,7 @@
 ## SYNOPSIS
 
 ```c
-long astia_sigprocmask(int32_t how, uint32_t set, uint32_t* old);
+long astia_sigprocmask(int32_t how, const astia_sigset_t* set, astia_sigset_t* old);
 ```
 
 ## DESCRIPTION

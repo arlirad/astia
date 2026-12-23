@@ -663,7 +663,7 @@
         "sourcePath": "docs/2/proc/signal/sigprocmask.md",
         "source": "kernel/src/proc/syscalls/signal/sigprocmask.cpp",
         "synopsisKind": "public",
-        "synopsis": "long astia_sigprocmask(int32_t how, uint32_t set, uint32_t* old);"
+        "synopsis": "long astia_sigprocmask(int32_t how, const astia_sigset_t* set, astia_sigset_t* old);"
       },
       {
         "id": 23,
@@ -999,7 +999,7 @@
         "sourcePath": "docs/2/abi/sigwait.md",
         "source": "kernel/include/astia/api/syscalls.h",
         "synopsisKind": "public",
-        "synopsis": "long astia_sigwait(const uint32_t* set, int32_t* signal);"
+        "synopsis": "long astia_sigwait(const astia_sigset_t* set, int32_t* signal);"
       },
       {
         "id": 51,
@@ -1119,7 +1119,7 @@
         "sourcePath": "docs/2/abi/sigpending.md",
         "source": "kernel/include/astia/api/syscalls.h",
         "synopsisKind": "public",
-        "synopsis": "long astia_sigpending(uint32_t* set);"
+        "synopsis": "long astia_sigpending(astia_sigset_t* set);"
       },
       {
         "id": 61,
@@ -1131,7 +1131,7 @@
         "sourcePath": "docs/2/abi/sigtimedwait.md",
         "source": "kernel/include/astia/api/syscalls.h",
         "synopsisKind": "public",
-        "synopsis": "long astia_sigtimedwait(const uint32_t* set, astia_siginfo_t* info, const astia_timespec* timeout);"
+        "synopsis": "long astia_sigtimedwait(const astia_sigset_t* set, astia_siginfo_t* info, const astia_timespec* timeout);"
       },
       {
         "id": 62,
@@ -1552,6 +1552,30 @@
         "source": "kernel/src/proc/syscalls/memory/madvise.cpp",
         "synopsisKind": "public",
         "synopsis": "long astia_madvise(void* addr, uint64_t len, uint32_t advice);"
+      },
+      {
+        "id": 97,
+        "name": "sigqueue",
+        "slug": "syscall-97-sigqueue",
+        "title": "sigqueue(2)",
+        "subsystem": "proc",
+        "category": "signal",
+        "sourcePath": "docs/2/proc/signal/sigqueue.md",
+        "source": "kernel/src/proc/syscalls/signal/sigqueue.cpp",
+        "synopsisKind": "public",
+        "synopsis": "long astia_sigqueue(int32_t pid, int32_t signal, astia_sigval_t value);"
+      },
+      {
+        "id": 98,
+        "name": "sysctl",
+        "slug": "syscall-98-sysctl",
+        "title": "sysctl(2)",
+        "subsystem": "abi",
+        "category": "abi",
+        "sourcePath": "docs/2/abi/sysctl.md",
+        "source": "kernel/src/sys/syscalls/sysctl.cpp",
+        "synopsisKind": "public",
+        "synopsis": "long astia_sysctl(const char* path, void* value, uint64_t* len, uint32_t flags);"
       }
     ]
   },
