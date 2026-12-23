@@ -3,7 +3,7 @@
 ## SYNOPSIS
 
 ```c
-long astia_sigtimedwait(const uint32_t* set, astia_siginfo_t* info, const astia_timespec* timeout);
+long astia_sigtimedwait(const astia_sigset_t* set, astia_siginfo_t* info, const astia_timespec* timeout);
 ```
 
 ## DESCRIPTION

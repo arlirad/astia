@@ -3,7 +3,7 @@
 ## SYNOPSIS
 
 ```c
-long astia_sigwait(const uint32_t* set, int32_t* signal);
+long astia_sigwait(const astia_sigset_t* set, int32_t* signal);
 ```
 
 ## DESCRIPTION

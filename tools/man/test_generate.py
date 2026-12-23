@@ -127,6 +127,8 @@ class GenerateTest(unittest.TestCase):
         'mlockall': 'kernel/src/proc/syscalls/memory/mlockall.cpp',
         'munlockall': 'kernel/src/proc/syscalls/memory/mlockall.cpp',
         'madvise': 'kernel/src/proc/syscalls/memory/madvise.cpp',
+        'sigqueue': 'kernel/src/proc/syscalls/signal/sigqueue.cpp',
+        'sysctl': 'kernel/src/sys/syscalls/sysctl.cpp',
     }
     EXPECTED_TAXONOMY = {
         'io_setup': ('fs', 'fs'),
@@ -223,6 +225,8 @@ class GenerateTest(unittest.TestCase):
         'mlockall': ('proc', 'memory'),
         'munlockall': ('proc', 'memory'),
         'madvise': ('proc', 'memory'),
+        'sigqueue': ('proc', 'signal'),
+        'sysctl': ('abi', 'abi'),
     }
     EXPECTED_SHARED_SOURCES = {
         'kernel/include/astia/api/syscalls.h': 28,
@@ -266,7 +270,7 @@ class GenerateTest(unittest.TestCase):
 
     def test_public_abi_prototypes_are_c_syntax(self):
         prototypes = generate.public_abi_prototypes(ABI_HEADER)
-        self.assertEqual(prototypes["sigwait"], "long astia_sigwait(const uint32_t* set, int32_t* signal);")
+        self.assertEqual(prototypes["sigwait"], "long astia_sigwait(const astia_sigset_t* set, int32_t* signal);")
         self.assertEqual(prototypes["alarm"], "long astia_alarm(uint32_t seconds);")
         self.assertEqual(prototypes["io_submit"], "long astia_io_submit(astia_rings* ring, uint32_t to_submit);")
         for prototype in prototypes.values():
@@ -278,7 +282,7 @@ class GenerateTest(unittest.TestCase):
         handlers = docs_manifest.canonical_handlers(REPO_ROOT)
         self.assertEqual([(page["id"], page["name"]) for page in docs.section2], canonical)
         self.assertEqual(docs.section2[0]["id"], 0)
-        self.assertEqual(docs.section2[-1]["id"], 96)
+        self.assertEqual(docs.section2[-1]["id"], 98)
         slugs = [page["slug"] for page in docs.section2]
         self.assertEqual(len(slugs), len(set(slugs)))
         for page in docs.section2:
@@ -343,8 +347,8 @@ class GenerateTest(unittest.TestCase):
         shared = {source: count for source, count in counts.items() if count > 1}
         self.assertEqual(shared, self.EXPECTED_SHARED_SOURCES)
         self.assertEqual(set(counts), set(self.EXPECTED_SOURCES.values()))
-        self.assertEqual(len(set(self.EXPECTED_SOURCES.values())), 55)
-        self.assertEqual(len(docs.section2), 97)
+        self.assertEqual(len(set(self.EXPECTED_SOURCES.values())), 57)
+        self.assertEqual(len(docs.section2), 99)
 
     def test_section7_authored_pages_and_aliases_are_exact(self):
         docs = docs_manifest.load_authored_docs(REPO_ROOT)
@@ -450,7 +454,7 @@ class GenerateTest(unittest.TestCase):
         self.assertEqual(
             counts,
             Counter({
-                ("abi", "abi"): 27,
+                ("abi", "abi"): 28,
                 ("dl", "dl"): 2,
                 ("mod", "mod"): 4,
                 ("fs", "fs"): 10,
@@ -458,7 +462,7 @@ class GenerateTest(unittest.TestCase):
                 ("proc", "ipc"): 1,
                 ("proc", "memory"): 7,
                 ("proc", "process"): 23,
-                ("proc", "signal"): 4,
+                ("proc", "signal"): 5,
                 ("proc", "thread"): 6,
             }),
         )
@@ -483,7 +487,7 @@ class GenerateTest(unittest.TestCase):
                 "proc/thread",
             },
         )
-        self.assertEqual(len({page["sourcePath"] for page in docs.section2}), 97)
+        self.assertEqual(len({page["sourcePath"] for page in docs.section2}), 99)
 
     def test_manifest_has_no_markdown_bodies(self):
         manifest = json.loads((REPO_ROOT / "docs/manifest.json").read_text())
@@ -575,7 +579,7 @@ class GenerateTest(unittest.TestCase):
             )
             manifest = json.loads((root / "section2/manifest.json").read_text())
             docs = docs_manifest.load_authored_docs(REPO_ROOT)
-            self.assertEqual(manifest["count"], 97)
+            self.assertEqual(manifest["count"], 99)
             for page in docs.section2:
                 exported = (root / "section2" / f"{page['slug']}.md").read_text()
                 authored = (REPO_ROOT / page["sourcePath"]).read_text()
@@ -684,18 +688,18 @@ class GenerateTest(unittest.TestCase):
                 "ipc": 1,
                 "memory": 7,
                 "process": 23,
-                "signal": 4,
+                "signal": 5,
                 "thread": 6,
             }
             for category, count in expected.items():
                 self.assertEqual(parser.parents[category], ("proc",), category)
                 self.assertEqual(parser.links[category], count, category)
-            self.assertEqual(sum(expected.values()), 54)
+            self.assertEqual(sum(expected.values()), 55)
             self.assertEqual(parser.parents["proc"], ())
             self.assertEqual(parser.parents["fs"], ())
             self.assertEqual(parser.parents["abi"], ())
             self.assertEqual(parser.links["fs"], 10)
-            self.assertEqual(parser.links["abi"], 27)
+            self.assertEqual(parser.links["abi"], 28)
             self.assertEqual(parser.links["mod"], 4)
 
     def test_export_fallback_source_paths_follow_the_taxonomy_layout(self):

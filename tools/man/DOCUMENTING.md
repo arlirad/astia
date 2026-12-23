@@ -42,7 +42,7 @@ docs/7/<name>.md             twenty-one subsystem overviews
 docs/manifest.json           section 1 command metadata and section 2/7 documentation metadata
 ```
 
-The authored section 2 set is 86 pages, IDs 0..85: 85 public pages plus the
+The authored section 2 set is 99 pages, IDs 0..98: 98 public pages plus the
 raw `sigreturn` page.
 
 The manifest preserves canonical names, numeric IDs, subsystems, categories,
