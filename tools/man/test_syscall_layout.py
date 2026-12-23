@@ -177,9 +177,9 @@ def check_production_layout(repository: Path) -> None:
             assert "sys::syscall_context" not in handler
             assert f"syscall_mode::{mode}" in handler
             assert "co_return sys::invoke_sync" not in handler
-    assert len(handler_files) == 97
-    assert len(set(handler_files)) == 92
-    assert sorted(seen_ids) == list(range(97))
+    assert len(handler_files) == 99
+    assert len(set(handler_files)) == 94
+    assert sorted(seen_ids) == list(range(99))
     assert not (source / "net" / "syscalls").exists()
     assert all("syscalls" in path.parts for path in handler_files)
     assert not any("aio" in path.parts or "operation" in path.name for path in handler_files)
@@ -198,6 +198,7 @@ def check_production_layout(repository: Path) -> None:
         "proc/syscalls/process/path_staging.hpp",
         "proc/syscalls/signal/signal_mask_guard.hpp",
         "proc/syscalls/signal/signal_park.hpp",
+        "proc/syscalls/signal_send.hpp",
         "proc/syscalls/thread/thread_create_common.hpp",
     }
     invoke_sync_files = {
@@ -277,8 +278,8 @@ def check_public_abi(repository: Path) -> None:
         f"kernel-only {sorted(set(kernel) - {name.lower() for name in entries})}, "
         f"abi-only {sorted({name.lower() for name in entries} - set(kernel))}"
     )
-    assert len(entries) == 97
-    assert sorted(entries.values()) == list(range(97))
+    assert len(entries) == 99
+    assert sorted(entries.values()) == list(range(99))
     assert entries["POWER"] == 79
     assert entries["FCHDIR"] == 69
     assert entries["UNAME"] == 70
@@ -343,7 +344,7 @@ def main() -> int:
             name.lower()
             for name in re.findall(r"\bSYS_([A-Z][A-Z0-9_]*)\b", abi)
         }
-        assert len(public_names) == 97
+        assert len(public_names) == 99
         for name in public_names:
             page = output / f"{name}.2.html"
             assert page.is_file(), name
@@ -355,8 +356,8 @@ def main() -> int:
         ).read_text()
         assert not any(path.name.startswith("aarch64") for path in output.iterdir())
         manifest = json.loads((export / "manifest.json").read_text())
-        assert manifest["count"] == 97
-        assert [page["id"] for page in manifest["pages"]] == list(range(97))
+        assert manifest["count"] == 99
+        assert [page["id"] for page in manifest["pages"]] == list(range(99))
     return 0
 
 

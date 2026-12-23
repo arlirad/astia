@@ -3,7 +3,7 @@
 ## SYNOPSIS
 
 ```c
-long astia_sigpending(uint32_t* set);
+long astia_sigpending(astia_sigset_t* set);
 ```
 
 ## DESCRIPTION
