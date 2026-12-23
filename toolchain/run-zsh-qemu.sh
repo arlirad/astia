@@ -509,10 +509,6 @@ if [ ! -t 0 ]; then
     echo "Use a real terminal or -serial pty." >&2
 fi
 if [ "$arch" = aarch64 ]; then
-    exec "$qemu" -M virt -m 128M -kernel "$kernel" -initrd "$initrd" \
-        -serial stdio -display none -monitor none -no-reboot
-fi
-if [ "$arch" = aarch64 ]; then
     # Bare-metal ELF QEMU does not put the initrd in the generated DTB, so
     # dump QEMU's own DTB, declare the loader-placed initrd in /chosen and
     # boot with it (same flow as kernel/scripts/run-aarch64-generic-smoke.sh).
