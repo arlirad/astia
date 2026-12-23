@@ -217,9 +217,9 @@ The guest-side client path is exercised by `toolchain/openssh/run-qemu-lan.sh`
 (`OPENSSH_QEMU_MODE=loopback`) also passes: the kernel delivers `connect()` to
 an address owned by the guest itself (`127.0.0.1`), and the sshd test init
 publishes a user-readable copy of the client key for the nested client.  It is
-not registered with CTest yet - the astia kernel pin has to carry the
-local-delivery fix first - so `run-qemu.sh` keeps its `loopback` mode as a
-manual test.
+not registered with CTest yet - that needs a kernel pin carrying both the IPv4
+loopback interface and the deferred-reinjection fix (`4471422a`) - so
+`run-qemu.sh` keeps its `loopback` mode as a manual test.
 
 `toolchain/openssh/run-qemu-lan.sh` is the network acceptance test for the
 client milestone.  It boots two guests with the same kernel and module set:
