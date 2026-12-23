@@ -48,6 +48,15 @@ case "$arch" in
         ;;
 esac
 target=${ASTIA_TARGET:-$target}
+# The builtins, arch flags and libc toolchain follow ASTIA_ARCH: an
+# ASTIA_TARGET override for a different architecture would mix them.
+case "$target $arch" in
+    "x86_64-"*" x86_64"|"aarch64-"*" aarch64") ;;
+    *)
+        echo "build-init-libc: ASTIA_TARGET '$target' does not match ASTIA_ARCH '$arch'" >&2
+        exit 1
+        ;;
+esac
 clang=${CLANG:-clang}
 clang_path=$(command -v "$clang")
 python=${PYTHON:-python3}
@@ -69,6 +78,11 @@ fi
 resource_dir=$($clang --target="$target" -print-resource-dir)
 builtins=$(find "$resource_dir" -name "$builtins_name" -print -quit)
 if [ -z "$builtins" ] && [ "$arch" = aarch64 ]; then
+    # Fallback only: prefer clang's own resource builtins above.  Some clang
+    # packages ship no bare-metal aarch64 builtins, and the userspace CI
+    # installs g++-aarch64-linux-gnu; libgcc supplies only the compiler
+    # runtime helpers (__divti3, ...) and is ABI-compatible with the Astia
+    # sysroot's libc.
     builtins=$(aarch64-linux-gnu-gcc -print-libgcc-file-name)
 fi
 if [ -z "$builtins" ]; then
@@ -85,6 +99,7 @@ version=$("$python" -c 'import json, sys; print(json.load(open(sys.argv[1]))["ve
 libc_revision=$(
     {
         find "$root/libc" -type f -exec sha256sum {} +
+        find "$root/utils/astiautils" -type f -exec sha256sum {} +
         find "$root/kernel/include/astia/api" -type f -exec sha256sum {} +
         sha256sum "$root/toolchain/build-init-libc.sh" \
             "$root/toolchain/$toolchain" "$clang_path" \
@@ -107,6 +122,23 @@ if [ ! -f "$cache" ] || [ ! -f "$libc_build/.astia-config-key" ] ||
 fi
 cmake --build "$libc_build" -j "${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}"
 cmake --install "$libc_build"
+
+# The shared userspace helper library rides along in the same sysroot, so
+# components can include <astia/utils/...> and link -lastiautils.  It is
+# built for the same arch as the sysroot: astiautils/build.sh selects its
+# target from ASTIA_ARCH.
+if [ -f "$root/utils/astiautils/build.sh" ]; then
+    ASTIA_ARCH="$arch" CLANG="$clang" ASTIA_SYSROOT="$sysroot" \
+        ASTIAUTILS_BUILD="$build/astiautils-output" \
+        sh "$root/utils/astiautils/build.sh"
+    mkdir -p "$sysroot/lib/include/astia/utils"
+    install -m 0644 "$root/utils/astiautils/include/astia/utils/"*.h \
+        "$sysroot/lib/include/astia/utils/"
+    install -m 0755 "$build/astiautils-output/lib/libastiautils.so.1.0.0" \
+        "$sysroot/lib/libastiautils.so.1.0.0"
+    ln -sfn libastiautils.so.1.0.0 "$sysroot/lib/libastiautils.so.1"
+    ln -sfn libastiautils.so.1 "$sysroot/lib/libastiautils.so"
+fi
 
 # libc is a standalone component and generates astia/version.h from its own
 # release tags.  Userspace built against this sysroot has to see the Astia
