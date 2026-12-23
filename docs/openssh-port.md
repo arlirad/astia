@@ -213,11 +213,13 @@ package next to `openssh` and `ld` and boots `/bin/zsh` from it.
 instead of claiming coverage.
 
 The guest-side client path is exercised by `toolchain/openssh/run-qemu-lan.sh`
-(two guests, manual).  The single-guest loopback variant is not registered: the
-kernel does not deliver `connect()` to an address owned by the guest itself
-(neither `127.0.0.1` nor `10.0.2.15`), so the nested client hangs.  Local
-delivery is the follow-up; `run-qemu.sh` keeps its `loopback` mode for whoever
-wires it up.
+(two guests, manual).  The single-guest loopback variant
+(`OPENSSH_QEMU_MODE=loopback`) also passes: the kernel delivers `connect()` to
+an address owned by the guest itself (`127.0.0.1`), and the sshd test init
+publishes a user-readable copy of the client key for the nested client.  It is
+not registered with CTest yet - that needs a kernel pin carrying both the IPv4
+loopback interface and the deferred-reinjection fix (`4471422a`) - so
+`run-qemu.sh` keeps its `loopback` mode as a manual test.
 
 `toolchain/openssh/run-qemu-lan.sh` is the network acceptance test for the
 client milestone.  It boots two guests with the same kernel and module set:
