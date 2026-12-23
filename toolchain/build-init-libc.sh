@@ -28,7 +28,26 @@ else
 fi
 mkdir -p "$sysroot"
 sysroot=$(canonical_path "$sysroot")
-target=${ASTIA_TARGET:-x86_64-unknown-elf}
+arch=${ASTIA_ARCH:-x86_64}
+case "$arch" in
+    x86_64)
+        target=x86_64-unknown-elf
+        builtins_name=libclang_rt.builtins-x86_64.a
+        toolchain=astia-x86_64-clang.cmake
+        arch_flags=-mno-red-zone
+        ;;
+    aarch64)
+        target=aarch64-unknown-elf
+        builtins_name=libclang_rt.builtins-aarch64.a
+        toolchain=astia-aarch64-clang.cmake
+        arch_flags="-mno-outline-atomics -mstrict-align"
+        ;;
+    *)
+        echo "build-init-libc: unknown ASTIA_ARCH '$arch'" >&2
+        exit 1
+        ;;
+esac
+target=${ASTIA_TARGET:-$target}
 clang=${CLANG:-clang}
 clang_path=$(command -v "$clang")
 python=${PYTHON:-python3}
@@ -48,7 +67,10 @@ if [ -f "$cache" ]; then
 fi
 
 resource_dir=$($clang --target="$target" -print-resource-dir)
-builtins=$(find "$resource_dir" -name "libclang_rt.builtins-x86_64.a" -print -quit)
+builtins=$(find "$resource_dir" -name "$builtins_name" -print -quit)
+if [ -z "$builtins" ] && [ "$arch" = aarch64 ]; then
+    builtins=$(aarch64-linux-gnu-gcc -print-libgcc-file-name)
+fi
 if [ -z "$builtins" ]; then
     echo "clang compiler builtins not found below $resource_dir" >&2
     exit 1
@@ -63,10 +85,9 @@ version=$("$python" -c 'import json, sys; print(json.load(open(sys.argv[1]))["ve
 libc_revision=$(
     {
         find "$root/libc" -type f -exec sha256sum {} +
-        find "$root/utils/astiautils" -type f -exec sha256sum {} +
         find "$root/kernel/include/astia/api" -type f -exec sha256sum {} +
         sha256sum "$root/toolchain/build-init-libc.sh" \
-            "$root/toolchain/astia-x86_64-clang.cmake" "$clang_path" \
+            "$root/toolchain/$toolchain" "$clang_path" \
             "$root/tools/astia_version.py" "$root/cmake/AstiaVersion.cmake"
         "$clang" --version
         printf '%s\n' "$version_metadata" "$sysroot" "$target" "$external_sysroot"
@@ -76,7 +97,7 @@ if [ ! -f "$cache" ] || [ ! -f "$libc_build/.astia-config-key" ] ||
     [ "$(cat "$libc_build/.astia-config-key")" != "$libc_revision" ]; then
     ASTIA_VERSION_OVERRIDE="$version" \
     cmake -S "$root/libc" -B "$libc_build" \
-        -DCMAKE_TOOLCHAIN_FILE="$root/toolchain/astia-x86_64-clang.cmake" \
+        -DCMAKE_TOOLCHAIN_FILE="$root/toolchain/$toolchain" \
         -DASTIA_BUILD_TESTS=OFF \
         -DASTIA_LIBC_SHARED_BUILTINS="$builtins" \
         -DCMAKE_BUILD_TYPE=Release \
@@ -86,20 +107,6 @@ if [ ! -f "$cache" ] || [ ! -f "$libc_build/.astia-config-key" ] ||
 fi
 cmake --build "$libc_build" -j "${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}"
 cmake --install "$libc_build"
-
-# The shared userspace helper library rides along in the same sysroot, so
-# components can include <astia/utils/...> and link -lastiautils.
-if [ -f "$root/utils/astiautils/build.sh" ]; then
-    ASTIA_SYSROOT="$sysroot" ASTIAUTILS_BUILD="$build/astiautils-output" \
-        sh "$root/utils/astiautils/build.sh"
-    mkdir -p "$sysroot/lib/include/astia/utils"
-    install -m 0644 "$root/utils/astiautils/include/astia/utils/"*.h \
-        "$sysroot/lib/include/astia/utils/"
-    install -m 0755 "$build/astiautils-output/lib/libastiautils.so.1.0.0" \
-        "$sysroot/lib/libastiautils.so.1.0.0"
-    ln -sfn libastiautils.so.1.0.0 "$sysroot/lib/libastiautils.so.1"
-    ln -sfn libastiautils.so.1 "$sysroot/lib/libastiautils.so"
-fi
 
 # libc is a standalone component and generates astia/version.h from its own
 # release tags.  Userspace built against this sysroot has to see the Astia
@@ -154,17 +161,17 @@ if [ ! -f "$libc_so" ]; then
 fi
 
 mkdir -p "$build/image"
-common_flags="--target=$target -ffreestanding -fPIE -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone"
+common_flags="--target=$target -ffreestanding -fPIE -fno-stack-protector -fno-asynchronous-unwind-tables $arch_flags"
 compile_flags() {
     "$clang" --target="$target" -ffreestanding -fPIE \
-        -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone "$@"
+        -fno-stack-protector -fno-asynchronous-unwind-tables $arch_flags "$@"
 }
 
 image_revision=$(
     {
         sha256sum "$root/toolchain/build-init-libc.sh" \
             "$root/kernel/tests/crt0.S" "$root/kernel/tests/init_libc.c" \
-            "$root/toolchain/astia-x86_64-clang.cmake" "$clang_path"
+            "$root/toolchain/$toolchain" "$clang_path"
         "$clang" --version
         printf '%s\n' "$common_flags" "$resource_dir/include" \
             "$sysroot/lib/include" "$target" "$sysroot"
