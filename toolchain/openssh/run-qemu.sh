@@ -200,7 +200,7 @@ fi
 
 if [ "$mode" = loopback ]; then
     output=$(ssh_host user@127.0.0.1 \
-        '/usr/bin/ssh -p 22 -i /etc/ssh/test_client_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o PreferredAuthentications=publickey user@127.0.0.1 echo astia-ssh-loopback-ok') || {
+        '/usr/bin/ssh -p 22 -i /tmp/test_client_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o PreferredAuthentications=publickey user@127.0.0.1 echo astia-ssh-loopback-ok') || {
         cat "$log" >&2 || true
         echo "openssh: guest ssh loopback command failed" >&2
         exit 1
