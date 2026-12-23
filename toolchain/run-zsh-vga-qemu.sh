@@ -12,15 +12,15 @@ if [ -z "$ps2_module" ]; then
     # The top-level build keeps module artifacts beside its kernel subdir;
     # a standalone kernel/scripts/test.sh build keeps them inside itself.
     for candidate in \
-        "$build_root/modules/ps2-keyboard/ps2-keyboard.km" \
-        "$kernel_build/modules/ps2-keyboard/ps2-keyboard.km"; do
+        "$build_root/modules/ps2/ps2.km" \
+        "$kernel_build/modules/ps2/ps2.km"; do
         if [ -f "$candidate" ]; then
             ps2_module=$candidate
             break
         fi
     done
 fi
-ps2_module=${ps2_module:-$build_root/modules/ps2-keyboard/ps2-keyboard.km}
+ps2_module=${ps2_module:-$build_root/modules/ps2/ps2.km}
 work=${ASTIA_ZSH_VGA_RUN:-/tmp/astia-zsh-vga-run}
 iso=${ASTIA_VGA_ISO:-$work/astia-zsh-vga.iso}
 serial_log=${ASTIA_VGA_SERIAL_LOG:-$work/serial.log}
@@ -178,8 +178,8 @@ mkdir -p "$work/root/sbin" "$work/root/bin" "$work/root/etc" "$work/root/mod"
 if [ -f "$ps2_module" ]; then
     cp "$ps2_module" "$work/root/mod/"
 elif [ "$fallback" = fail ]; then
-    echo "VGA initrd: PS/2 keyboard module not found: $ps2_module" >&2
-    echo "build the ps2_keyboard_module target or set ASTIA_VGA_PS2_MODULE" >&2
+    echo "VGA initrd: PS/2 input module not found: $ps2_module" >&2
+    echo "build the ps2_module target or set ASTIA_VGA_PS2_MODULE" >&2
     exit 1
 fi
 

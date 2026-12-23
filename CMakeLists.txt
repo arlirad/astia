@@ -171,12 +171,12 @@ add_custom_target(astia_vga_qemu
         "ASTIA_ZSH_VGA_HARNESS=${_astia_vga_harness}"
         "ASTIA_TEST_BUILD=${ASTIA_VGA_KERNEL_BUILD}"
         "ASTIA_PKG_HOST=${CMAKE_BINARY_DIR}/pkg/pkg_host"
-        "ASTIA_VGA_PS2_MODULE=${CMAKE_BINARY_DIR}/modules/ps2-keyboard/ps2-keyboard.km"
+        "ASTIA_VGA_PS2_MODULE=${CMAKE_BINARY_DIR}/modules/ps2/ps2.km"
         "${CMAKE_SOURCE_DIR}/toolchain/run-zsh-vga-qemu.sh"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     USES_TERMINAL)
 
-add_dependencies(astia_vga_qemu ps2_keyboard_module)
+add_dependencies(astia_vga_qemu ps2_module)
 if(TARGET astiakrn_runtime)
     add_dependencies(astia_vga_qemu astiakrn_runtime)
 endif()
@@ -248,7 +248,7 @@ file(GLOB _astia_dev_initrd_manifests CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/kernel/modules/*/module.yaml")
 set(_astia_dev_initrd_modules
     "${CMAKE_BINARY_DIR}/modules/usb/usb.km"
-    "${CMAKE_BINARY_DIR}/modules/ps2-keyboard/ps2-keyboard.km"
+    "${CMAKE_BINARY_DIR}/modules/ps2/ps2.km"
     "${CMAKE_BINARY_DIR}/modules/rtl8139/rtl8139.km"
     "${CMAKE_BINARY_DIR}/modules/eth/eth.km"
     "${CMAKE_BINARY_DIR}/modules/ip/ip.km"
@@ -290,7 +290,7 @@ add_custom_command(
     USES_TERMINAL
     VERBATIM)
 add_custom_target(dev_initrd DEPENDS "${_astia_dev_initrd_archive}")
-add_dependencies(dev_initrd usb_module ps2_keyboard_module rtl8139_module eth_module ip_module udp_module tcp_module nvme_module fat_module ext4_module)
+add_dependencies(dev_initrd usb_module ps2_module rtl8139_module eth_module ip_module udp_module tcp_module nvme_module fat_module ext4_module)
 
 set(ASTIA_DIRECT_QEMU "$ENV{QEMU}" CACHE STRING
     "QEMU executable used by the direct VGA/GDB launcher")
@@ -390,13 +390,13 @@ if(ASTIA_BUILD_TESTS)
             virtio_blk_module
             usb_module
             rtl8139_module
-            ps2_keyboard_module
+            ps2_module
             ip_module
             udp_module
             tcp_module
             eth_module
             ext4_module
-            astia_ps2_keyboard_iso)
+            astia_ps2_iso)
         if(TARGET ${_astia_qemu_target})
             add_dependencies(astia_qemu_test_artifacts ${_astia_qemu_target})
         endif()

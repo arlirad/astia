@@ -420,7 +420,7 @@ cat >"$work/root/etc/daemond/input.yaml" <<'EOF'
 description: Static input modules
 exec: /bin/modopen
 args:
-  - /mod/ps2-keyboard.km
+  - /mod/ps2.km
 restart: on-failure
 restart-limit: 2
 EOF
