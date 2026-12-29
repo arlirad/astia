@@ -332,6 +332,19 @@ fi
     exit 1
 }
 
+# Device modules are separate packages now.  The dev image still needs the
+# QEMU-friendly RTL8139 network stack and the NVMe driver that used to be
+# copied from the build tree; modrtl8139 pulls in modeth and the IP stack.
+if [ "$arch" = x86_64 ]; then
+    for module_package in modrtl8139 modnvme; do
+        "$pkg_host" --root "$work/root" --arch "$arch" \
+            -i "$module_package" || {
+            echo "dev initrd: cannot install $module_package" >&2
+            exit 1
+        }
+    done
+fi
+
 # This initrd boots the kernel passed to QEMU and the tree's init and daemond
 # builds, so drop the packaged copies and overlay the tree files.  The state
 # then describes exactly what the image contains.

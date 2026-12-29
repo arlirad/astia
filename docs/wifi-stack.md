@@ -4,8 +4,8 @@
 
 | Layer | Where | Role |
 | --- | --- | --- |
-| PCI driver | `kernel/modules/intel8265/` (built into `wifi.km`) | Intel 8265 transport: BAR0 and APM bring-up, FH RX/TX queues, firmware TLV loading, SCD command queue, MAC setup |
-| Wi-Fi control plane | `kernel/modules/wifi/` | device registry (`core.cpp`), Astia netlink family (`netlink.cpp`), hwsim simulator, WPA2/EAPOL crypto helpers and the module entry point |
+| PCI driver | `astiamod-intel8265/` | Intel 8265 transport: BAR0 and APM bring-up, FH RX/TX queues, firmware TLV loading, SCD command queue, MAC setup |
+| Wi-Fi control plane | `astiamod-wifi/` | device registry (`core.cpp`), Astia netlink family (`netlink.cpp`), hwsim simulator, WPA2/EAPOL crypto helpers and the module entry point |
 | Netlink ABI | `kernel/include/astia/api/wifi.h` | Astia-specific fixed-width structs (not Linux wire compatible) |
 | Supplicant | `wpad` | configuration and BSS selection, WPA2 4-way handshake, SAE, daemon control socket, D-Bus |
 | CLI | `netctl` | thin client over the netlink ABI and the wpad control socket |
