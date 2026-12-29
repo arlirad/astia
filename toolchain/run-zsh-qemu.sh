@@ -334,12 +334,11 @@ fi
 
 # Extra packages the dev image configures below: OpenSSH supplies the sshd
 # unit and config.  Device modules are separate packages now; the dev image
-# still needs the QEMU-friendly RTL8139 network stack and the NVMe driver that
-# used to be copied from the build tree, and modrtl8139 pulls in modeth and
-# the IP stack.
+# still needs the QEMU-friendly RTL8139 network stack that used to be copied
+# from the build tree, and modrtl8139 pulls in modeth and the IP stack.
 dev_packages="openssh"
 if [ "$arch" = x86_64 ]; then
-    dev_packages="$dev_packages modrtl8139 modnvme"
+    dev_packages="$dev_packages modrtl8139"
 fi
 for extra_package in $dev_packages; do
     "$pkg_host" --root "$work/root" --arch "$arch" -i "$extra_package" || {
