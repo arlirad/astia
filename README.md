@@ -326,7 +326,7 @@ The module loader packages ET_REL objects into boot modules and invokes their
 `module_main` entry point before PCI enumeration. Loaded modules remain
 resident while registered devices reference their callbacks.
 
-- **NVMe** (`kernel/modules/nvme`): discovers multiple namespaces, exposes stable
+- **NVMe** (`astiamod-nvme`): discovers multiple namespaces, exposes stable
   paths such as `/dev/nvme0n1`, supports aligned asynchronous I/O, flush, MSI-X
   and polling fallback, and exercises controller reset recovery.
 - **VirtIO block** (`kernel/modules/virtio-blk`): supports modern virtio-blk-pci,
@@ -339,24 +339,24 @@ resident while registered devices reference their callbacks.
 Run the deterministic QEMU fixtures independently:
 
 ```sh
-kernel/modules/nvme/run-qemu.sh
+astiamod-nvme/nvme/run-qemu.sh
 kernel/modules/virtio-blk/run-qemu.sh
 VIRTIO_BLK_READONLY=1 kernel/modules/virtio-blk/run-qemu.sh
 ```
 
 Module implementation and ABI details are documented in
 [`kernel/modules/README.md`](kernel/modules/README.md),
-[`kernel/modules/nvme/README.md`](kernel/modules/nvme/README.md),
+[`astiamod-nvme/README.md`](https://github.com/arlirad/astiamod-nvme),
 [`kernel/modules/virtio-blk/README.md`](kernel/modules/virtio-blk/README.md), and
 [`kernel/modules/ext4/README.md`](kernel/modules/ext4/README.md).
 
 ## Network and USB foundations
 
 The network subsystem exposes typed `netdev` objects and bounded ownership
-paths for driver callbacks. Loadable Ethernet II (`eth`), IPv4/ICMP/ARP (`ip`),
-UDP, and TCP modules sit on that boundary, and the UDP and TCP modules register
-`AF_INET` `SOCK_DGRAM` and `SOCK_STREAM` socket factories. The RTL8139 module
-provides the QEMU-tested Ethernet device. This is a bounded stack, not a
+paths for driver callbacks. The standalone `astiamod-eth`, `astiamod-ip`,
+`astiamod-udp`, and `astiamod-tcp` modules sit on that boundary, and the UDP
+and TCP modules register `AF_INET` `SOCK_DGRAM` and `SOCK_STREAM` socket
+factories. `astiamod-rtl8139` provides the QEMU-tested Ethernet device. This is a bounded stack, not a
 complete TCP/IP implementation: protocol and hardware coverage remain limited,
 and there is no claim of general network conformance. See
 [`docs/7/net.md`](docs/7/net.md).

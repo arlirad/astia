@@ -233,7 +233,7 @@ task context.
 - `kernel/tests/elf_test.cpp`: ET_REL and executable loader coverage.
 - `kernel/modules/virtio-blk/run-qemu.sh`: read/write, flush, read-only, and attached
   process kernel-buffer regression.
-- `kernel/modules/nvme/run-qemu.sh`, `kernel/modules/rtl8139/run-qemu.sh`, and
+- `astiamod-nvme/nvme/run-qemu.sh`, `astiamod-rtl8139/rtl8139/run-qemu.sh`, and
   `kernel/modules/usb/run-qemu.sh`: typed module consumers and device teardown paths.
 
 ## Verification
