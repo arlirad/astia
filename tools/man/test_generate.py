@@ -253,6 +253,7 @@ class GenerateTest(unittest.TestCase):
         'limits': ('docs-limits-7', ('docs-7-limits', 'docs-constant-audit'), 'docs/7/limits.md'),
         'ext4': ('docs-ext4-7', ('docs-7-ext4', 'docs-ext4-kmod-design'), 'docs/7/ext4.md'),
         'initrd': ('docs-initrd-7', ('docs-7-initrd', 'docs-initrd-format'), 'docs/7/initrd.md'),
+        'input': ('docs-input-7', ('docs-7-input',), 'docs/7/input.md'),
         'module': (
             'docs-module-7',
             ('docs-7-module', 'docs-module-abi', 'docs-module-abi-inventory'),
@@ -584,7 +585,7 @@ class GenerateTest(unittest.TestCase):
                 exported = (root / "section2" / f"{page['slug']}.md").read_text()
                 authored = (REPO_ROOT / page["sourcePath"]).read_text()
                 self.assertEqual(exported, authored, page["name"])
-            self.assertEqual(len(docs.section7), 21)
+            self.assertEqual(len(docs.section7), 22)
             for page in docs.section7:
                 self.assertTrue((root / "site" / f"{page['name']}.7.html").is_file())
             pci = (root / "site" / "pci.7.html").read_text()

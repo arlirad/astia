@@ -94,7 +94,8 @@ experimental, or still being integrated; see
 - **Typed loadable modules**: ET_REL modules use the public C++ registration
   contracts and generic device adapters.
 - **Device and network foundations**: NVMe, VirtIO block, bounded RTL8139,
-  Ethernet/IP/UDP/TCP protocol modules, USB/xHCI/HID, and a PS/2 keyboard.
+  Ethernet/IP/UDP/TCP protocol modules, USB/xHCI/HID, a PS/2 keyboard, and a
+  shared keyboard input core.
 - **Initrds**: raw `newc`/`crc` cpio archives and single-member gzip or zstd
   containers.
 - **Boot paths**: x86_64 QEMU `virt`/`pc` through PVH, architecture-specific
@@ -363,13 +364,15 @@ and there is no claim of general network conformance. See
 
 The USB work is an experimental, bounded xHCI foundation with host tests and
 opt-in QEMU smoke coverage. The HID boot-keyboard path enumerates a device,
-sets boot protocol, polls its interrupt endpoint, and forwards decoded input to
-the terminal. Android RNDIS and CDC-NCM tethering use USB bulk endpoints to
-expose an Ethernet netdev to the existing network modules. It is not a general USB stack;
-class-driver, hotplug, and hardware support remain incomplete. See
+sets boot protocol, polls its interrupt endpoint, and submits normalized key
+events to the shared input core. Android RNDIS and CDC-NCM tethering use USB
+bulk endpoints to expose an Ethernet netdev to the existing network modules.
+It is not a general USB stack; class-driver, hotplug, and hardware support
+remain incomplete. See
 [`kernel/modules/usb/README.md`](kernel/modules/usb/README.md). The `ps2` module owns
 both 8042 ports and forwards decoded keyboard and mouse input to the input
-core.
+core, which owns layout, lock state and repeat
+([`docs/7/input.md`](docs/7/input.md)).
 
 ## Filesystems and initrds
 

@@ -38,7 +38,7 @@ docs/2/abi/<canonical>.md    public ABI pages
 docs/2/dl/<canonical>.md     dynamic-loader pages
 docs/2/fs/<canonical>.md     filesystem pages
 docs/2/mod/<canonical>.md    module-management pages
-docs/7/<name>.md             twenty-one subsystem overviews
+docs/7/<name>.md             twenty-two subsystem overviews
 docs/manifest.json           section 1 command metadata and section 2/7 documentation metadata
 ```
 
@@ -73,12 +73,12 @@ any legacy design-note aliases, an `<name>(7)` title, and an authored
 `docs-sigtimedwait-7`, `docs-spawnve-7`, and `docs-task-7`. Keep existing
 heading anchors stable when editing those pages.
 
-The twenty-one section 7 overviews are the seven original pages plus the
+The twenty-two section 7 overviews are the seven original pages plus the
 stable technical overviews migrated from the old root design notes:
 
 ```text
 aio(7) alarm(7) exec(7) rcu(7) sigtimedwait(7) spawnve(7) task(7)
-acpi(7) architecture(7) limits(7) ext4(7) initrd(7) module(7) net(7)
+acpi(7) architecture(7) limits(7) ext4(7) initrd(7) input(7) module(7) net(7)
 pci(7) semaphore(7) signals(7) strings(7) syscall(7) tty(7) versioning(7)
 ```
 
@@ -388,7 +388,7 @@ After changing documentation, verify:
 python3 tools/man/generate.py kernel/src dist/man7 --docs docs
 grep -R "<h2>" dist/man7/index.html
 find dist/man7 -name '*.7.html' -print
-test "$(find dist/man7 -maxdepth 1 -name '*.7.html' | wc -l)" -eq 21
+test "$(find dist/man7 -maxdepth 1 -name '*.7.html' | wc -l)" -eq 22
 curl -fsS https://arlia.nodivia.pl/kill.html
 ```
 
@@ -433,6 +433,7 @@ docs/7/architecture.md
 docs/7/limits.md
 docs/7/ext4.md
 docs/7/initrd.md
+docs/7/input.md
 docs/7/module.md
 docs/7/net.md
 docs/7/pci.md
