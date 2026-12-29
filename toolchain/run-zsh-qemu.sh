@@ -369,7 +369,7 @@ for runtime in "$work/root/lib/libc.so" "$work/root/lib/ld.astia.so"; do
         exit 1
     fi
 done
-mkdir -p "$work/root/etc/daemond" "$work/root/etc/mountd"
+mkdir -p "$work/root/etc/daemond" "$work/root/etc/mountd" "$work/root/root"
 cat >"$work/root/etc/daemond/devd.yaml" <<'EOF'
 description: Device module loader
 exec: /sbin/devd
