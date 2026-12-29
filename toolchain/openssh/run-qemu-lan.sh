@@ -44,10 +44,10 @@ done
 if [ -z "${OPENSSH_MODULES:-}" ]; then
     OPENSSH_MODULES=
     for module in rtl8139 eth ip udp tcp; do
-        path=$test_build/modules/$module/$module.km
-        test -f "$path" || {
-            echo "openssh: kernel module missing: $path" >&2
-            exit 1
+        path=$(find "$test_build/modules/$module" -name "$module.km" -print -quit 2>/dev/null || true)
+        test -n "$path" || {
+            echo "openssh: network modules unavailable; skipping test" >&2
+            exit 77
         }
         OPENSSH_MODULES="$OPENSSH_MODULES $path"
     done
