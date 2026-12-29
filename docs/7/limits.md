@@ -23,8 +23,9 @@ are checked against that header at compile time.
 | AIO SQ | `ASTIA_AIO_MAX_RING_ENTRIES` / `queue::aio_ring_entries` | 64 | ABI / policy | Entries above 64 return `-EINVAL`; 64 is accepted. |
 | AIO parked operations | `ASTIA_AIO_MAX_PARKED_OPERATIONS` / `queue::aio_parked_operations` | 64 per ring | ABI / queue | A 65th park completes with `-EBUSY`; 64 is retained. |
 | AIO operation bytes | `ASTIA_AIO_MAX_OPERATION_BYTES` | `0x7ffff000` | ABI / policy | Larger requests return `-EINVAL`. |
-| Process registry | `policy::process_count` / `proc::max_processes` | 64 slots | policy | Registry insertion fails; process creation reports `-EAGAIN`. |
-| Threads | `policy::threads_per_process` / `proc::max_threads_per_process` | 16 | policy | The 17th thread creation reports `-EAGAIN`. |
+| Process registry | `proc.max_processes` | 1024 by default | policy | Registry insertion fails at the sysvar value; process creation reports `-EAGAIN`. |
+| Threads (global) | `proc.max_threads` | 4096 by default | policy | Thread creation reports `-EAGAIN` when the live thread count reaches the system-wide sysvar value; bootstrap and kernel threads count. |
+| Threads | `proc.max_threads_per_process` | 256 by default | policy | Thread creation reports `-EAGAIN` at the sysvar value; slot storage grows on demand. |
 | Process descriptors | `policy::process_file_descriptors` / `proc::max_process_fds` | 64 | ABI / policy | No descriptor is allocated at index 64; descriptor operations report the existing fd error. |
 | Process waiters | `policy::process_waiters` | 4 | queue | Additional process waiters are rejected without replacing an existing waiter. |
 | Signal waiters | `queue::signal_waiters` | 16 | queue | The 17th waiter is rejected; wake snapshots are bounded by 16. |
@@ -54,4 +55,5 @@ the finite AIO ring pool, `-EBUSY` for a full per-ring parked-operation queue,
 coroutine-frame exhaustion, and `-ENOSYS` for an unavailable syscall slot.
 Boolean and internal queue APIs preserve their existing full/false result so
 callers can decide whether to retry, block, or report the corresponding ABI
-error.  This audit does not change any capacity or introduce dynamic storage.
+error.  Process and thread admission values are runtime sysvars; thread slot
+storage grows on demand.
