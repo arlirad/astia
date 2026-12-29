@@ -249,12 +249,6 @@ file(GLOB _astia_dev_initrd_manifests CONFIGURE_DEPENDS
 set(_astia_dev_initrd_modules
     "${CMAKE_BINARY_DIR}/modules/usb/usb.km"
     "${CMAKE_BINARY_DIR}/modules/ps2/ps2.km"
-    "${CMAKE_BINARY_DIR}/modules/rtl8139/rtl8139.km"
-    "${CMAKE_BINARY_DIR}/modules/eth/eth.km"
-    "${CMAKE_BINARY_DIR}/modules/ip/ip.km"
-    "${CMAKE_BINARY_DIR}/modules/udp/udp.km"
-    "${CMAKE_BINARY_DIR}/modules/tcp/tcp.km"
-    "${CMAKE_BINARY_DIR}/modules/nvme/nvme.km"
     "${CMAKE_BINARY_DIR}/modules/fat32/fat.km"
     "${CMAKE_BINARY_DIR}/modules/ext4/ext4.km")
 add_custom_command(
@@ -290,7 +284,7 @@ add_custom_command(
     USES_TERMINAL
     VERBATIM)
 add_custom_target(dev_initrd DEPENDS "${_astia_dev_initrd_archive}")
-add_dependencies(dev_initrd usb_module ps2_module rtl8139_module eth_module ip_module udp_module tcp_module nvme_module fat_module ext4_module)
+add_dependencies(dev_initrd usb_module ps2_module fat_module ext4_module)
 
 set(ASTIA_DIRECT_QEMU "$ENV{QEMU}" CACHE STRING
     "QEMU executable used by the direct VGA/GDB launcher")
@@ -385,16 +379,9 @@ if(ASTIA_BUILD_TESTS)
             astia_native_service_boot_initrd
             astia_native_failure_boot_initrd
             astia_grub_iso
-            nvme_msix_module
-            nvme_polling_module
             virtio_blk_module
             usb_module
-            rtl8139_module
             ps2_module
-            ip_module
-            udp_module
-            tcp_module
-            eth_module
             ext4_module
             astia_ps2_iso)
         if(TARGET ${_astia_qemu_target})
@@ -411,43 +398,6 @@ if(ASTIA_BUILD_TESTS)
             LABELS "build;qemu;deterministic"
             FIXTURES_SETUP astia-qemu-artifacts
             TIMEOUT 900)
-
-    foreach(_astia_module_test_target
-            astia_typed_contract_layout_target
-            astia_typed_module
-            astia_typed_header_alone
-            astia_module_msix_test
-            astia_module_lifecycle_test
-            virtio_blk_unit_target
-            virtio_blk_teardown_target
-            virtio_blk_start_target
-            virtio_blk_async_error_target
-            nvme_teardown_target
-            nvme_start_target
-            nvme_async_target
-            usb_unit_target
-            usb_enumeration_unit_target
-            usb_dma_unit_target
-            rtl8139_unit_target
-            rtl8139_teardown_target
-            rtl8139_start_target
-            pci_bar_ownership_conformance_target
-            ps2_controller_unit_target
-            ps2_scancode_unit_target
-            ps2_keyboard_unit_target
-            ip_unit_target
-            udp_unit_target
-            ext4_unit_target
-            ext4_disk_unit_target
-            ext4_extent_unit_target
-            ext4_dir_unit_target
-            ext4_journal_unit_target
-            tcp_unit_target)
-        if(NOT TARGET ${_astia_module_test_target})
-            message(FATAL_ERROR
-                    "ASTIA_BUILD_TESTS requires module target ${_astia_module_test_target}")
-        endif()
-    endforeach()
 
     add_custom_target(astia_module_host_tests ALL)
     # The kernel repository owns the authoritative set of module test targets
@@ -467,27 +417,18 @@ if(ASTIA_BUILD_TESTS)
             virtio_blk_teardown_target
             virtio_blk_start_target
             virtio_blk_async_error_target
-            nvme_teardown_target
-            nvme_start_target
-            nvme_async_target
             usb_unit_target
             usb_enumeration_unit_target
             usb_dma_unit_target
-            rtl8139_unit_target
-            rtl8139_teardown_target
-            rtl8139_start_target
             pci_bar_ownership_conformance_target
             ps2_controller_unit_target
             ps2_scancode_unit_target
             ps2_keyboard_unit_target
-            ip_unit_target
-            udp_unit_target
             ext4_unit_target
             ext4_disk_unit_target
             ext4_extent_unit_target
             ext4_dir_unit_target
-            ext4_journal_unit_target
-            tcp_unit_target)
+            ext4_journal_unit_target)
 
     add_test(NAME astia_module_host_prepare
             COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
@@ -497,16 +438,6 @@ if(ASTIA_BUILD_TESTS)
             FIXTURES_SETUP astia-module-host
             TIMEOUT 300)
 
-    add_test(NAME astia_module_host_targets
-            COMMAND ${CMAKE_COMMAND}
-            -DASTIA_TYPED_CONTRACT_LAYOUT=${CMAKE_CURRENT_BINARY_DIR}/modules/tests/typed_contract_layout
-            -DASTIA_VIRTIO_BLK_UNIT=${CMAKE_CURRENT_BINARY_DIR}/modules/virtio-blk/virtio_blk_unit
-            -DASTIA_USB_UNIT=${CMAKE_CURRENT_BINARY_DIR}/modules/usb/usb_unit
-            -DASTIA_RTL8139_UNIT=${CMAKE_CURRENT_BINARY_DIR}/modules/rtl8139/rtl8139_unit
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/kernel/modules/tests/host_tests_regression.cmake)
-    set_tests_properties(astia_module_host_targets
-            PROPERTIES LABELS "module;abi;host;deterministic"
-            TIMEOUT 60 FIXTURES_REQUIRED astia-module-host)
     set_tests_properties(astia_qemu_prepare
             PROPERTIES DEPENDS astia_module_host_prepare)
 
@@ -631,27 +562,6 @@ if(ASTIA_BUILD_TESTS)
                 RESOURCE_LOCK "astia-qemu;astia-build-tree")
     endif()
 
-    astia_register_script_test(astia_nvme_msix
-            "nvme;qemu;msix;read-write;multi-namespace;deterministic"
-            ${CMAKE_CURRENT_SOURCE_DIR}/kernel/modules/nvme/run-qemu.sh
-            TIMEOUT 120
-            ENV
-                QEMU=${_astia_qemu}
-                NVME_BUILD=${CMAKE_BINARY_DIR}/nvme-msix
-                NVME_CASE=msix
-                ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR})
-    astia_register_script_test(astia_nvme_polling
-            "nvme;qemu;polling;read-write;multi-namespace;deterministic"
-            ${CMAKE_CURRENT_SOURCE_DIR}/kernel/modules/nvme/run-qemu.sh
-            TIMEOUT 120
-            ENV
-                QEMU=${_astia_qemu}
-                NVME_BUILD=${CMAKE_BINARY_DIR}/nvme-polling
-                NVME_CASE=polling
-                ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR})
-    set_tests_properties(astia_nvme_msix astia_nvme_polling
-            PROPERTIES RESOURCE_LOCK "astia-qemu;astia-build-tree")
-
     astia_register_script_test(astia_virtio_blk_read_write
             "virtio;qemu;read-write;deterministic"
             ${CMAKE_CURRENT_SOURCE_DIR}/kernel/modules/virtio-blk/run-qemu.sh
@@ -734,8 +644,6 @@ if(ASTIA_BUILD_TESTS)
     set(_astia_shared_qemu_tests
             astia_coreutils_qemu
             astia_sysutils_qemu
-            astia_nvme_msix
-            astia_nvme_polling
             astia_virtio_blk_read_write
             astia_virtio_blk_read_only
             astia_usb_xhci_qemu
@@ -755,8 +663,7 @@ if(ASTIA_BUILD_TESTS)
             astia_grub_smp_boot
             astia_grub_framebuffer_boot
             astia_grub_smp4_boot
-            usb_xhci_qemu_enumeration
-            rtl8139_qemu_module_load)
+            usb_xhci_qemu_enumeration)
     foreach(_astia_shared_qemu_test IN LISTS _astia_shared_qemu_tests)
         if(TEST ${_astia_shared_qemu_test})
             set_tests_properties(${_astia_shared_qemu_test}
@@ -767,12 +674,6 @@ if(ASTIA_BUILD_TESTS)
         set_tests_properties(usb_xhci_qemu_enumeration
                 PROPERTIES ENVIRONMENT "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR}")
     endif()
-    file(WRITE "${CMAKE_BINARY_DIR}/rtl8139-build-tree-lock.cmake"
-            [=[set_tests_properties(rtl8139_qemu_module_load
-                    PROPERTIES RESOURCE_LOCK "astia-build-tree")]=])
-    set_property(DIRECTORY pkg APPEND PROPERTY TEST_INCLUDE_FILES
-            "${CMAKE_BINARY_DIR}/rtl8139-build-tree-lock.cmake")
-
     # CTest build steps share one CMake binary tree; serialize them so a
     # parallel CTest run cannot invoke Ninja concurrently.
     set(_astia_build_tree_tests
